@@ -11,7 +11,7 @@ use axum::{
     extract::{Extension, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, patch, post},
+    routing::{get, get_service, patch, post},
     Json, Router,
 };
 use chrono::Utc;
@@ -62,10 +62,10 @@ pub struct JobApi {
 }
 
 pub fn jobs_router(st: JobApi) -> Router {
-    let list_only = RouterOptions { list: true, export: true, ..RouterOptions::read_only() };
+    let model = create_model_router_with(st.jobs.clone(), RouterOptions { list: true, export: true, ..RouterOptions::read_only() });
     let guard = Guard::new(st.db.clone(), "jobs", Some("created_by"));
     Router::new()
-        .route("/", post(enqueue_handler))
+        .route("/", get_service(model.clone()).post(enqueue_handler))
         .route("/types", get(types))
         .route("/schedules", get(list_schedules).post(create_schedule))
         .route("/schedules/{schedule_id}", patch(update_schedule).delete(delete_schedule))
@@ -74,7 +74,7 @@ pub fn jobs_router(st: JobApi) -> Router {
         .route("/{id}/resume", post(resume))
         .route("/{id}/cancel", post(cancel))
         .with_state(st.clone())
-        .fallback_service(create_model_router_with(st.jobs, list_only))
+        .fallback_service(model)
         .layer(axum::middleware::from_fn_with_state(guard, authorize))
 }
 

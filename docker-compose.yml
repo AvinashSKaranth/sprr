@@ -68,6 +68,10 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost}
       SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      STORAGE_DIR: /app/data/uploads
+      S3_BUCKET: ${S3_BUCKET:-}
+    volumes:
+      - uploads_data:/app/data/uploads
       REDIS_URL: redis://:${REDIS_PASSWORD:-sprr-redis-change-me}@redis:6379
       TRUSTED_PROXY: "true"
       NODE_ENV: production
@@ -91,3 +95,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  uploads_data:

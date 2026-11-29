@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y ca-certificates libssl3 && rm -rf /var/
 
 COPY --from=builder /app/target/release/sprr-backend /app/sprr-backend
 COPY --from=builder /app/migrations /app/migrations
-RUN chown -R appuser:appuser /app
+RUN mkdir -p /app/data/uploads && chown -R appuser:appuser /app
 
 USER appuser
 EXPOSE 3000

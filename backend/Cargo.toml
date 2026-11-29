@@ -9,7 +9,7 @@ path = "src/lib.rs"
 
 [dependencies]
 dbmr = { version = "0.0.1", features = ["postgres", "sqlite"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["cors", "trace", "fs", "request-id", "util"] }
@@ -40,6 +40,7 @@ totp-rs = { version = "5.7", features = ["otpauth", "gen_secret"] }
 subtle = "2.6"
 croner = "5"
 futures = "0.3"
+object_store = { version = "0.14", features = ["aws"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -36,6 +36,7 @@ use middleware::{
 use modules::{
     api_keys::{api_keys_router, ApiKeyState},
     audit::{audit_router, build_audit_model},
+    files::{build_file_model, build_store, files_router, FileApi},
     auth::{auth_router, mfa::SecretBox, providers::AuthProvidersConfig, AuthState},
     health::{health_api_router, metrics_middleware, prometheus_metrics_handler, HealthState, MetricsRegistry},
     items::{build_item_model, items_router},
@@ -96,6 +97,8 @@ pub async fn build_app(
     let audit = build_audit_model(adapter.clone())?;
     let jobs = build_job_model(adapter.clone())?;
     let items = build_item_model(adapter.clone(), Some(db.clone()))?;
+    let files = build_file_model(adapter.clone())?;
+    let store = build_store(config)?;
 
     let router_opts = RouterOptions::default();
     let read_opts = RouterOptions::read_only();
@@ -104,6 +107,7 @@ pub async fn build_app(
         "1.0.0",
         &[
             ("/api/items", &items, &router_opts),
+            ("/api/files", &files, &read_opts),
             ("/api/tenants", &tenants, &read_opts),
             ("/api/jobs", &jobs, &read_opts),
             ("/api/audit", &audit, &read_opts),
@@ -193,6 +197,10 @@ pub async fn build_app(
         .route("/docs", get(api_docs_handler))
         .nest("/api/auth", auth_rt)
         .nest("/api/items", items_router(items.clone(), db.clone()))
+        .nest(
+            "/api/files",
+            files_router(FileApi { files, db: db.clone(), audit: audit.clone(), store, max_bytes: config.max_upload_mb * 1024 * 1024 }),
+        )
         .nest("/api/tenants", tenants_router(TenantModuleState { db: db.clone(), audit: audit.clone() }))
         .nest("/api/rbac", rbac_router(rbac_state))
         .nest("/api/api-keys", api_keys_router(ApiKeyState { db: db.clone(), audit: audit.clone() }))

@@ -91,6 +91,9 @@ async fn setup(o: Opts) -> T {
         data_encryption_key: "test-data-key-at-least-32-characters".into(),
         public_base_url: None,
         log_json: false,
+        s3_bucket: None,
+        storage_dir: std::env::temp_dir().join("sprr-test-uploads").to_string_lossy().into(),
+        max_upload_mb: 1,
     };
     let mut providers = AuthProvidersConfig::from_env();
     providers.email_password_enabled = true;
@@ -699,6 +702,9 @@ async fn jobs_retry_wait_and_completion() {
     let j = tick_until(&t, &tok, id, |j| j["status"] == "completed").await;
     assert_eq!(j["attempts"], 1, "one transient failure, then success: {j:?}");
     assert_eq!(t.post(&format!("/api/jobs/{id}/resume"), Some(&tok), json!({})).await.status, StatusCode::CONFLICT);
+    let list = t.get("/api/jobs", &tok).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    assert!(list.body["data"].as_array().unwrap().iter().any(|j| j["job_id"] == id));
 }
 
 #[tokio::test]
@@ -786,4 +792,60 @@ async fn outbox_delivers_and_scrubs_body() {
     let rows = db.query(sql, &[email.as_str().into()]).await.unwrap();
     assert_eq!(col(&rows[0], "status").as_deref(), Some("sent"));
     assert_eq!(col(&rows[0], "body_text").as_deref(), Some(""));
+}
+
+fn multipart(token: &str, filename: &str, bytes: &[u8]) -> Request<Body> {
+    let b = "XBOUNDARYX";
+    let mut body = format!(
+        "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: text/html\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{b}--\r\n").as_bytes());
+    Request::builder()
+        .method(Method::POST)
+        .uri("/api/files")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={b}"))
+        .body(Body::from(body))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn uploads_are_tenant_and_owner_scoped() {
+    let t = setup(Opts::default()).await;
+    let (admin, _, _) = t.register("files").await;
+    let (member, _) = t.add_member(&admin, "fmember", "Member").await;
+    let (viewer, _) = t.add_member(&admin, "fviewer", "Viewer").await;
+    let (outsider, _, _) = t.register("foutsider").await;
+
+    let up = t.send(multipart(&member, "../../evil.html", b"<script>alert(1)</script>")).await;
+    assert_eq!(up.status, StatusCode::CREATED, "{:?}", up.body);
+    assert_eq!(up.body["filename"], "evil.html");
+    let id = up.body["file_id"].as_i64().unwrap();
+
+    let res = t.router.clone().oneshot(Request::builder().uri(format!("/api/files/{id}/content")).header(header::AUTHORIZATION, format!("Bearer {member}")).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;"));
+    assert_eq!(&res.into_body().collect().await.unwrap().to_bytes()[..], b"<script>alert(1)</script>");
+
+    // Listing never exposes the storage key.
+    let list = t.get("/api/files", &admin).await;
+    assert_eq!(list.body["data"][0]["file_id"], id, "{} {:?}", list.status, list.body);
+    assert!(list.body["data"][0]["storage_key"].is_null());
+
+    // Tenant admin + viewer can read it; another workspace cannot; viewer cannot upload.
+    assert_eq!(t.get(&format!("/api/files/{id}/content"), &admin).await.status, StatusCode::OK);
+    assert_eq!(t.get(&format!("/api/files/{id}/content"), &viewer).await.status, StatusCode::OK);
+    assert_eq!(t.get(&format!("/api/files/{id}/content"), &outsider).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(t.send(multipart(&viewer, "a.txt", b"x")).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(t.call(Method::DELETE, &format!("/api/files/{id}"), Some(&outsider), None).await.status, StatusCode::NOT_FOUND);
+
+    // Size limit (1 MB in tests).
+    let big = vec![b'a'; 1024 * 1024 + 10];
+    let r = t.send(multipart(&member, "big.bin", &big)).await;
+    assert!(r.status == StatusCode::PAYLOAD_TOO_LARGE || r.status == StatusCode::BAD_REQUEST, "{}", r.status);
+
+    assert_eq!(t.call(Method::DELETE, &format!("/api/files/{id}"), Some(&member), None).await.status, StatusCode::OK);
+    assert_eq!(t.get(&format!("/api/files/{id}/content"), &member).await.status, StatusCode::NOT_FOUND);
 }

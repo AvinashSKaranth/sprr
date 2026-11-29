@@ -39,6 +39,11 @@ pub struct Config {
     pub public_base_url: Option<String>,
     /// JSON log lines (default in production; LOG_FORMAT=json|pretty overrides).
     pub log_json: bool,
+    /// Uploads go to S3 when S3_BUCKET is set (credentials/region/endpoint from the
+    /// standard AWS_* env vars), else to STORAGE_DIR on local disk.
+    pub s3_bucket: Option<String>,
+    pub storage_dir: String,
+    pub max_upload_mb: usize,
 }
 
 impl fmt::Debug for Config {
@@ -54,6 +59,8 @@ impl fmt::Debug for Config {
             .field("superadmin_emails", &self.superadmin_emails)
             .field("public_base_url", &self.public_base_url)
             .field("log_json", &self.log_json)
+            .field("s3_bucket", &self.s3_bucket)
+            .field("storage_dir", &self.storage_dir)
             .finish_non_exhaustive()
     }
 }
@@ -128,6 +135,9 @@ impl Config {
             data_encryption_key: var("DATA_ENCRYPTION_KEY").or(secret).unwrap_or_else(|| DEV_SECRET.into()),
             public_base_url: var("PUBLIC_BASE_URL"),
             log_json,
+            s3_bucket: var("S3_BUCKET"),
+            storage_dir: var("STORAGE_DIR").unwrap_or_else(|| "./data/uploads".into()),
+            max_upload_mb: var("MAX_UPLOAD_MB").and_then(|v| v.parse().ok()).unwrap_or(25),
         };
         errors.extend(config.problems());
         if errors.is_empty() {
@@ -198,6 +208,9 @@ mod tests {
             data_encryption_key: "k".repeat(40),
             public_base_url: Some("https://app.example.com".into()),
             log_json: true,
+            s3_bucket: None,
+            storage_dir: "./data/uploads".into(),
+            max_upload_mb: 25,
         }
     }
 
