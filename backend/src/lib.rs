@@ -11,7 +11,7 @@ use axum::{
     Router,
 };
 use dbmr::http::{health_router, openapi, openapi_route, RouterOptions};
-use dbmr::{DbValue, Model};
+use dbmr::DbValue;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tower_http::cors::{self, AllowOrigin, CorsLayer};
@@ -38,8 +38,8 @@ use modules::{
     audit::{audit_router, build_audit_model},
     auth::{auth_router, mfa::SecretBox, providers::AuthProvidersConfig, AuthState},
     health::{health_api_router, metrics_middleware, prometheus_metrics_handler, HealthState, MetricsRegistry},
-    items::{build_item_model_with_jobs, items_router},
-    jobs::{build_job_model, jobs_router, spawn_job_worker},
+    items::{build_item_model, items_router},
+    jobs::{build_job_model, handlers, jobs_router, runner::{JobRegistry, JobRunner}, JobApi},
     rbac::{rbac_router, RbacState},
     tenants::{build_tenant_model, tenants_router, TenantModuleState},
 };
@@ -47,15 +47,16 @@ use modules::{
 pub struct App {
     pub router: Router,
     pub db: Db,
-    pub jobs: Model,
-    pub items: Model,
-    pub audit: Model,
+    /// Drive with `runner.tick()` in tests (no background workers there).
+    pub runner: JobRunner,
     pub shutdown: watch::Sender<bool>,
     pub worker: Option<JoinHandle<()>>,
 }
 
 pub struct AppOptions {
-    pub spawn_worker: bool,
+    /// Background job worker loops (0 = none). Env JOB_WORKERS, default 2.
+    pub job_workers: usize,
+    pub job_registry: JobRegistry,
     /// Requests per minute per client: (all routes, /api/auth).
     pub rate_limits: (usize, usize),
     pub providers: AuthProvidersConfig,
@@ -64,7 +65,8 @@ pub struct AppOptions {
 impl AppOptions {
     pub fn from_env() -> Self {
         Self {
-            spawn_worker: true,
+            job_workers: std::env::var("JOB_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
+            job_registry: handlers::registry(),
             rate_limits: (100, 20),
             providers: AuthProvidersConfig::from_env(),
         }
@@ -93,7 +95,7 @@ pub async fn build_app(
     let tenants = build_tenant_model(adapter.clone())?;
     let audit = build_audit_model(adapter.clone())?;
     let jobs = build_job_model(adapter.clone())?;
-    let items = build_item_model_with_jobs(adapter.clone(), Some(jobs.clone()))?;
+    let items = build_item_model(adapter.clone(), Some(db.clone()))?;
 
     let router_opts = RouterOptions::default();
     let read_opts = RouterOptions::read_only();
@@ -125,20 +127,13 @@ pub async fn build_app(
 
     let (shutdown, shutdown_rx) = watch::channel(false);
     let ready = ReadyState { db: db.clone(), shutdown: shutdown_rx.clone() };
-    let worker = opts.spawn_worker.then(|| {
-        spawn_job_worker(
-            adapter.clone(),
-            matches!(config.database_kind, DatabaseKind::Postgres),
-            jobs.clone(),
-            items.clone(),
-            audit.clone(),
-            shutdown_rx,
-        )
-    });
+    let runner = JobRunner::new(db.clone(), opts.job_registry, audit.clone(), opts.providers.clone(), config.is_development);
+    let worker = (opts.job_workers > 0)
+        .then(|| runner.clone().spawn(opts.job_workers, std::time::Duration::from_secs(1), shutdown_rx));
 
     let metrics = MetricsRegistry::new();
     let health_state = HealthState {
-        jobs: jobs.clone(),
+        db: db.clone(),
         metrics: metrics.clone(),
         database_type: match config.database_kind {
             DatabaseKind::Postgres => "postgres".into(),
@@ -201,7 +196,10 @@ pub async fn build_app(
         .nest("/api/tenants", tenants_router(TenantModuleState { db: db.clone(), audit: audit.clone() }))
         .nest("/api/rbac", rbac_router(rbac_state))
         .nest("/api/api-keys", api_keys_router(ApiKeyState { db: db.clone(), audit: audit.clone() }))
-        .nest("/api/jobs", jobs_router(jobs.clone(), audit.clone(), db.clone()))
+        .nest(
+            "/api/jobs",
+            jobs_router(JobApi { jobs: jobs.clone(), audit: audit.clone(), db: db.clone(), registry: runner.registry.clone() }),
+        )
         .nest("/api/audit", audit_router(audit.clone(), db.clone()))
         .layer(from_fn_with_state(AuthzState { db: db.clone() }, principal_middleware))
         .layer(from_fn_with_state(
@@ -229,9 +227,7 @@ pub async fn build_app(
     Ok(App {
         router,
         db,
-        jobs,
-        items,
-        audit,
+        runner,
         shutdown,
         worker,
     })

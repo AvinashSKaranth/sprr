@@ -16,7 +16,8 @@ use serde_json::{json, Value};
 use crate::authz::{principal, Action, Level, Perm, Principal};
 use crate::db::Db;
 use crate::modules::audit::log_audit_event;
-use crate::modules::auth::{mail, password::hash_password, tokens};
+use crate::modules::auth::{password::hash_password, tokens};
+use crate::modules::outbox;
 use crate::modules::auth::providers::AuthProvidersConfig;
 use crate::util::{
     bad_request, conflict, forbidden, get_bool, get_i64, get_str, normalize_email, not_found, now,
@@ -719,10 +720,7 @@ async fn create_member(
         let raw = random_token(32);
         tokens::issue(&st.db, tokens::PASSWORD_RESET, Some(user_id), Some(&email), None, Duration::days(3), &raw).await?;
         let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
-        mail(&st.providers, st.is_development, &email, "Your new workspace account", &format!(
-            "An account was created for you. Set your password here:\n{link}\n\nThis link expires in 3 days."
-        ))
-        .await;
+        outbox::queue(&st.db, Some(&tenant), &email, "account_created", &[("link", &link)]).await?;
         if st.is_development {
             reset_token = Some(raw);
         }
@@ -819,11 +817,7 @@ async fn create_invite(
         .await?;
     let invite_id = rows.first().and_then(|r| get_i64(r, "invite_id"));
     let link = format!("{}/accept-invite?token={raw}", st.providers.public_base_url);
-    mail(&st.providers, st.is_development, &email, "You're invited to a workspace", &format!(
-        "{} invited you to join their workspace.\n\nAccept here:\n{link}\n\nThis invite expires in 7 days.",
-        p.email
-    ))
-    .await;
+    outbox::queue(&st.db, Some(&tenant), &email, "invite", &[("inviter", &p.email), ("link", &link)]).await?;
     audit(&st, &p, &tenant, "INVITE_MEMBER", "invites", &email, json!({ "role_ids": role_ids })).await;
     Ok((
         StatusCode::CREATED,

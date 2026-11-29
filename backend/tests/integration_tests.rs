@@ -12,10 +12,30 @@ use sprr_backend::{
     build_app,
     config::{CacheKind, Config, DatabaseKind},
     db::{migrations, Db},
-    modules::{auth::providers::AuthProvidersConfig, jobs::process_due_jobs_once},
+    modules::{
+        auth::providers::AuthProvidersConfig,
+        jobs::{
+            handlers,
+            runner::{JobOutcome, JobRegistry},
+        },
+    },
     App, AppOptions,
 };
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use tower::ServiceExt;
+
+/// job_id -> times run, across every test (Postgres tests share one database, so any
+/// test's runner may execute any test's job; they all get this same registry).
+static RUNS: LazyLock<Mutex<HashMap<i64, usize>>> = LazyLock::new(Default::default);
+
+fn registry() -> JobRegistry {
+    handlers::registry().register("count", |_: serde_json::Value, ctx| async move {
+        *RUNS.lock().unwrap().entry(ctx.job_id).or_default() += 1;
+        tokio::task::yield_now().await;
+        JobOutcome::Completed(serde_json::json!({}))
+    })
+}
 
 fn is_pg() -> bool {
     std::env::var("DATABASE_TYPE").as_deref() == Ok("postgres")
@@ -78,7 +98,8 @@ async fn setup(o: Opts) -> T {
         &config,
         test_db().await,
         AppOptions {
-            spawn_worker: false,
+            job_workers: 0,
+            job_registry: registry(),
             rate_limits: o.limits,
             providers,
         },
@@ -626,27 +647,143 @@ async fn workspaces_create_and_switch() {
     let _ = other;
 }
 
+async fn job(t: &T, tok: &str, id: i64) -> Value {
+    t.get(&format!("/api/jobs/{id}"), tok).await.body
+}
+
+/// Ticks the runner until `done(job)` holds (other tests' jobs may be queued too).
+async fn tick_until(t: &T, tok: &str, id: i64, done: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..50 {
+        t.app.runner.tick().await.unwrap();
+        let j = job(t, tok, id).await;
+        if done(&j) {
+            return j;
+        }
+    }
+    panic!("job {id} never reached the expected state: {:?}", job(t, tok, id).await);
+}
+
+async fn race_ticks(t: &T, n: usize) {
+    let ticks: Vec<_> = (0..n)
+        .map(|_| {
+            let r = t.app.runner.clone();
+            tokio::spawn(async move { r.tick().await })
+        })
+        .collect();
+    for h in ticks {
+        h.await.unwrap().unwrap();
+    }
+}
+
+fn col(r: &dbmr::RowMap, k: &str) -> Option<String> {
+    sprr_backend::util::get_str(r, k)
+}
+
 #[tokio::test]
 async fn jobs_retry_wait_and_completion() {
     let t = setup(Opts::default()).await;
     let (tok, _, _) = t.register("jobs").await;
+    assert_eq!(t.post("/api/jobs", Some(&tok), json!({ "job_type": "nope" })).await.status, StatusCode::BAD_REQUEST);
+    let bad = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "item_id": "x" } })).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(t.get("/api/jobs/types", &tok).await.body["data"].as_array().unwrap().iter().any(|v| v == "process_item"));
+
     let enq = t
         .post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "wait_secs": 30, "fail_until_attempt": 1 }, "max_attempts": 3 }))
         .await;
     assert_eq!(enq.status, StatusCode::CREATED, "{:?}", enq.body);
     let id = enq.body["job_id"].as_i64().unwrap();
-    let (jobs, items, audit) = (&t.app.jobs, &t.app.items, &t.app.audit);
 
-    process_due_jobs_once(jobs, items, audit).await.unwrap();
-    let j = t.get(&format!("/api/jobs/{id}"), &tok).await;
-    assert_eq!(j.body["status"], "waiting");
+    tick_until(&t, &tok, id, |j| j["status"] == "waiting").await;
     assert_eq!(t.post(&format!("/api/jobs/{id}/resume"), Some(&tok), json!({})).await.status, StatusCode::OK);
+    let j = tick_until(&t, &tok, id, |j| j["status"] == "completed").await;
+    assert_eq!(j["attempts"], 1, "one transient failure, then success: {j:?}");
+    assert_eq!(t.post(&format!("/api/jobs/{id}/resume"), Some(&tok), json!({})).await.status, StatusCode::CONFLICT);
+}
 
-    process_due_jobs_once(jobs, items, audit).await.unwrap();
-    let j = t.get(&format!("/api/jobs/{id}"), &tok).await;
-    assert_eq!(j.body["status"], "pending");
-    assert_eq!(j.body["attempts"], 1);
+#[tokio::test]
+async fn dead_letter_retry_and_cancel() {
+    let t = setup(Opts::default()).await;
+    let (tok, _, _) = t.register("dlq").await;
+    let r = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "item_id": 987654321 } })).await;
+    let id = r.body["job_id"].as_i64().unwrap();
+    let j = tick_until(&t, &tok, id, |j| j["status"] == "dead").await;
+    assert!(j["last_error"].as_str().unwrap().contains("not found"));
+    let r = t.post(&format!("/api/jobs/{id}/retry"), Some(&tok), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    assert_eq!(r.body["status"], "pending");
+    let c = t.post(&format!("/api/jobs/{id}/cancel"), Some(&tok), json!({})).await;
+    assert_eq!(c.body["status"], "cancelled");
+}
 
-    process_due_jobs_once(jobs, items, audit).await.unwrap();
-    assert_eq!(t.get(&format!("/api/jobs/{id}"), &tok).await.body["status"], "completed");
+#[tokio::test]
+async fn concurrent_workers_run_each_job_once() {
+    let t = setup(Opts::default()).await;
+    let (tok, _, _) = t.register("claim").await;
+    let mut ids = Vec::new();
+    for _ in 0..20 {
+        ids.push(t.post("/api/jobs", Some(&tok), json!({ "job_type": "count" })).await.body["job_id"].as_i64().unwrap());
+    }
+    for _ in 0..10 {
+        race_ticks(&t, 4).await;
+    }
+    let runs = RUNS.lock().unwrap().clone();
+    for id in &ids {
+        assert_eq!(runs.get(id), Some(&1), "job {id} ran {:?} times", runs.get(id));
+    }
+}
+
+#[tokio::test]
+async fn cron_schedule_fires_once_per_slot() {
+    let t = setup(Opts::default()).await;
+    let (tok, tenant, _) = t.register("cron").await;
+    let bad = t.post("/api/jobs/schedules", Some(&tok), json!({ "name": "x", "job_type": "echo", "cron": "every minute" })).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let s = t
+        .post("/api/jobs/schedules", Some(&tok), json!({ "name": "nightly", "job_type": "echo", "cron": "0 3 * * *", "payload": { "hi": 1 } }))
+        .await;
+    assert_eq!(s.status, StatusCode::CREATED, "{:?}", s.body);
+    let sid = s.body["schedule_id"].as_i64().unwrap();
+
+    // Pretend the slot is due, then let four workers race for it.
+    let db = &t.app.db;
+    db.query(
+        &format!("UPDATE job_schedules SET next_run_at = {} WHERE schedule_id = ?", db.ts()),
+        &["2020-01-01T00:00:00.000000Z".into(), sid.into()],
+    )
+    .await
+    .unwrap();
+    race_ticks(&t, 4).await;
+    let n = db
+        .query("SELECT COUNT(*) AS n FROM jobs WHERE tenant_id = ? AND job_type = 'echo'", &[tenant.as_str().into()])
+        .await
+        .unwrap();
+    assert_eq!(sprr_backend::util::get_i64(&n[0], "n"), Some(1));
+    let list = t.get("/api/jobs/schedules", &tok).await;
+    assert!(list.body["data"][0]["last_run_at"].is_string(), "{:?}", list.body);
+    assert!(!list.body["data"][0]["next_run_at"].as_str().unwrap().starts_with("2020"));
+
+    let off = t.call(Method::PATCH, &format!("/api/jobs/schedules/{sid}"), Some(&tok), Some(json!({ "enabled": false }))).await;
+    assert_eq!(off.body["enabled"], false, "{:?}", off.body);
+    assert_eq!(t.call(Method::DELETE, &format!("/api/jobs/schedules/{sid}"), Some(&tok), None).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn outbox_delivers_and_scrubs_body() {
+    let t = setup(Opts::default()).await;
+    let (_, _, email) = t.register("outbox").await;
+    t.post("/api/auth/password/forgot", None, json!({ "email": email })).await;
+    let db = &t.app.db;
+    let sql = "SELECT status, body_text FROM email_outbox WHERE to_email = ? AND template = 'password_reset'";
+    let rows = db.query(sql, &[email.as_str().into()]).await.unwrap();
+    assert!(col(&rows[0], "body_text").unwrap().contains("token="));
+    for _ in 0..50 {
+        t.app.runner.tick().await.unwrap();
+        if col(&db.query(sql, &[email.as_str().into()]).await.unwrap()[0], "status").as_deref() == Some("sent") {
+            break;
+        }
+    }
+    let rows = db.query(sql, &[email.as_str().into()]).await.unwrap();
+    assert_eq!(col(&rows[0], "status").as_deref(), Some("sent"));
+    assert_eq!(col(&rows[0], "body_text").as_deref(), Some(""));
 }

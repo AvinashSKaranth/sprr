@@ -9,20 +9,17 @@ use axum::{
 };
 use dbmr::core::types::{json_to_row, row_to_json};
 use dbmr::http::{create_model_router_with, RouterOptions};
-use dbmr::{CurrentUser, DatabaseAdapter, DbValue, Model, ModelHooks, Scope};
+use dbmr::{CurrentUser, DatabaseAdapter, Model, ModelHooks, Scope};
 use serde_json::{json, Value};
 
 use crate::authz::{authorize, request_ctx, Action, Guard};
 use crate::db::Db;
-use crate::modules::jobs::enqueue_job;
+use crate::modules::jobs::runner::{enqueue, EnqueueOpts};
 
-pub fn build_item_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
-    build_item_model_with_jobs(db, None)
-}
-
-pub fn build_item_model_with_jobs(
+/// `jobs`: when set, every new item enqueues a `process_item` job.
+pub fn build_item_model(
     db: Arc<dyn DatabaseAdapter>,
-    jobs: Option<Model>,
+    jobs: Option<Db>,
 ) -> Result<Model, dbmr::AppError> {
     let mut hooks = ModelHooks::new()
         .before_create(|mut r, ctx| async move {
@@ -38,35 +35,21 @@ pub fn build_item_model_with_jobs(
             Ok(r)
         });
 
-    if let Some(jobs_model) = jobs {
+    if let Some(jobs_db) = jobs {
         hooks = hooks.after_create(move |created, _ctx| {
-            let jobs_model = jobs_model.clone();
+            let jobs_db = jobs_db.clone();
             async move {
-                let tenant_id = match created.get("tenant_id") {
-                    Some(DbValue::Text(t)) => t.clone(),
-                    _ => String::new(),
-                };
-                let item_id = match created.get("item_id") {
-                    Some(DbValue::Int(id)) => Some(*id as i64),
-                    _ => None,
-                };
-                let title = match created.get("title") {
-                    Some(DbValue::Text(t)) => t.clone(),
-                    _ => String::new(),
-                };
+                let tenant_id = crate::util::get_str(&created, "tenant_id").unwrap_or_default();
+                let payload = json!({
+                    "item_id": crate::util::get_i64(&created, "item_id"),
+                    "title": crate::util::get_str(&created, "title"),
+                });
                 if !tenant_id.is_empty() {
-                    tokio::spawn(async move {
-                        let _ = enqueue_job(
-                            &jobs_model,
-                            &tenant_id,
-                            "process_item",
-                            json!({ "item_id": item_id, "title": title }),
-                            5,
-                            0,
-                            None,
-                        )
-                        .await;
-                    });
+                    // ponytail: enqueued after the insert, not in its transaction; a crash in
+                    // between loses the job. Move into a DB trigger/tx if that matters.
+                    if let Err(e) = enqueue(&jobs_db, &tenant_id, "process_item", &payload, EnqueueOpts::default()).await {
+                        tracing::warn!("process_item enqueue failed: {}", e.message);
+                    }
                 }
                 Ok(created)
             }

@@ -38,6 +38,16 @@ impl Db {
     }
 
     /// Placeholder for a timestamp parameter (RFC 3339 text).
+    /// Row-claim suffix for `SELECT` subqueries: concurrent workers skip each other's rows on
+    /// Postgres; SQLite serialises writers, so the plain `UPDATE ... WHERE id IN (...)` is atomic.
+    pub fn skip_locked(&self) -> &'static str {
+        if self.pg {
+            " FOR UPDATE SKIP LOCKED"
+        } else {
+            ""
+        }
+    }
+
     pub fn ts(&self) -> &'static str {
         if self.pg {
             "CAST(? AS TIMESTAMPTZ)"

@@ -1,0 +1,6 @@
+Subject: Your new workspace account
+
+An account was created for you. Set your password here:
+{{link}}
+
+This link expires in 3 days.

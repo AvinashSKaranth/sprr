@@ -1,0 +1,8 @@
+Subject: Your sign-in code
+
+Your one-time sign-in code is: {{code}}
+
+Or open this link to sign in:
+{{link}}
+
+This code expires in 15 minutes.

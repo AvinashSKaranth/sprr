@@ -1,0 +1,6 @@
+Subject: Verify your email
+
+Confirm your email address:
+{{link}}
+
+This link expires in 24 hours.

@@ -23,12 +23,12 @@ pub mod tokens;
 use self::mfa::SecretBox;
 use self::password::{hash_password, verify_password};
 use self::providers::{
-    build_oauth_authorize_url, exchange_oauth_code_for_email, send_email, AuthProvidersConfig,
-    EmailTransportConfig,
+    build_oauth_authorize_url, exchange_oauth_code_for_email, AuthProvidersConfig,
 };
 use crate::authz::{resolve_session, Principal, CSRF_COOKIE, SESSION_COOKIE};
 use crate::db::Db;
 use crate::modules::audit::log_audit_event;
+use crate::modules::outbox;
 use crate::modules::rbac::{add_membership, placeholders, provision_tenant, role_id_by_name};
 use crate::util::{
     bad_request, check_password_policy, conflict, err, forbidden, get_i64, get_str, get_ts,
@@ -95,20 +95,6 @@ pub fn auth_router(state: AuthState) -> Router {
 /// Sends (or, in development without a transport, logs) an email. Failures are logged,
 /// never surfaced, so responses cannot be used to probe addresses.
 // ponytail: direct send; the outbox table makes this durable (P4).
-pub async fn mail(providers: &AuthProvidersConfig, is_dev: bool, to: &str, subject: &str, body: &str) {
-    if matches!(providers.email_transport, EmailTransportConfig::None) {
-        if is_dev {
-            tracing::info!(to, subject, "[dev mail]\n{body}");
-        } else {
-            tracing::error!(to, subject, "email transport not configured; message dropped");
-        }
-        return;
-    }
-    if let Err(e) = send_email(&providers.email_transport, to, subject, body).await {
-        tracing::error!(to, subject, "email send failed: {e}");
-    }
-}
-
 async fn audit(st: &AuthState, tenant: Option<&str>, user_id: i64, action: &str, details: Value) {
     if let Some(t) = tenant {
         let _ = log_audit_event(
@@ -600,10 +586,7 @@ async fn forgot_password(
             let raw = random_token(32);
             tokens::issue(&st.db, tokens::PASSWORD_RESET, get_i64(&user, "user_id"), Some(&email), None, Duration::hours(1), &raw).await?;
             let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
-            mail(&st.providers, st.is_development, &email, "Reset your password", &format!(
-                "Someone asked to reset your password. If it was you, open:\n{link}\n\nThis link expires in 1 hour. Otherwise ignore this email."
-            ))
-            .await;
+            outbox::queue(&st.db, None, &email, "password_reset", &[("link", &link)]).await?;
             if st.is_development {
                 dev_token = Some(raw);
             }
@@ -663,10 +646,7 @@ async fn send_verification(st: &AuthState, user_id: i64, email: &str) -> ApiResu
     let raw = random_token(32);
     tokens::issue(&st.db, tokens::VERIFY_EMAIL, Some(user_id), Some(email), None, Duration::hours(24), &raw).await?;
     let link = format!("{}/verify-email?token={raw}", st.providers.public_base_url);
-    mail(&st.providers, st.is_development, email, "Verify your email", &format!(
-        "Confirm your email address:\n{link}\n\nThis link expires in 24 hours."
-    ))
-    .await;
+    outbox::queue(&st.db, None, email, "verify_email", &[("link", &link)]).await?;
     Ok(st.is_development.then_some(raw))
 }
 
@@ -1064,10 +1044,7 @@ async fn request_magic(
     tokens::issue(&st.db, tokens::MAGIC_CODE, None, Some(&email), None, ttl, &code).await?;
     tokens::issue(&st.db, tokens::MAGIC_LINK, None, Some(&email), None, ttl, &link_token).await?;
     let link = format!("{}/api/auth/email/verify?token={link_token}", st.providers.public_base_url);
-    mail(&st.providers, st.is_development, &email, "Your sign-in code", &format!(
-        "Your one-time sign-in code is: {code}\n\nOr open this link to sign in:\n{link}\n\nThis code expires in 15 minutes."
-    ))
-    .await;
+    outbox::queue(&st.db, None, &email, "magic_code", &[("code", &code), ("link", &link)]).await?;
     Ok(Json(json!({
         "message": "Sign-in code and magic link sent to your email.",
         "type": "success",

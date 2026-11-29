@@ -9,7 +9,6 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use dbmr::{Context, DbValue, Model, Query};
 use serde_json::json;
 
 #[derive(Clone)]
@@ -81,7 +80,7 @@ pub async fn metrics_middleware(
 
 #[derive(Clone)]
 pub struct HealthState {
-    pub jobs: Model,
+    pub db: crate::db::Db,
     pub metrics: MetricsRegistry,
     pub database_type: String,
     pub session_store_type: String,
@@ -104,33 +103,27 @@ struct JobCounts {
     dead: u64,
 }
 
-async fn collect_db_and_jobs(jobs: &Model) -> (bool, f64, JobCounts) {
+async fn collect_db_and_jobs(db: &crate::db::Db) -> (bool, f64, JobCounts) {
     let start = Instant::now();
-    let res = jobs.find(Query::new(), &Context::system()).await;
+    let res = db.query("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status", &[]).await;
     let latency_ms = (start.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
-
-    match res {
-        Ok(found) => {
-            let mut counts = JobCounts {
-                total: found.data.len() as u64,
-                ..Default::default()
-            };
-            for row in found.data {
-                if let Some(DbValue::Text(s)) = row.get("status") {
-                    match s.as_str() {
-                        "pending" => counts.pending += 1,
-                        "processing" => counts.processing += 1,
-                        "waiting" => counts.waiting += 1,
-                        "completed" => counts.completed += 1,
-                        "dead" => counts.dead += 1,
-                        _ => {}
-                    }
-                }
-            }
-            (true, latency_ms, counts)
+    let Ok(rows) = res else {
+        return (false, latency_ms, JobCounts::default());
+    };
+    let mut c = JobCounts::default();
+    for r in &rows {
+        let n = crate::util::get_i64(r, "n").unwrap_or(0) as u64;
+        c.total += n;
+        match crate::util::get_str(r, "status").as_deref() {
+            Some("pending") => c.pending += n,
+            Some("processing") => c.processing += n,
+            Some("waiting") => c.waiting += n,
+            Some("completed") => c.completed += n,
+            Some("dead") => c.dead += n,
+            _ => {}
         }
-        Err(_) => (false, latency_ms, JobCounts::default()),
     }
+    (true, latency_ms, c)
 }
 
 fn format_prometheus(
@@ -176,7 +169,7 @@ sprr_jobs_count{{status=\"dead\"}} {dead}\n",
 }
 
 async fn api_health_handler(State(state): State<HealthState>) -> impl IntoResponse {
-    let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.jobs).await;
+    let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.db).await;
     let (uptime, total, r2xx, r4xx, r5xx) = state.metrics.snapshot();
     let prom_text = format_prometheus(&state, db_up, db_latency_ms, &jobs);
     let overall_status = if db_up { "ok" } else { "degraded" };
@@ -231,7 +224,7 @@ async fn api_health_handler(State(state): State<HealthState>) -> impl IntoRespon
 }
 
 pub async fn prometheus_metrics_handler(State(state): State<HealthState>) -> impl IntoResponse {
-    let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.jobs).await;
+    let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.db).await;
     let body = format_prometheus(&state, db_up, db_latency_ms, &jobs);
     (
         StatusCode::OK,

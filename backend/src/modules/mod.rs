@@ -4,5 +4,6 @@ pub mod auth;
 pub mod health;
 pub mod items;
 pub mod jobs;
+pub mod outbox;
 pub mod rbac;
 pub mod tenants;

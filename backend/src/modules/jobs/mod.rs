@@ -1,59 +1,31 @@
+//! Durable job queue API. Execution lives in [`runner`], job types in [`handlers`].
+//!
+//! Statuses: pending → processing → completed | pending (retry) | waiting | dead.
+//! `dead` is the dead-letter queue: list with `?status=dead`, then retry or cancel.
+pub mod handlers;
+pub mod runner;
+
 use std::sync::Arc;
-use std::time::Duration;
+
 use axum::{
     extract::{Extension, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
-use chrono::{Duration as ChronoDuration, Utc};
-use dbmr::core::types::{row, row_to_json};
+use chrono::Utc;
+use dbmr::core::types::row_to_json;
 use dbmr::http::{create_model_router_with, RouterOptions};
-use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
+use dbmr::{CurrentUser, DatabaseAdapter, DbValue, Model, Query, Scope};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::authz::{authorize, principal, request_ctx, Action, Guard, Level, Principal};
+use crate::db::Db;
 use crate::modules::audit::log_audit_event;
-use crate::authz::{request_ctx, Principal};
-use dbmr::{CurrentUser, Scope};
-
-#[derive(Clone)]
-pub struct JobState {
-    pub jobs: Model,
-    pub audit: Model,
-}
-
-#[derive(Deserialize)]
-pub struct EnqueueJobPayload {
-    pub job_type: String,
-    #[serde(default = "default_payload")]
-    pub payload: Value,
-    pub max_attempts: Option<i64>,
-    pub delay_secs: Option<i64>,
-}
-
-fn default_payload() -> Value {
-    json!({})
-}
-
-/// Outcome returned by a job handler.
-pub enum JobOutcome {
-    /// Job completed successfully with an optional JSON result.
-    Completed(Value),
-    /// Job (or a sub-step) failed; save `step_state` so the next retry resumes cleanly.
-    Retry {
-        error: String,
-        step_state: Value,
-        delay_secs: Option<i64>,
-    },
-    /// Job is waiting for an external condition/event; defer without consuming a failure attempt.
-    Wait {
-        reason: String,
-        step_state: Value,
-        wait_secs: i64,
-    },
-}
+use crate::util::{bad_request, conflict, get_str, not_found, now, ts, ApiResult};
+use runner::{enqueue, next_cron, schedule_json, EnqueueOpts, JobRegistry};
 
 pub fn build_job_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
     Model::builder(db, "jobs")
@@ -81,698 +53,283 @@ pub fn build_job_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppE
         .build()
 }
 
-pub async fn enqueue_job(
-    jobs: &Model,
-    tenant_id: &str,
-    job_type: &str,
-    payload: Value,
-    max_attempts: i64,
-    delay_secs: i64,
-    created_by: Option<&str>,
-) -> Result<Value, String> {
-    let run_at = (Utc::now() + ChronoDuration::seconds(delay_secs.max(0))).to_rfc3339();
-    let payload_str = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
-
-    let mut map = row([
-        ("tenant_id", DbValue::from(tenant_id.to_string())),
-        ("job_type", DbValue::from(job_type.to_string())),
-        ("payload", DbValue::from(payload_str)),
-        ("status", DbValue::from("pending".to_string())),
-        ("attempts", DbValue::from(0_i64)),
-        ("max_attempts", DbValue::from(max_attempts.max(1))),
-        ("run_at", DbValue::from(run_at)),
-        ("step_state", DbValue::from("{}".to_string())),
-    ]);
-    if let Some(uid) = created_by {
-        map.insert("created_by".into(), DbValue::from(uid.to_string()));
-    }
-
-    let created = jobs
-        .insert(map, &Context::system())
-        .await
-        .map_err(|e| e.message().to_string())?
-        .ok_or_else(|| "Failed to retrieve created job".to_string())?;
-
-    Ok(row_to_json(&created))
+#[derive(Clone)]
+pub struct JobApi {
+    pub jobs: Model,
+    pub audit: Model,
+    pub db: Db,
+    pub registry: Arc<JobRegistry>,
 }
 
-pub fn jobs_router(jobs: Model, audit: Model, db: crate::db::Db) -> Router {
-    let state = JobState {
-        jobs: jobs.clone(),
-        audit,
-    };
-
-    let read_opts = RouterOptions {
-        list: true,
-        get: false,
-        create: false,
-        bulk_create: false,
-        update: false,
-        bulk_update: false,
-        patch: false,
-        delete: false,
-        bulk_delete: false,
-        export: true,
-    };
-
+pub fn jobs_router(st: JobApi) -> Router {
+    let list_only = RouterOptions { list: true, export: true, ..RouterOptions::read_only() };
+    let guard = Guard::new(st.db.clone(), "jobs", Some("created_by"));
     Router::new()
-        .route("/", post(enqueue_job_handler))
-        .route("/{id}", get(get_job_handler))
-        .route("/{id}/retry", post(retry_job_handler))
-        .route("/{id}/resume", post(resume_job_handler))
-        .with_state(state)
-        .fallback_service(create_model_router_with(jobs, read_opts))
-        .layer(axum::middleware::from_fn_with_state(
-            crate::authz::Guard::new(db, "jobs", Some("created_by")),
-            crate::authz::authorize,
-        ))
+        .route("/", post(enqueue_handler))
+        .route("/types", get(types))
+        .route("/schedules", get(list_schedules).post(create_schedule))
+        .route("/schedules/{schedule_id}", patch(update_schedule).delete(delete_schedule))
+        .route("/{id}", get(get_job))
+        .route("/{id}/retry", post(retry))
+        .route("/{id}/resume", post(resume))
+        .route("/{id}/cancel", post(cancel))
+        .with_state(st.clone())
+        .fallback_service(create_model_router_with(st.jobs, list_only))
+        .layer(axum::middleware::from_fn_with_state(guard, authorize))
 }
 
-async fn get_job_handler(
-    State(state): State<JobState>,
-    session: Option<Extension<Principal>>,
+#[derive(Deserialize)]
+struct EnqueuePayload {
+    job_type: String,
+    #[serde(default)]
+    payload: Value,
+    max_attempts: Option<i64>,
+    delay_secs: Option<i64>,
+}
+
+async fn enqueue_handler(
+    State(st): State<JobApi>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<EnqueuePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let tenant = p.tenant()?.to_string();
+    let job_type = body.job_type.trim();
+    let payload = if body.payload.is_null() { json!({}) } else { body.payload };
+    st.registry.check(job_type, &payload).map_err(bad_request)?;
+    let opts = EnqueueOpts {
+        max_attempts: body.max_attempts.unwrap_or(5),
+        delay_secs: body.delay_secs.unwrap_or(0),
+        created_by: Some(p.user_id.to_string()),
+    };
+    let id = enqueue(&st.db, &tenant, job_type, &payload, opts).await?;
+    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "JOB_ENQUEUED", "jobs", &id.to_string(), Some(json!({ "job_type": job_type }))).await;
+    let job = st.jobs.find_one(Query::new().eq("job_id", id), &dbmr::Context::system()).await?;
+    Ok((StatusCode::CREATED, Json(job.map(|j| row_to_json(&j)).unwrap_or(json!({ "job_id": id })))))
+}
+
+async fn types(State(st): State<JobApi>) -> Json<Value> {
+    Json(json!({ "data": st.registry.names() }))
+}
+
+async fn get_job(
+    State(st): State<JobApi>,
     user: Option<Extension<CurrentUser>>,
     scope: Option<Extension<Scope>>,
     Path(id): Path<i64>,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"message": "Not authenticated", "type": "danger"})),
-        )
-    })?;
-    let _ = &sess;
-
-    let ctx = request_ctx(user, scope);
-    let job = state
+) -> ApiResult<impl IntoResponse> {
+    let job = st
         .jobs
-        .find_one(
-            Query::new()
-                .eq("job_id", id),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"message": e.message(), "type": "danger"})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({"message": "Job not found", "type": "danger"})),
-            )
-        })?;
-
+        .find_one(Query::new().eq("job_id", id), &request_ctx(user, scope))
+        .await?
+        .ok_or_else(|| not_found("Job not found"))?;
     Ok(Json(row_to_json(&job)))
 }
 
-async fn enqueue_job_handler(
-    State(state): State<JobState>,
-    session: Option<Extension<Principal>>,
-    Json(payload): Json<EnqueueJobPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"message": "Not authenticated", "type": "danger"})),
+/// Scope-checked status change: the job must be visible to the caller *and* be in one of
+/// `from`; the guarded UPDATE keeps it atomic against the worker.
+async fn transition(
+    st: &JobApi,
+    p: &Principal,
+    ctx: dbmr::Context,
+    id: i64,
+    from: &[&str],
+    set: &str,
+    action: &str,
+) -> ApiResult<Json<Value>> {
+    let job = st.jobs.find_one(Query::new().eq("job_id", id), &ctx).await?.ok_or_else(|| not_found("Job not found"))?;
+    let list = from.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+    let changed = st
+        .db
+        .query(
+            &format!(
+                "UPDATE jobs SET {set}, modified_at = {ts} WHERE job_id = ? AND status IN ({list}) RETURNING job_id",
+                ts = st.db.ts()
+            ),
+            &{
+                let mut v = vec![DbValue::from(ts(now())); set.matches('?').count() + 1];
+                v.push(DbValue::from(id));
+                v
+            },
         )
-    })?;
-    let sess_tenant = sess.tenant_id.clone().unwrap_or_default();
-
-    if payload.job_type.trim().is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({"message": "job_type is required", "type": "danger"})),
-        ));
+        .await?;
+    if changed.is_empty() {
+        let status = get_str(&job, "status").unwrap_or_default();
+        return Err(conflict(format!("Job is '{status}'; this needs one of: {}", from.join(", "))));
     }
-
-    let created = enqueue_job(
-        &state.jobs,
-        &sess_tenant,
-        payload.job_type.trim(),
-        payload.payload,
-        payload.max_attempts.unwrap_or(5),
-        payload.delay_secs.unwrap_or(0),
-        Some(&sess.user_id.to_string()),
-    )
-    .await
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"message": e, "type": "danger"})),
-        )
-    })?;
-
-    let job_id = created
-        .get("job_id")
-        .and_then(|v| v.as_i64())
-        .map(|id| id.to_string())
-        .unwrap_or_default();
-
-    let _ = log_audit_event(
-        &state.audit,
-        &sess_tenant,
-        &sess.user_id.to_string(),
-        "JOB_ENQUEUED",
-        "jobs",
-        &job_id,
-        Some(json!({ "job_type": payload.job_type.trim() })),
-    )
-    .await;
-
-    Ok((StatusCode::CREATED, Json(created)))
+    let tenant = get_str(&job, "tenant_id").unwrap_or_default();
+    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), action, "jobs", &id.to_string(), None).await;
+    let job = st.jobs.find_one(Query::new().eq("job_id", id), &ctx).await?.ok_or_else(|| not_found("Job not found"))?;
+    Ok(Json(row_to_json(&job)))
 }
 
-async fn retry_job_handler(
-    State(state): State<JobState>,
-    session: Option<Extension<Principal>>,
-    user: Option<Extension<CurrentUser>>,
-    scope: Option<Extension<Scope>>,
-    Path(id): Path<String>,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"message": "Not authenticated", "type": "danger"})),
-        )
-    })?;
-    let _ = &sess;
-
-    let ctx = request_ctx(user, scope);
-    let job = state
-        .jobs
-        .find_one(
-            Query::new()
-                .eq("job_id", id.as_str()),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"message": e.message(), "type": "danger"})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({"message": "Job not found", "type": "danger"})),
-            )
-        })?;
-
-    let status = match job.get("status") {
-        Some(DbValue::Text(s)) => s.as_str(),
-        _ => "",
+macro_rules! transition_handler {
+    ($name:ident, $from:expr, $set:expr, $action:expr) => {
+        async fn $name(
+            State(st): State<JobApi>,
+            p: Option<Extension<Principal>>,
+            user: Option<Extension<CurrentUser>>,
+            scope: Option<Extension<Scope>>,
+            Path(id): Path<i64>,
+        ) -> ApiResult<Json<Value>> {
+            let p = principal(p)?;
+            transition(&st, &p, request_ctx(user, scope), id, $from, &$set(&st.db), $action).await
+        }
     };
-    if status == "processing" || status == "completed" {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({"message": format!("Cannot retry job in '{}' status", status), "type": "danger"})),
-        ));
-    }
+}
 
-    let updated = state
-        .jobs
-        .patch(
-            row([
-                ("job_id", DbValue::from(id.parse::<i64>().unwrap_or(0))),
-                ("status", DbValue::from("pending".to_string())),
-                ("attempts", DbValue::from(0_i64)),
-                ("run_at", DbValue::from(Utc::now().to_rfc3339())),
-                ("locked_at", DbValue::Null),
-                ("locked_by", DbValue::Null),
-                ("last_error", DbValue::Null),
-            ]),
-            &ctx,
+// Every `?` in `set` is bound to `now`.
+transition_handler!(retry, &["dead", "cancelled", "waiting"], |db: &Db| format!(
+    "status = 'pending', attempts = 0, last_error = NULL, run_at = {}", db.ts()
+), "JOB_RETRY");
+transition_handler!(resume, &["waiting"], |db: &Db| format!("status = 'pending', run_at = {}", db.ts()), "JOB_RESUME");
+transition_handler!(cancel, &["pending", "waiting", "dead"], |_: &Db| "status = 'cancelled'".to_string(), "JOB_CANCEL");
+
+// ---------------------------------------------------------------------------
+// Cron schedules (per workspace)
+// ---------------------------------------------------------------------------
+
+/// Own-level callers only see and change schedules they created.
+fn own_filter(p: &Principal, action: Action) -> ApiResult<Option<String>> {
+    Ok((p.require("jobs", action, Level::Own)? == Level::Own).then(|| p.user_id.to_string()))
+}
+
+async fn list_schedules(State(st): State<JobApi>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let mut sql = "SELECT * FROM job_schedules WHERE tenant_id = ?".to_string();
+    let mut params = vec![DbValue::from(p.tenant()?)];
+    if let Some(me) = own_filter(&p, Action::Read)? {
+        sql.push_str(" AND created_by = ?");
+        params.push(DbValue::from(me));
+    }
+    sql.push_str(" ORDER BY name");
+    let rows = st.db.query(&sql, &params).await?;
+    let data: Vec<Value> = rows.iter().map(schedule_json).collect();
+    Ok(Json(json!({ "data": data, "count": data.len() })))
+}
+
+#[derive(Deserialize)]
+struct SchedulePayload {
+    name: String,
+    job_type: String,
+    #[serde(default)]
+    payload: Value,
+    cron: String,
+    enabled: Option<bool>,
+}
+
+async fn create_schedule(
+    State(st): State<JobApi>,
+    p: Option<Extension<Principal>>,
+    Json(b): Json<SchedulePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let tenant = p.tenant()?.to_string();
+    let name = b.name.trim();
+    if name.is_empty() || name.len() > 100 {
+        return Err(bad_request("Schedule name is required (max 100 characters)."));
+    }
+    let payload = if b.payload.is_null() { json!({}) } else { b.payload };
+    st.registry.check(b.job_type.trim(), &payload).map_err(bad_request)?;
+    let next = next_cron(b.cron.trim(), Utc::now()).map_err(bad_request)?;
+    let dup = st
+        .db
+        .query("SELECT 1 AS x FROM job_schedules WHERE tenant_id = ? AND name = ?", &[DbValue::from(tenant.as_str()), DbValue::from(name)])
+        .await?;
+    if !dup.is_empty() {
+        return Err(conflict("A schedule with that name already exists."));
+    }
+    let rows = st
+        .db
+        .query(
+            &format!(
+                "INSERT INTO job_schedules (tenant_id, name, job_type, payload, cron, enabled, next_run_at, created_by) \
+                 VALUES (?, ?, ?, ?, ?, ?, {}, ?) RETURNING *",
+                st.db.ts()
+            ),
+            &[
+                DbValue::from(tenant.as_str()),
+                DbValue::from(name),
+                DbValue::from(b.job_type.trim()),
+                DbValue::from(payload.to_string()),
+                DbValue::from(b.cron.trim()),
+                DbValue::Bool(b.enabled.unwrap_or(true)),
+                DbValue::from(ts(next)),
+                DbValue::from(p.user_id.to_string()),
+            ],
         )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"message": e.message(), "type": "danger"})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({"message": "Job not found", "type": "danger"})),
-            )
-        })?;
-
-    Ok(Json(row_to_json(&updated)))
+        .await?;
+    let s = rows.first().map(schedule_json).unwrap_or(Value::Null);
+    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_CREATE", "jobs", &s["schedule_id"].to_string(), Some(json!({ "name": name, "cron": b.cron }))).await;
+    Ok((StatusCode::CREATED, Json(s)))
 }
 
-async fn resume_job_handler(
-    State(state): State<JobState>,
-    session: Option<Extension<Principal>>,
-    user: Option<Extension<CurrentUser>>,
-    scope: Option<Extension<Scope>>,
-    Path(id): Path<String>,
-) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"message": "Not authenticated", "type": "danger"})),
-        )
-    })?;
-    let _ = &sess;
+#[derive(Deserialize)]
+struct ScheduleUpdate {
+    cron: Option<String>,
+    enabled: Option<bool>,
+    payload: Option<Value>,
+}
 
-    let ctx = request_ctx(user, scope);
-    let job = state
-        .jobs
-        .find_one(
-            Query::new()
-                .eq("job_id", id.as_str()),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"message": e.message(), "type": "danger"})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({"message": "Job not found", "type": "danger"})),
-            )
-        })?;
-
-    let status = match job.get("status") {
-        Some(DbValue::Text(s)) => s.as_str(),
-        _ => "",
-    };
-    if status != "waiting" {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({"message": "Only 'waiting' jobs can be resumed", "type": "danger"})),
-        ));
+async fn update_schedule(
+    State(st): State<JobApi>,
+    p: Option<Extension<Principal>>,
+    Path(id): Path<i64>,
+    Json(b): Json<ScheduleUpdate>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let tenant = p.tenant()?.to_string();
+    let own = own_filter(&p, Action::Update)?;
+    let mut where_sql = "schedule_id = ? AND tenant_id = ?".to_string();
+    let mut where_params = vec![DbValue::from(id), DbValue::from(tenant.as_str())];
+    if let Some(me) = &own {
+        where_sql.push_str(" AND created_by = ?");
+        where_params.push(DbValue::from(me.as_str()));
     }
+    let rows = st.db.query(&format!("SELECT * FROM job_schedules WHERE {where_sql}"), &where_params).await?;
+    let cur = rows.first().ok_or_else(|| not_found("Schedule not found."))?;
+    let job_type = get_str(cur, "job_type").unwrap_or_default();
+    let cron = b.cron.as_deref().map(str::trim).map(String::from).or_else(|| get_str(cur, "cron")).unwrap_or_default();
 
-    let updated = state
-        .jobs
-        .patch(
-            row([
-                ("job_id", DbValue::from(id.parse::<i64>().unwrap_or(0))),
-                ("status", DbValue::from("pending".to_string())),
-                ("run_at", DbValue::from(Utc::now().to_rfc3339())),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"message": e.message(), "type": "danger"})),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                Json(json!({"message": "Job not found", "type": "danger"})),
-            )
-        })?;
-
-    Ok(Json(row_to_json(&updated)))
-}
-
-/// Spawns the background Tokio worker loop that polls and processes due jobs,
-/// stopping cleanly when `shutdown` is signaled.
-pub fn spawn_job_worker(
-    db: Arc<dyn DatabaseAdapter>,
-    is_postgres: bool,
-    jobs: Model,
-    items: Model,
-    audit: Model,
-    mut shutdown: tokio::sync::watch::Receiver<bool>,
-) -> tokio::task::JoinHandle<()> {
-    let worker_id = format!("sprr-worker-{}", &uuid::Uuid::new_v4().to_string()[..8]);
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(2));
-        loop {
-            tokio::select! {
-                _ = interval.tick() => {
-                    if *shutdown.borrow() {
-                        break;
-                    }
-                    if let Err(e) = process_due_jobs_once_with_worker(Some((db.as_ref(), is_postgres)), &jobs, &items, &audit, &worker_id).await {
-                        tracing::warn!("Job worker tick error: {}", e);
-                    }
-                }
-                res = shutdown.changed() => {
-                    if res.is_err() || *shutdown.borrow() {
-                        tracing::info!("Job worker {} shutting down gracefully", worker_id);
-                        break;
-                    }
-                }
-            }
-        }
-    })
-}
-
-/// Processes due (`pending` or `waiting` with `run_at <= now`) jobs once (up to 25 per tick).
-/// Exposed as `pub` so integration tests can drive worker ticks deterministically.
-pub async fn process_due_jobs_once(
-    jobs: &Model,
-    items: &Model,
-    audit: &Model,
-) -> Result<usize, String> {
-    process_due_jobs_once_with_worker(None, jobs, items, audit, "sprr-worker-test").await
-}
-
-async fn recover_stale_processing_jobs(jobs: &Model, ctx: &Context) {
-    let stale_cutoff = (Utc::now() - ChronoDuration::minutes(5)).to_rfc3339();
-    if let Ok(found) = jobs
-        .find(Query::new().eq("status", "processing").limit(25), ctx)
-        .await
-    {
-        for job in found.data {
-            let locked_at = match job.get("locked_at") {
-                Some(DbValue::Text(s)) => s.clone(),
-                _ => continue,
-            };
-            if locked_at < stale_cutoff {
-                if let Some(DbValue::Int(jid)) = job.get("job_id") {
-                    let _ = jobs
-                        .patch(
-                            row([
-                                ("job_id", DbValue::from(*jid as i64)),
-                                ("status", DbValue::from("pending".to_string())),
-                                ("locked_at", DbValue::Null),
-                                ("locked_by", DbValue::Null),
-                            ]),
-                            ctx,
-                        )
-                        .await;
-                }
-            }
-        }
+    let mut sets = vec![format!("next_run_at = {}", st.db.ts())];
+    let mut params = vec![DbValue::from(ts(next_cron(&cron, Utc::now()).map_err(bad_request)?))];
+    sets.push("cron = ?".into());
+    params.push(DbValue::from(cron.as_str()));
+    if let Some(e) = b.enabled {
+        sets.push("enabled = ?".into());
+        params.push(DbValue::Bool(e));
     }
+    if let Some(pl) = b.payload {
+        st.registry.check(&job_type, &pl).map_err(bad_request)?;
+        sets.push("payload = ?".into());
+        params.push(DbValue::from(pl.to_string()));
+    }
+    params.extend(where_params);
+    let rows = st
+        .db
+        .query(&format!("UPDATE job_schedules SET {} WHERE {where_sql} RETURNING *", sets.join(", ")), &params)
+        .await?;
+    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_UPDATE", "jobs", &id.to_string(), None).await;
+    Ok(Json(rows.first().map(schedule_json).unwrap_or(Value::Null)))
 }
 
-async fn try_claim_job(
-    db: Option<(&dyn DatabaseAdapter, bool)>,
-    jobs: &Model,
-    job_id_num: i64,
-    now_str: &str,
-    worker_id: &str,
-) -> bool {
-    if let Some((adapter, is_postgres)) = db {
-        let sql = if is_postgres {
-            "UPDATE jobs SET status = 'processing', locked_at = $1::timestamptz, locked_by = $2 WHERE job_id = $3 AND status IN ('pending', 'waiting') RETURNING job_id"
-        } else {
-            "UPDATE jobs SET status = 'processing', locked_at = ?, locked_by = ? WHERE job_id = ? AND status IN ('pending', 'waiting') RETURNING job_id"
-        };
-        let params = [
-            DbValue::Text(now_str.to_string()),
-            DbValue::Text(worker_id.to_string()),
-            DbValue::from(job_id_num),
-        ];
-        return match adapter.query(sql, &params).await {
-            Ok(rows) => !rows.is_empty(),
-            Err(e) => {
-                tracing::warn!("Atomic job claim failed for job_id={}: {}", job_id_num, e.message());
-                false
-            }
-        };
+async fn delete_schedule(
+    State(st): State<JobApi>,
+    p: Option<Extension<Principal>>,
+    Path(id): Path<i64>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let tenant = p.tenant()?.to_string();
+    let mut sql = "DELETE FROM job_schedules WHERE schedule_id = ? AND tenant_id = ?".to_string();
+    let mut params = vec![DbValue::from(id), DbValue::from(tenant.as_str())];
+    if let Some(me) = own_filter(&p, Action::Delete)? {
+        sql.push_str(" AND created_by = ?");
+        params.push(DbValue::from(me));
     }
-
-    // Fallback for test callers that didn't pass DatabaseAdapter
-    jobs.patch(
-        row([
-            ("job_id", DbValue::from(job_id_num)),
-            ("status", DbValue::from("processing".to_string())),
-            ("locked_at", DbValue::from(now_str.to_string())),
-            ("locked_by", DbValue::from(worker_id.to_string())),
-        ]),
-        &Context::system(),
-    )
-    .await
-    .is_ok()
-}
-
-async fn process_due_jobs_once_with_worker(
-    db: Option<(&dyn DatabaseAdapter, bool)>,
-    jobs: &Model,
-    items: &Model,
-    audit: &Model,
-    worker_id: &str,
-) -> Result<usize, String> {
-    let ctx = Context::system();
-    recover_stale_processing_jobs(jobs, &ctx).await;
-
-    let now_str = Utc::now().to_rfc3339();
-    let mut due_jobs = Vec::new();
-    for target_status in ["pending", "waiting"] {
-        let found = jobs
-            .find(
-                Query::new()
-                    .eq("status", target_status)
-                    .sort("run_at")
-                    .limit(25),
-                &ctx,
-            )
-            .await
-            .map_err(|e| e.message().to_string())?;
-        for job in found.data {
-            let is_due = match job.get("run_at") {
-                Some(DbValue::Text(r)) => r.as_str() <= now_str.as_str(),
-                _ => true,
-            };
-            if is_due {
-                due_jobs.push(job);
-            }
-        }
+    sql.push_str(" RETURNING schedule_id");
+    if st.db.query(&sql, &params).await?.is_empty() {
+        return Err(not_found("Schedule not found."));
     }
-
-    let mut processed = 0;
-    for job in due_jobs {
-        let job_id_num = match job.get("job_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => continue,
-        };
-        let job_id = job_id_num.to_string();
-        let tenant_id = match job.get("tenant_id") {
-            Some(DbValue::Text(t)) => t.clone(),
-            _ => continue,
-        };
-        let job_type = match job.get("job_type") {
-            Some(DbValue::Text(jt)) => jt.clone(),
-            _ => "noop".to_string(),
-        };
-        let attempts = match job.get("attempts") {
-            Some(DbValue::Int(a)) => *a as i64,
-            _ => 0,
-        };
-        let max_attempts = match job.get("max_attempts") {
-            Some(DbValue::Int(m)) => *m as i64,
-            _ => 5,
-        };
-        let payload_val: Value = match job.get("payload") {
-            Some(DbValue::Text(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-            _ => json!({}),
-        };
-        let step_state_val: Value = match job.get("step_state") {
-            Some(DbValue::Text(s)) => serde_json::from_str(s).unwrap_or_else(|_| json!({})),
-            _ => json!({}),
-        };
-
-        // Atomically claim job so multiple replicas cannot execute the same job
-        if !try_claim_job(db, jobs, job_id_num, &Utc::now().to_rfc3339(), worker_id).await {
-            continue;
-        }
-
-        let outcome = execute_job(&job_type, &tenant_id, &payload_val, step_state_val, attempts, items).await;
-
-        match outcome {
-            JobOutcome::Completed(res) => {
-                let res_str = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_string());
-                let _ = jobs
-                    .patch(
-                        row([
-                            ("job_id", DbValue::from(job_id_num)),
-                            ("status", DbValue::from("completed".to_string())),
-                            ("result", DbValue::from(res_str)),
-                            ("locked_at", DbValue::Null),
-                            ("locked_by", DbValue::Null),
-                            ("last_error", DbValue::Null),
-                        ]),
-                        &ctx,
-                    )
-                    .await;
-                let _ = log_audit_event(
-                    audit,
-                    &tenant_id,
-                    "system-worker",
-                    "JOB_COMPLETED",
-                    "jobs",
-                    &job_id,
-                    Some(json!({ "job_type": job_type })),
-                )
-                .await;
-            }
-            JobOutcome::Retry {
-                error,
-                step_state,
-                delay_secs,
-            } => {
-                let next_attempt = attempts + 1;
-                let step_str = serde_json::to_string(&step_state).unwrap_or_else(|_| "{}".to_string());
-                if next_attempt >= max_attempts {
-                    let _ = jobs
-                        .patch(
-                            row([
-                                ("job_id", DbValue::from(job_id_num)),
-                                ("status", DbValue::from("dead".to_string())),
-                                ("attempts", DbValue::from(next_attempt)),
-                                ("last_error", DbValue::from(error.clone())),
-                                ("step_state", DbValue::from(step_str)),
-                                ("locked_at", DbValue::Null),
-                                ("locked_by", DbValue::Null),
-                            ]),
-                            &ctx,
-                        )
-                        .await;
-                    let _ = log_audit_event(
-                        audit,
-                        &tenant_id,
-                        "system-worker",
-                        "JOB_DEAD",
-                        "jobs",
-                        &job_id,
-                        Some(json!({ "job_type": job_type, "error": error, "attempts": next_attempt })),
-                    )
-                    .await;
-                } else {
-                    let backoff = delay_secs.unwrap_or_else(|| (1_i64 << next_attempt.min(6)) * 2);
-                    let next_run = (Utc::now() + ChronoDuration::seconds(backoff)).to_rfc3339();
-                    let _ = jobs
-                        .patch(
-                            row([
-                                ("job_id", DbValue::from(job_id_num)),
-                                ("status", DbValue::from("pending".to_string())),
-                                ("attempts", DbValue::from(next_attempt)),
-                                ("run_at", DbValue::from(next_run)),
-                                ("last_error", DbValue::from(error)),
-                                ("step_state", DbValue::from(step_str)),
-                                ("locked_at", DbValue::Null),
-                                ("locked_by", DbValue::Null),
-                            ]),
-                            &ctx,
-                        )
-                        .await;
-                }
-            }
-            JobOutcome::Wait {
-                reason,
-                step_state,
-                wait_secs,
-            } => {
-                let step_str = serde_json::to_string(&step_state).unwrap_or_else(|_| "{}".to_string());
-                let next_run = (Utc::now() + ChronoDuration::seconds(wait_secs.max(1))).to_rfc3339();
-                let _ = jobs
-                    .patch(
-                        row([
-                            ("job_id", DbValue::from(job_id_num)),
-                            ("status", DbValue::from("waiting".to_string())),
-                            ("run_at", DbValue::from(next_run)),
-                            ("last_error", DbValue::from(reason)),
-                            ("step_state", DbValue::from(step_str)),
-                            ("locked_at", DbValue::Null),
-                            ("locked_by", DbValue::Null),
-                        ]),
-                        &ctx,
-                    )
-                    .await;
-            }
-        }
-
-        processed += 1;
-    }
-
-    Ok(processed)
-}
-
-async fn execute_job(
-    job_type: &str,
-    tenant_id: &str,
-    payload: &Value,
-    mut step_state: Value,
-    attempts: i64,
-    items: &Model,
-) -> JobOutcome {
-    match job_type {
-        "process_item" => {
-            // Step 1: Validate item reference
-            if !step_state.get("step_1_validated").and_then(|v| v.as_bool()).unwrap_or(false) {
-                if let Some(item_id) = payload.get("item_id").and_then(|v| v.as_i64()) {
-                    let found = items
-                        .find_one(
-                            Query::new()
-                                .eq("item_id", item_id)
-                                .eq("tenant_id", tenant_id),
-                            &Context::system(),
-                        )
-                        .await;
-                    if matches!(found, Ok(None)) {
-                        return JobOutcome::Retry {
-                            error: format!("Item {} not yet visible; retrying", item_id),
-                            step_state,
-                            delay_secs: Some(1),
-                        };
-                    }
-                }
-                step_state["step_1_validated"] = json!(true);
-            }
-
-            // Optional wait simulation / external dependency check:
-            // Waits once before completing step 2 unless already waited.
-            if let Some(wait_secs) = payload.get("wait_secs").and_then(|v| v.as_i64()) {
-                if !step_state.get("waited_once").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    step_state["waited_once"] = json!(true);
-                    return JobOutcome::Wait {
-                        reason: "Waiting for external readiness signal".to_string(),
-                        step_state,
-                        wait_secs,
-                    };
-                }
-            }
-
-            // Step 2: Enrich / Transform (supports simulated transient failure for testing retries)
-            if !step_state.get("step_2_enriched").and_then(|v| v.as_bool()).unwrap_or(false) {
-                let fail_until = payload
-                    .get("fail_until_attempt")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                if attempts < fail_until {
-                    return JobOutcome::Retry {
-                        error: format!(
-                            "Transient failure at step 2 (attempt {}/{}); step 1 checkpoint preserved",
-                            attempts + 1,
-                            fail_until
-                        ),
-                        step_state,
-                        delay_secs: Some(0),
-                    };
-                }
-                step_state["step_2_enriched"] = json!(true);
-            }
-
-            // Step 3: Finalize
-            step_state["step_3_finalized"] = json!(true);
-            JobOutcome::Completed(json!({
-                "status": "processed",
-                "steps": step_state,
-                "item_id": payload.get("item_id")
-            }))
-        }
-        _ => JobOutcome::Completed(json!({
-            "status": "ok",
-            "job_type": job_type,
-            "echo": payload
-        })),
-    }
+    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_DELETE", "jobs", &id.to_string(), None).await;
+    Ok(Json(json!({ "message": "Schedule deleted", "type": "success" })))
 }
