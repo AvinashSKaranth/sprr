@@ -1,0 +1,295 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { api, type AuthProviderInfo } from '../api';
+  import { session } from '../session.svelte';
+  import { Card, Alert } from 'svelte-multistyle-ui';
+
+  let mode = $state<'login' | 'register' | 'magic'>('login');
+  let email = $state('');
+  let password = $state('');
+  let magicCode = $state('');
+  let magicSent = $state(false);
+  let tenantName = $state('');
+  let errorMsg = $state('');
+  let infoMsg = $state('');
+  let isSubmitting = $state(false);
+  let providers = $state<AuthProviderInfo[]>([]);
+
+  const oauthProviders = $derived(providers.filter((p) => p.kind === 'oauth'));
+  const magicEnabled = $derived(providers.some((p) => p.id === 'email_magic'));
+
+  onMount(async () => {
+    try {
+      const res = await api.getAuthProviders();
+      providers = res.providers;
+    } catch {
+      providers = [{ id: 'email_password', name: 'Email & Password', kind: 'password' }];
+    }
+  });
+
+  async function handleSubmit(e: Event) {
+    e.preventDefault();
+    errorMsg = '';
+    infoMsg = '';
+    isSubmitting = true;
+
+    try {
+      if (mode === 'login') {
+        const res = await api.login(email, password);
+        session.setSession(res.token, res.user);
+      } else if (mode === 'register') {
+        const res = await api.register(email, password, tenantName || undefined);
+        session.setSession(res.token, res.user);
+      } else if (mode === 'magic') {
+        if (!magicSent) {
+          const res = await api.requestMagicLink(email);
+          magicSent = true;
+          infoMsg = res.message;
+        } else {
+          const res = await api.verifyMagicCode(email, magicCode);
+          session.setSession(res.token, res.user);
+        }
+      }
+    } catch (err: any) {
+      errorMsg = err.message || 'Operation failed';
+    } finally {
+      isSubmitting = false;
+    }
+  }
+</script>
+
+<div class="auth-container">
+  <Card>
+    <div class="auth-box">
+      <div class="auth-tabs">
+        <button
+          type="button"
+          class="tab-btn"
+          class:active={mode === 'login'}
+          onclick={() => { mode = 'login'; errorMsg = ''; infoMsg = ''; }}
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          class:active={mode === 'register'}
+          onclick={() => { mode = 'register'; errorMsg = ''; infoMsg = ''; }}
+        >
+          Create Account
+        </button>
+        {#if magicEnabled}
+          <button
+            type="button"
+            class="tab-btn"
+            class:active={mode === 'magic'}
+            onclick={() => { mode = 'magic'; magicSent = false; errorMsg = ''; infoMsg = ''; }}
+          >
+            Email Code
+          </button>
+        {/if}
+      </div>
+
+      {#if errorMsg}
+        <div style="margin-bottom: 1rem;">
+          <Alert variant="danger" title="Authentication Error">
+            {errorMsg}
+          </Alert>
+        </div>
+      {/if}
+
+      {#if infoMsg}
+        <div style="margin-bottom: 1rem;">
+          <Alert variant="info" title="Check Your Email">
+            {infoMsg}
+          </Alert>
+        </div>
+      {/if}
+
+      <form onsubmit={handleSubmit} class="auth-form">
+        <div class="form-group">
+          <label for="auth-email">Email Address</label>
+          <input
+            id="auth-email"
+            type="email"
+            required
+            placeholder="alice@acme.com"
+            class="native-input"
+            bind:value={email}
+          />
+        </div>
+
+        {#if mode !== 'magic'}
+          <div class="form-group">
+            <label for="auth-password">Password</label>
+            <input
+              id="auth-password"
+              type="password"
+              required
+              minlength="6"
+              placeholder="••••••••"
+              class="native-input"
+              bind:value={password}
+            />
+          </div>
+        {:else if magicSent}
+          <div class="form-group">
+            <label for="auth-magic-code">6-Digit Sign-In Code</label>
+            <input
+              id="auth-magic-code"
+              type="text"
+              required
+              placeholder="123456"
+              class="native-input"
+              bind:value={magicCode}
+            />
+          </div>
+        {/if}
+
+        {#if mode === 'register'}
+          <div class="form-group">
+            <label for="auth-tenant-name">Workspace Name (Optional)</label>
+            <input
+              id="auth-tenant-name"
+              type="text"
+              placeholder="e.g. Acme Corporation"
+              class="native-input"
+              bind:value={tenantName}
+            />
+          </div>
+        {/if}
+
+        <div style="margin-top: 1.5rem;">
+          <button type="submit" class="submit-btn" disabled={isSubmitting}>
+            {#if isSubmitting}
+              Processing...
+            {:else if mode === 'login'}
+              Sign In
+            {:else if mode === 'register'}
+              Register Workspace
+            {:else if magicSent}
+              Verify Code &amp; Sign In
+            {:else}
+              Send Sign-In Code
+            {/if}
+          </button>
+        </div>
+      </form>
+
+      {#if oauthProviders.length > 0}
+        <div class="oauth-divider"><span>or continue with</span></div>
+        <div class="oauth-grid">
+          {#each oauthProviders as provider (provider.id)}
+            <a href={`/api/auth/oauth/${provider.id}`} class="oauth-btn">
+              {provider.name}
+            </a>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </Card>
+</div>
+
+<style>
+  .auth-container {
+    max-width: 440px;
+    margin: 3rem auto;
+    width: 100%;
+  }
+  .auth-box {
+    padding: 1.5rem;
+  }
+  .auth-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--t-border, #ddd);
+    margin-bottom: 1.5rem;
+  }
+  .tab-btn {
+    flex: 1;
+    padding: 0.75rem;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--t-text, #666);
+  }
+  .tab-btn.active {
+    color: var(--t-primary, #0066cc);
+    border-bottom-color: var(--t-primary, #0066cc);
+  }
+  .auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+  .form-group label {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--t-text, #333);
+  }
+  .native-input {
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--t-btn-radius, 6px);
+    border: 1px solid var(--t-border, #ccc);
+    background: var(--t-surface, #fff);
+    color: var(--t-text, #333);
+    font-size: 0.95rem;
+  }
+  .submit-btn {
+    width: 100%;
+    padding: 0.75rem;
+    border-radius: var(--t-btn-radius, 6px);
+    border: none;
+    background: var(--t-primary, #0066cc);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .submit-btn:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+  }
+  .oauth-divider {
+    display: flex;
+    align-items: center;
+    text-align: center;
+    margin: 1.25rem 0 0.85rem;
+    color: var(--t-muted-foreground, #64748b);
+    font-size: 0.8rem;
+  }
+  .oauth-divider::before,
+  .oauth-divider::after {
+    content: '';
+    flex: 1;
+    border-bottom: 1px solid var(--t-border, #e2e8f0);
+  }
+  .oauth-divider span {
+    padding: 0 0.6rem;
+  }
+  .oauth-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 0.5rem;
+  }
+  .oauth-btn {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--t-btn-radius, 6px);
+    border: 1px solid var(--t-border, #cbd5e1);
+    background: var(--t-background, #f8fafc);
+    color: var(--t-foreground, #0f172a);
+    text-decoration: none;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+</style>

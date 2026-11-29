@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "skills": {
+    "dbmr": {
+      "source": "AvinashSKaranth/db-model-router-rs",
+      "commit": "9677e0a96d23851ad2c9236f99cf67094561f58e",
+      "sourceType": "github",
+      "skillPath": "skills/dbmr/SKILL.md",
+      "computedHash": "cd741bfd66909629309383ada4764b937080c9cea2c14a645d8e70d1cb31e646"
+    },
+    "svelte-multistyle-ui": {
+      "source": "AvinashSKaranth/svelte-multistyle-ui",
+      "commit": "3dda5f4074e08d353946fb576e9946782d6f2b30",
+      "sourceType": "github",
+      "skillPath": "skill/SKILL.md",
+      "computedHash": "88582120ab32056c8fe7502b6cc21031908e803ff1b240260a974632669625c3"
+    }
+  }
+}

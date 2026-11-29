@@ -1,0 +1,36 @@
+#!/usr/bin/env sh
+# ==============================================================================
+# SPRR Pre-Push Git Security Hook
+# Enforces automated security auditing, static analysis, and >95% test suites.
+# ==============================================================================
+
+set -e
+
+echo "🔒 [SPRR Pre-Push Hook] Running automated security & quality gates..."
+
+# 1. Secret Scanning (Scan commits being pushed, fallback to staged diff)
+echo "🔎 1/3 Scanning for accidental secrets..."
+DIFF_RANGE="@{u}..HEAD"
+if ! git rev-parse --verify "@{u}" >/dev/null 2>&1; then
+    DIFF_RANGE="--cached"
+fi
+if git diff $DIFF_RANGE | grep -E -i "private_key|BEGIN (RSA|EC|DSA|OPENSSH) PRIVATE|AWS_SECRET_ACCESS_KEY|bearer [a-zA-Z0-9_\-\.]{40,}" >/dev/null 2>&1; then
+    echo "❌ [SECURITY REJECTED] Detected potential secret or private key in push diff!"
+    exit 1
+fi
+echo "   ✔ No secrets detected."
+
+# 2. Comprehensive Quality & Security Suite (Tests, Clippy, Audit, Trivy & OQ Report)
+echo "🚀 2/3 Executing full deterministic verification suite..."
+node scripts/run-full-suite.mjs
+echo "   ✔ Full verification suite passed and /docs/report.html generated."
+
+# 3. Frontend Production Build
+echo "🎨 3/3 Verifying Svelte 5 production build..."
+cd frontend
+pnpm run build
+cd ..
+echo "   ✔ Frontend production build passed."
+
+echo "✅ [SPRR Pre-Push Hook] All security, GxP quality, and OQ gates passed. Safe to push!"
+exit 0

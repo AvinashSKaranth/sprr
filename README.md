@@ -1,0 +1,233 @@
+# SPRR: Full-Stack Webapp Template
+
+> **S**velte 5 + **P**ostgres/SQLite + **R**ust (`dbmr`) + **R**edis/Memory Store  
+> Engineered **Agent-First** for human builders and autonomous AI coding agents.
+
+[![Rust](https://img.shields.io/badge/Rust-Axum%200.8-orange.svg)](https://www.rust-lang.org/)
+[![dbmr](https://img.shields.io/badge/Data%20Layer-dbmr%200.0.1-blue.svg)](https://github.com/AvinashSKaranth/db-model-router-rs)
+[![Svelte](https://img.shields.io/badge/Frontend-Svelte%205-red.svg)](https://svelte.dev/)
+[![svelte-multistyle-ui](https://img.shields.io/badge/UI%20Library-svelte--multistyle--ui-purple.svg)](https://github.com/AvinashSKaranth/svelte-multistyle-ui)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+---
+
+## 1. Architectural Highlights
+
+```mermaid
+graph TD
+    subgraph Client ["Frontend: Svelte 5 + svelte-multistyle-ui"]
+        UI["Svelte 5 UI (Runes)"]
+        SMS["svelte-multistyle-ui<br/>(13 Styles x 10 Themes)"]
+        Store["Auth & Session Store<br/>(Cookies / Bearer)"]
+        UI --> SMS
+        UI --> Store
+    end
+
+    subgraph Server ["Backend: Rust + Axum 0.8 + dbmr"]
+        API["Axum HTTP Router"]
+        AuthMid["Auth Middleware<br/>(CurrentUser & Scope Injected)"]
+        DBMR["dbmr Model Engine<br/>(Validation, Scopes, Soft-Delete, Optimistic Locks)"]
+        API --> AuthMid
+        AuthMid --> DBMR
+    end
+
+    subgraph Storage ["Pluggable Persistence Tier"]
+        DBMR -->|DATABASE_TYPE| DB_Switch{Database Adapter}
+        DB_Switch -->|postgres| PG[(PostgreSQL<br/>Scalable Production)]
+        DB_Switch -->|sqlite| SQLite[(SQLite<br/>Non-scalable / Dev)]
+
+        AuthMid -->|SESSION_STORE| Sess_Switch{Session Store}
+        Sess_Switch -->|redis| Redis[(Redis<br/>Distributed Session)]
+        Sess_Switch -->|memory| Mem[(In-Memory<br/>Zero-Dependency Dev)]
+    end
+```
+
+### Dual-Mode Deployment Architecture
+
+| Layer | Scalable / Production Mode | Non-Scalable / Local Dev Mode | Technology |
+|---|---|---|---|
+| **Backend** | Rust + Axum 0.8 | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio |
+| **Frontend** | Svelte 5 (Vite) | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
+| **Database** | PostgreSQL | SQLite | `PostgresAdapter` / `SqliteAdapter` |
+| **Session Store** | Redis | In-Memory (`RwLock`) | `RedisSessionStore` / `MemorySessionStore` |
+
+---
+
+## 2. Agent-First Repository Design
+
+This repository is optimized for AI agents and agent swarms (Antigravity, Cursor, Claude Code, Cline, etc.).
+
+This repository follows the official **Antigravity Custom Agents** architecture:
+- **Custom Agents ([`.agents/agents/`](file:///.agents/agents))**: [`fullstack-agent.md`](file:///.agents/agents/fullstack-agent.md), [`grill-agent.md`](file:///.agents/agents/grill-agent.md), [`plan-agent.md`](file:///.agents/agents/plan-agent.md), [`build-agent.md`](file:///.agents/agents/build-agent.md).
+- **Procedural Skills ([`.agents/skills/`](file:///.agents/skills))**:
+  - [`dbmr`](file:///.agents/skills/dbmr/SKILL.md): Complete skill for data modeling, validation, row-level scopes, optimistic locking, relations, and Axum REST routers.
+  - [`svelte-multistyle-ui`](file:///.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 13 visual styles, 10 color themes, component props, and YAML CLI generation.
+  - [`grill`](file:///.agents/skills/grill/SKILL.md): Requirements interrogation, clarifying ambiguities, and edge-case probing.
+  - [`plan`](file:///.agents/skills/plan/SKILL.md): System decomposition, task sequencing, and schema design.
+  - [`build`](file:///.agents/skills/build/SKILL.md): Test-driven implementation, error recovery, and verification.
+
+See [AGENTS.md](file:///AGENTS.md) for agent operating rules and conventions.
+
+---
+
+## 3. Quickstart & Root Scripts
+
+### Download into an Empty Repo (`degit`)
+
+```bash
+# Option A: Scaffold into a new directory
+npx degit AvinashSKaranth/sprr my-app
+cd my-app
+npm run init
+
+# Option B: Download into an existing empty git repo (already has .git/)
+npx degit AvinashSKaranth/sprr . --force
+npm run init
+```
+
+`npm run init` copies `.env.example` to `.env`, sets your project name in `package.json`, configures `.githooks`, and installs root + frontend dependencies.
+
+### Root Scripts
+
+Root `package.json` provides unified project scripts:
+
+```bash
+# 1. Start both backend and frontend concurrently for local dev
+npm run dev
+
+# 2. Start full production stack via Docker Compose
+npm run start
+
+# 3. Database migrations
+npm run migration-add <name>   # Create timestamped up/down migration files
+npm run migrate                # Run all pending migrations
+npm run migrate:status         # Check migration history
+npm run migrate:down           # Rollback latest migration
+
+# 4. Build and publish Docker images
+npm run docker:publish
+
+# 5. Deploy stack
+npm run deploy
+
+# 6. Run full test suite (Postgres tmpfs integration tests + Svelte check)
+npm test
+```
+
+### Manual Individual Commands
+
+#### Mode A: Zero-Dependency Local Dev (SQLite + In-Memory Store)
+Zero external databases or Docker containers required.
+
+```bash
+# Terminal 1: Start Rust backend (uses SQLite and Memory Session by default)
+cd backend && cargo run
+
+# Terminal 2: Start Svelte frontend
+cd frontend && pnpm dev
+```
+Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+#### Mode B: Scalable Production Stack (PostgreSQL + Redis + Docker)
+Spins up PostgreSQL, Redis, Rust backend, and Svelte frontend in coordinated containers:
+
+```bash
+docker compose up -d --build
+```
+- Frontend: [http://localhost](http://localhost)
+- Backend API: [http://localhost:3000](http://localhost:3000)
+- OpenAPI Specification: [http://localhost:3000/openapi.json](http://localhost:3000/openapi.json)
+- Health Probe: [http://localhost:3000/health](http://localhost:3000/health)
+
+---
+
+## 4. Frontend Design System & Client-Side `/routes` Architecture
+
+### SvelteKit-Style Client-Side Routing
+The frontend adopts the familiar **SvelteKit directory-based routing convention** while remaining a pure client-side Single Page Application (SPA):
+```
+frontend/src/routes/
+├── +layout.svelte        # Global shell: header, nav links, style/theme pickers, footer
+├── +page.svelte          # Root dashboard (/)
+├── items/
+│   └── +page.svelte      # Tenant-isolated items CRUD (/items)
+├── audit/
+│   └── +page.svelte      # Immutable GxP / ALCOA+ Audit Trail (/audit)
+├── tenants/
+│   └── +page.svelte      # Workspace switcher and provisioning (/tenants)
+└── +error.svelte         # 404 Not Found error view
+```
+
+- **Declarative Navigation**: Standard `<a href="/items">` links are automatically intercepted for smooth client-side page transitions.
+- **Programmatic Navigation**: Import `goto('/items')` and the reactive `page` store from `$lib/router`.
+- **Pure Client-Side**: No Node.js runtime or SSR required in production; compiles to static static assets (`dist/`) deployable anywhere.
+
+### Visual Styling with `svelte-multistyle-ui`
+The template features live visual switching across **13 visual styles** and **10 color themes**:
+
+### Available Styles
+`material` · `material3` · `fluent` · `brutalist` · `pixel` · `neon` · `metro` · `bootstrap` · `cartoon` · `illustration` · `carbon` · `liquid-glass`
+
+### Available Color Themes
+`default` · `ocean` · `forest` · `rose` · `midnight` (dark) · `gold` · `slate` · `candy` · `storm` (dark) · `royal` (dark)
+
+### CLI Generator Workflow
+Generate new Svelte pages from compact YAML DSL definitions:
+
+```bash
+npx svelte-multistyle-ui generate \
+  --input frontend/pages/dashboard.yaml \
+  --output frontend/src/generated/Dashboard.svelte \
+  --style material \
+  --theme ocean
+```
+
+---
+
+## 5. Backend REST API & `dbmr` Features
+
+### Row-Level Multitenant Scopes
+Resources with `.require_scope(["tenant_id"])` automatically enforce row-level tenant isolation:
+- Calls without a valid session token receive `401 Unauthorized` / `401 Missing scope`.
+- All reads, updates, and deletes are strictly scoped to the authenticated tenant.
+- Cross-tenant requests return `404 Not Found`.
+
+### Optimistic Locking
+Resources with `.version_column("version")` protect against concurrent update collisions:
+- `GET /api/items/:id` returns body with `"version": 1` and header `ETag: "1"`.
+- Updates must send `If-Match: "1"` or `"version": 1` in the body.
+- If another request updated the record first, the server rejects with `409 Conflict`.
+
+### Soft Deletion
+Resources with `.safe_delete("is_deleted")` flag rows rather than purging them:
+- `DELETE /api/items/:id` sets `is_deleted = 1`.
+- Subsequent queries hide the record (`404 Not Found`).
+
+---
+
+## 6. Testing & Quality Verification
+
+Tests run against an **ephemeral in-memory PostgreSQL database mounted on `tmpfs`** (RAM) with `fsync=off`, ensuring true database engine parity with zero disk writes. If Docker is not active, the runner automatically falls back to an in-memory SQLite store:
+
+```bash
+# Run backend tests (ephemeral PostgreSQL on tmpfs or in-memory SQLite fallback)
+npm run test:backend
+
+# Run tests explicitly against in-memory PostgreSQL on tmpfs
+npm run test:postgres
+
+# Run tests directly against SQLite in-memory
+npm run test:sqlite
+
+# Run frontend typecheck and production build
+npm run test:frontend
+npm run build:frontend
+
+# Run full unified test suite
+npm test
+```
+
+---
+
+## 7. License
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.

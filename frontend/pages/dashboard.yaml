@@ -1,0 +1,25 @@
+# Sample YAML page template for svelte-multistyle-ui CLI generator
+# Generate Svelte components via:
+#   npx svelte-multistyle-ui generate --input frontend/pages/dashboard.yaml --output frontend/src/generated/Dashboard.svelte
+
+Card:
+  - Row:
+      - Input:
+          label: Filter Items
+          placeholder: Search by title...
+      - Select:
+          label: Status
+          options:
+            - { value: all, label: "All Items" }
+            - { value: todo, label: "To Do" }
+            - { value: in_progress, label: "In Progress" }
+            - { value: done, label: "Completed" }
+      - Button:
+          label: Refresh
+Card:
+  - Table:
+      columns:
+        - { key: id, label: "ID" }
+        - { key: title, label: "Title" }
+        - { key: status, label: "Status" }
+        - { key: version, label: "Version" }
