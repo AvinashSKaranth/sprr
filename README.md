@@ -112,7 +112,23 @@ npm run deploy
 
 # 6. Run full test suite (Postgres tmpfs integration tests + Svelte check)
 npm test
+npm run test:e2e               # Playwright against a throwaway SQLite backend
+
+# 7. Demo data: workspace "Acme Demo" with admin/manager/member/viewer@example.com
+#    (password Password123!). Idempotent; refuses NODE_ENV=production.
+npm run seed
+
+# 8. Scaffold a CRUD feature (table, migrations, RBAC module, API, page)
+npm run gen:crud -- projects name:string! budget:numeric notes:text done:boolean due:datetime
+npm run gen:api                # refresh OpenAPI snapshot + typed client
+
+# 9. Postgres backup / restore (pg_dump custom format; uses the compose
+#    `postgres` service when pg_dump isn't installed)
+npm run db:backup              # → backups/sprr-<timestamp>.dump
+npm run db:restore -- backups/sprr-<timestamp>.dump
 ```
+
+For production, start from `.env.production.example` (every required variable, with notes).
 
 ### Manual Individual Commands
 
@@ -215,6 +231,15 @@ Resources with `.version_column("version")` protect against concurrent update co
 Resources with `.safe_delete("is_deleted")` flag rows rather than purging them:
 - `DELETE /api/items/:id` sets `is_deleted = 1`.
 - Subsequent queries hide the record (`404 Not Found`).
+
+### CRUD Generator
+`npm run gen:crud -- <table> <field:type[!]>...` writes:
+- `migrations/{up,down}/<ts>_create_<table>.sql`: table with `tenant_id`, `version`, `is_deleted`, audit columns; registers the RBAC module (`business = true`) and gives every existing role the same access it has to `items`.
+- `backend/src/modules/<table>/mod.rs`: dbmr model + router behind the RBAC guard (own/tenant/global scopes, optimistic locking, soft delete).
+- `frontend/src/routes/<table>/+page.svelte`: list/create/edit/delete via `CrudPage`, with 409 handling.
+- Wiring at the `gen:crud` markers in `lib.rs`, `modules/mod.rs`, the router `ACCESS` map and the nav.
+
+Types: `string`, `text`, `integer`, `numeric`, `boolean`, `datetime`; `!` marks required. New workspaces get Manager/Member/Viewer defaults for every `business` module.
 
 ---
 

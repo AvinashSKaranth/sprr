@@ -45,6 +45,7 @@ use modules::{
     rbac::{rbac_router, RbacState},
     tenants::{tenants_router, TenantModuleState},
 };
+// gen:crud use
 
 pub struct App {
     pub router: Router,
@@ -99,6 +100,7 @@ pub async fn build_app(
     let items = build_item_model(adapter.clone(), Some(db.clone()))?;
     let files = build_file_model(adapter.clone())?;
     let store = build_store(config)?;
+    // gen:crud model
 
     let router_opts = RouterOptions::default();
     let read_opts = RouterOptions::read_only();
@@ -110,6 +112,7 @@ pub async fn build_app(
             ("/api/files", &files, &read_opts),
             ("/api/jobs", &jobs, &read_opts),
             ("/api/audit", &audit, &read_opts),
+            // gen:crud spec
         ],
     );
     crate::openapi::extend(&mut spec);
@@ -209,6 +212,7 @@ pub async fn build_app(
             jobs_router(JobApi { jobs: jobs.clone(), audit: audit.clone(), db: db.clone(), registry: runner.registry.clone() }),
         )
         .nest("/api/audit", audit_router(audit.clone(), db.clone()))
+        // gen:crud route
         .layer(from_fn_with_state(AuthzState { db: db.clone() }, principal_middleware))
         .layer(from_fn_with_state(
             RateLimitConfig {

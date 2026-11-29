@@ -24,7 +24,6 @@ use crate::util::{
     random_token, sha256_hex, ts, valid_email, ApiResult,
 };
 
-pub const BUSINESS_MODULES: [&str; 3] = ["items", "files", "jobs"];
 
 #[derive(Clone)]
 pub struct RbacState {
@@ -83,7 +82,8 @@ fn read_tenant() -> Perm {
 }
 
 /// Mirrors the backfill in migration `20261129120000_rbac_auth_platform`.
-pub fn system_roles(modules: &[String]) -> Vec<(&'static str, &'static str, BTreeMap<String, Perm>)> {
+/// `business`: modules flagged `modules.business` (Manager/Member/Viewer defaults).
+pub fn system_roles(modules: &[String], business: &[String]) -> Vec<(&'static str, &'static str, BTreeMap<String, Perm>)> {
     let pick = |keys: &[&str], p: Perm| -> BTreeMap<String, Perm> {
         modules
             .iter()
@@ -92,14 +92,24 @@ pub fn system_roles(modules: &[String]) -> Vec<(&'static str, &'static str, BTre
             .collect()
     };
     let all: Vec<&str> = modules.iter().map(String::as_str).collect();
-    let mut manager = pick(&BUSINESS_MODULES, full(true, true));
+    let business: Vec<&str> = business.iter().map(String::as_str).collect();
+    let mut manager = pick(&business, full(true, true));
     manager.extend(pick(&["audit", "users", "roles"], read_tenant()));
     vec![
         ("Admin", "Full control of the workspace", pick(&all, full(true, true))),
         ("Manager", "Manage and approve workspace data", manager),
-        ("Member", "Create and manage own records", pick(&BUSINESS_MODULES, full(false, false))),
-        ("Viewer", "Read-only access", pick(&BUSINESS_MODULES, read_tenant())),
+        ("Member", "Create and manage own records", pick(&business, full(false, false))),
+        ("Viewer", "Read-only access", pick(&business, read_tenant())),
     ]
+}
+
+async fn business_module_keys(db: &Db) -> ApiResult<Vec<String>> {
+    Ok(db
+        .query("SELECT module_key FROM modules WHERE business = ? ORDER BY sort_order", &[DbValue::Bool(true)])
+        .await?
+        .iter()
+        .filter_map(|r| get_str(r, "module_key"))
+        .collect())
 }
 
 async fn module_keys(db: &Db) -> ApiResult<Vec<String>> {
@@ -207,8 +217,9 @@ pub async fn provision_tenant(db: &Db, name: &str, owner: i64) -> ApiResult<Stri
     )
     .await?;
     let modules = module_keys(&txdb).await?;
+    let business = business_module_keys(&txdb).await?;
     let mut admin_role = 0;
-    for (role, desc, perms) in system_roles(&modules) {
+    for (role, desc, perms) in system_roles(&modules, &business) {
         let id = insert_role(&txdb, &tenant_id, role, Some(desc), true).await?;
         write_permissions(&txdb, id, &perms).await?;
         if role == "Admin" {
@@ -864,7 +875,7 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let roles = system_roles(&mods);
+        let roles = system_roles(&mods, &mods[..3]);
         let admin = &roles[0].2;
         assert_eq!(admin.len(), 6);
         assert!(admin.values().all(|p| p.tenant && !p.global));

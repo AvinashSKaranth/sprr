@@ -192,6 +192,7 @@ export const ACCESS: Record<string, Access> = {
   '/jobs': ['jobs', 'read'],
   '/audit': ['audit', 'read'],
   '/admin': ['users', 'read'],
+  // gen:crud access
 };
 
 export function accessFor(path: string): Access {

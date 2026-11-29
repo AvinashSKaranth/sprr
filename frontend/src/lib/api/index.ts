@@ -196,3 +196,16 @@ export const api = {
   resumeJob: (n: number) => unwrap(client.POST('/api/jobs/{id}/resume', id(n))),
   cancelJob: (n: number) => unwrap(client.POST('/api/jobs/{id}/cancel', id(n))),
 };
+
+/** Untyped CRUD helper for dbmr resources (generated pages use it through CrudPage). */
+export function crud<T extends Record<string, unknown>>(base: string) {
+  const c = client as any;
+  const one = (n: unknown) => ({ params: { path: { id: String(n) } } });
+  return {
+    list: (search?: string) => unwrap<PageResult<T>>(c.GET(base, { params: { query: { search: search?.trim() || undefined } } })),
+    get: (n: unknown) => unwrap<T>(c.GET(`${base}/{id}`, one(n))),
+    create: (body: Partial<T>) => unwrap<T>(c.POST(base, { body })),
+    update: (n: unknown, body: Partial<T>) => unwrap<T>(c.PATCH(`${base}/{id}`, { ...one(n), body })),
+    remove: (n: unknown) => unwrap<unknown>(c.DELETE(`${base}/{id}`, one(n))),
+  };
+}

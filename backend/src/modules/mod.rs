@@ -8,3 +8,4 @@ pub mod jobs;
 pub mod outbox;
 pub mod rbac;
 pub mod tenants;
+// gen:crud mod

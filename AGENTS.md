@@ -106,6 +106,12 @@ npm run docker:publish
 # Deploy stack
 npm run deploy
 
+# Demo data, CRUD scaffolding, backups
+npm run seed                   # demo workspace + one user per system role
+npm run gen:crud -- <table> <field:type[!]>...   # see README "CRUD Generator"
+npm run gen:api                # after any backend route change
+npm run db:backup / db:restore -- <file>
+
 # Run full deterministic verification suite (tmpfs Postgres tests, Clippy, Svelte diagnostics, Audit, Trivy, OQs, and docs/report.html)
 npm test
 ```
@@ -202,4 +208,5 @@ The migration runner ([`backend/src/db/migrations.rs`](file:///C:/Workspace/eFor
 3. **Never wrap `db` in `Arc::new`**: `SqliteAdapter::connect` and `PostgresAdapter::connect` return `Arc<Self>`.
 4. **Always use row-level scopes for tenant resources**: Never manually filter tenant IDs in handlers; use `req.extensions_mut().insert(Scope::new([("tenant_id", json!(t))]))`.
 5. **Optimistic Locking**: When updating versioned models, pass the version in the body or via `If-Match` header. Re-fetch on `409 Conflict`.
-6. **Styling with `svelte-multistyle-ui`**: Never hardcode colors; use `--t-*` CSS tokens so components respond to user-selected styles and themes.
+6. **New resources go through `npm run gen:crud`** (or copy its output): every tenant table needs a `modules` row, role permissions, and the RBAC `Guard`. Don't delete the `gen:crud` marker comments.
+7. **Styling with `svelte-multistyle-ui`**: Never hardcode colors; use `--t-*` CSS tokens so components respond to user-selected styles and themes.

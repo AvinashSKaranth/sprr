@@ -62,6 +62,7 @@
         {#if session.can('audit')}<a href="/audit" class:active={page.path.startsWith('/audit')}>{t('nav.audit')}</a>{/if}
         {#if session.isAuthenticated}<a href="/tenants" class:active={page.path.startsWith('/tenants')}>{t('nav.tenants')}</a>{/if}
         {#if session.can('users')}<a href="/admin" class:active={page.path.startsWith('/admin')}>{t('nav.admin')}</a>{/if}
+        <!-- gen:crud nav -->
         <a href="/health" class:active={page.path.startsWith('/health')}>{t('nav.health')}</a>
         {#if session.isAuthenticated}<a href="/profile" class:active={page.path.startsWith('/profile')}>{t('nav.profile')}</a>{/if}
       </nav>
