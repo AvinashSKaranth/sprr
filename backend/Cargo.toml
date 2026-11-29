@@ -3,6 +3,10 @@ name = "sprr-backend"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "sprr_backend"
+path = "src/lib.rs"
+
 [dependencies]
 dbmr = { version = "0.0.1", features = ["postgres", "sqlite"] }
 axum = "0.8"
@@ -28,6 +32,8 @@ hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"
 urlencoding = "2.1"
+totp-rs = { version = "5.7", features = ["otpauth", "gen_secret"] }
+subtle = "2.6"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

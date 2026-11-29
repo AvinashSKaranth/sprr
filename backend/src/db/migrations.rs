@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
-use dbmr::{DatabaseAdapter, DbValue};
+use dbmr::{DatabaseAdapter, DbValue, Transaction};
 
-const EMBEDDED_INITIAL_UP: &str = include_str!("../../../migrations/up/20261121000000_create_initial_schema.sql");
-const EMBEDDED_INITIAL_NAME: &str = "20261121000000_create_initial_schema.sql";
 
 /// Locate the migrations directory by checking standard relative paths
 pub fn resolve_migrations_dir() -> Option<PathBuf> {
@@ -59,8 +57,8 @@ pub fn filter_sql_for_dialect(sql: &str, is_postgres: bool) -> String {
 /// Adapt PostgreSQL-style DDL statements to run cleanly on SQLite
 pub fn adapt_sql_for_sqlite(sql: &str) -> String {
     filter_sql_for_dialect(sql, false)
-        .replace("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         .replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        .replace("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         .replace("TIMESTAMPTZ", "TEXT")
         .replace("JSONB", "TEXT")
         .replace("NOW()", "datetime('now', 'utc')")
@@ -235,17 +233,23 @@ pub async fn run_migrations(
                     adapt_sql_for_sqlite(&raw_sql)
                 };
 
-                let statements = split_sql_statements(&sql);
-                for stmt in statements {
-                    db.query(&stmt, &[]).await?;
+                // One transaction per file: a failing statement leaves no partial schema.
+                let tx = Transaction::begin(db).await?;
+                {
+                    let txdb = tx.adapter();
+                    for stmt in split_sql_statements(&sql) {
+                        txdb.query(&stmt, &[]).await.map_err(|e| {
+                            format!("Migration {filename} failed: {} -- statement: {stmt}", e.message())
+                        })?;
+                    }
+                    let escaped_name = filename.replace('\'', "''");
+                    txdb.query(
+                        &format!("INSERT INTO _migrations (name) VALUES ('{escaped_name}')"),
+                        &[],
+                    )
+                    .await?;
                 }
-
-                let escaped_name = filename.replace('\'', "''");
-                let insert_sql = format!(
-                    "INSERT INTO _migrations (name) VALUES ('{}')",
-                    escaped_name
-                );
-                db.query(&insert_sql, &[]).await?;
+                tx.commit().await?;
 
                 newly_applied.push(filename);
             }
@@ -254,28 +258,7 @@ pub async fn run_migrations(
         }
     }
 
-    // Fallback if migrations/ directory is not on disk (e.g. bare binary container)
-    if !applied_set.contains(EMBEDDED_INITIAL_NAME) {
-        tracing::info!("Applying embedded baseline migration: {}", EMBEDDED_INITIAL_NAME);
-        let sql = if is_postgres {
-            filter_sql_for_dialect(EMBEDDED_INITIAL_UP, true)
-        } else {
-            adapt_sql_for_sqlite(EMBEDDED_INITIAL_UP)
-        };
-
-        for stmt in split_sql_statements(&sql) {
-            db.query(&stmt, &[]).await?;
-        }
-
-        let insert_sql = format!(
-            "INSERT INTO _migrations (name) VALUES ('{}')",
-            EMBEDDED_INITIAL_NAME
-        );
-        db.query(&insert_sql, &[]).await?;
-        newly_applied.push(EMBEDDED_INITIAL_NAME.to_string());
-    }
-
-    Ok(newly_applied)
+    Err("migrations/ directory not found; set MIGRATIONS_DIR".into())
 }
 
 /// Rollback the most recently applied migration using the corresponding migrations/down/ file
@@ -315,16 +298,20 @@ pub async fn rollback_latest_migration(
         adapt_sql_for_sqlite(&raw_sql)
     };
 
-    for stmt in split_sql_statements(&sql) {
-        db.query(&stmt, &[]).await?;
+    let tx = Transaction::begin(db).await?;
+    {
+        let txdb = tx.adapter();
+        for stmt in split_sql_statements(&sql) {
+            txdb.query(&stmt, &[]).await?;
+        }
+        let escaped_name = latest_name.replace('\'', "''");
+        txdb.query(
+            &format!("DELETE FROM _migrations WHERE name = '{escaped_name}'"),
+            &[],
+        )
+        .await?;
     }
-
-    let escaped_name = latest_name.replace('\'', "''");
-    let delete_sql = format!(
-        "DELETE FROM _migrations WHERE name = '{}'",
-        escaped_name
-    );
-    db.query(&delete_sql, &[]).await?;
+    tx.commit().await?;
 
     Ok(Some(latest_name))
 }

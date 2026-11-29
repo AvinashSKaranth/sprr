@@ -1,1038 +1,1199 @@
-use std::sync::Arc;
+//! Authentication: password + lockout, TOTP MFA, DB-backed sessions (list/revoke),
+//! email verification, password reset, magic code/link, OAuth, invite acceptance.
+use std::sync::{Arc, LazyLock};
+
 use axum::{
-    extract::{Extension, Path, Query as AxumQuery, Request, State},
+    extract::{Extension, Path, Query as AxumQuery, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Form, Json, Router,
 };
-use chrono::Utc;
-use dbmr::core::types::{row, row_to_json};
-use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
+use chrono::Duration;
+use dbmr::{DbValue, Model, RowMap};
 use rand::Rng;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use uuid::Uuid;
+use serde::Deserialize;
+use serde_json::{json, Value};
 
+pub mod mfa;
 pub mod password;
 pub mod providers;
+pub mod tokens;
+
+use self::mfa::SecretBox;
 use self::password::{hash_password, verify_password};
 use self::providers::{
-    build_oauth_authorize_url, exchange_oauth_code_for_email, send_magic_email,
-    AuthProvidersConfig,
+    build_oauth_authorize_url, exchange_oauth_code_for_email, send_email, AuthProvidersConfig,
+    EmailTransportConfig,
 };
+use crate::authz::{resolve_session, Principal, CSRF_COOKIE, SESSION_COOKIE};
+use crate::db::Db;
 use crate::modules::audit::log_audit_event;
-use crate::modules::tenants::hash_invite_token;
-use crate::session::markers::AuthMarkerStore;
-use crate::session::{extract_token, SessionData, SessionStore};
+use crate::modules::rbac::{add_membership, placeholders, provision_tenant, role_id_by_name};
+use crate::util::{
+    bad_request, check_password_policy, conflict, err, forbidden, get_i64, get_str, get_ts,
+    normalize_email, not_found, now, random_token, sha256_hex, ts, unauthorized, valid_email,
+    ApiResult,
+};
 
-pub fn build_user_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
-    Model::builder(db, "users")
-        .primary_key("user_id")
-        .column("user_id", "integer")
-        .column("email", "required|email")
-        .column("password_hash", "string")
-        .column("session_version", "integer")
-        .column("created_at", "string|nullable")
-        .column("modified_at", "string|nullable")
-        .created_at("created_at")
-        .modified_at("modified_at")
-        .hidden(["password_hash"])
-        .unique(["email"])
-        .search_columns(["email"])
-        .build()
-}
+pub const SESSION_TTL_DAYS: i64 = 7;
+pub const MAX_FAILED_LOGINS: i64 = 5;
+pub const LOCKOUT_MINUTES: i64 = 15;
+
+const USER_COLS: &str = "user_id, email, password_hash, failed_login_count, locked_until, \
+    totp_secret, totp_enabled_at, totp_recovery_codes, email_verified_at, is_superadmin";
+
+/// Verified against when the email is unknown so both paths cost one Argon2 run.
+static DUMMY_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("timing-equalizer").unwrap_or_default());
 
 #[derive(Clone)]
 pub struct AuthState {
-    pub users: Model,
-    pub tenants: Model,
-    pub memberships: Model,
-    pub invites: Model,
+    pub db: Db,
     pub audit: Model,
-    pub session_store: Arc<dyn SessionStore>,
-    pub marker_store: Arc<dyn AuthMarkerStore>,
     pub providers: AuthProvidersConfig,
     pub is_development: bool,
-}
-
-#[derive(Deserialize)]
-pub struct RegisterPayload {
-    pub email: String,
-    pub password: String,
-    pub tenant_name: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct LoginPayload {
-    pub email: String,
-    pub password: String,
-    pub tenant_id: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct AuthResponse {
-    pub token: String,
-    pub user: serde_json::Value,
-}
-
-#[derive(Deserialize)]
-pub struct ChangePasswordPayload {
-    pub current_password: String,
-    pub new_password: String,
-}
-
-#[derive(Deserialize)]
-pub struct AcceptInvitePayload {
-    pub token: String,
-    pub password: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct MagicLinkRequestPayload {
-    pub email: String,
-}
-
-#[derive(Deserialize)]
-pub struct MagicCodeVerifyPayload {
-    pub email: String,
-    pub code: String,
-}
-
-#[derive(Deserialize)]
-pub struct MagicTokenQuery {
-    pub token: String,
-}
-
-#[derive(Deserialize)]
-pub struct OAuthStartQuery {
-    pub mode: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct OAuthCallbackParams {
-    pub code: Option<String>,
-    pub state: Option<String>,
-    pub error: Option<String>,
+    pub secrets: SecretBox,
+    pub superadmins: Arc<Vec<String>>,
 }
 
 pub fn auth_router(state: AuthState) -> Router {
     Router::new()
         .route("/providers", get(providers_handler))
-        .route("/register", post(register_handler))
-        .route("/login", post(login_handler))
-        .route("/me", get(me_handler))
-        .route("/password", post(change_password_handler))
-        .route("/logout", post(logout_handler))
-        .route("/invites/accept", post(accept_invite_handler))
-        .route("/email/magic-link", post(request_magic_link_handler))
-        .route(
-            "/email/verify",
-            post(verify_magic_code_handler).get(verify_magic_token_handler),
-        )
-        .route("/oauth/{provider}", get(oauth_start_handler))
+        .route("/register", post(register))
+        .route("/login", post(login))
+        .route("/mfa/verify", post(mfa_verify))
+        .route("/me", get(me))
+        .route("/logout", post(logout))
+        .route("/password", post(change_password))
+        .route("/password/forgot", post(forgot_password))
+        .route("/password/reset", post(reset_password))
+        .route("/verify-email/request", post(request_verification))
+        .route("/verify-email/confirm", post(confirm_verification))
+        .route("/sessions", get(list_sessions))
+        .route("/sessions/revoke-others", post(revoke_other_sessions))
+        .route("/sessions/{session_id}", delete(revoke_session))
+        .route("/mfa/setup", post(mfa_setup))
+        .route("/mfa/enable", post(mfa_enable))
+        .route("/mfa/disable", post(mfa_disable))
+        .route("/mfa/recovery-codes", post(mfa_regenerate))
+        .route("/invites/accept", post(accept_invite))
+        .route("/email/magic-link", post(request_magic))
+        .route("/email/verify", post(verify_magic_code).get(verify_magic_link))
+        .route("/oauth/{provider}", get(oauth_start))
         .route(
             "/oauth/{provider}/callback",
-            get(oauth_callback_get_handler).post(oauth_callback_post_handler),
+            get(oauth_callback_get).post(oauth_callback_post),
         )
         .with_state(state)
 }
 
-fn make_cookie(token: &str, max_age: i64, is_development: bool) -> HeaderValue {
-    let secure_attr = if is_development { "" } else { "; Secure" };
-    let cookie = format!(
-        "sprr_session={token}; Path=/; HttpOnly; SameSite=Lax{secure_attr}; Max-Age={max_age}"
-    );
-    HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
-}
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
-fn err_resp(status: StatusCode, msg: &str) -> (StatusCode, Json<serde_json::Value>) {
-    (status, Json(json!({ "message": msg, "type": "danger" })))
-}
-
-async fn register_handler(
-    State(state): State<AuthState>,
-    Json(payload): Json<RegisterPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let email = payload.email.trim().to_lowercase();
-    if email.is_empty() || !email.contains('@') || payload.password.len() < 6 {
-        return Err(err_resp(
-            StatusCode::BAD_REQUEST,
-            "Valid email and password (>= 6 characters) are required.",
-        ));
-    }
-
-    // Always provision a new tenant on registration; never trust client tenant_id or role
-    let tenant_id = format!("tenant-{}", &Uuid::new_v4().to_string()[..8]);
-    let tenant_name = payload
-        .tenant_name
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| "Default Workspace".to_string());
-    let role = "admin".to_string();
-
-    let ctx = Context::system();
-
-    state
-        .tenants
-        .upsert(
-            row([
-                ("tenant_id", DbValue::Text(tenant_id.clone())),
-                ("name", DbValue::Text(tenant_name.clone())),
-                ("status", DbValue::Text("active".to_string())),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    let hashed = hash_password(&payload.password)
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-
-    let user_row = state
-        .users
-        .insert(
-            row([
-                ("email", DbValue::Text(email.clone())),
-                ("password_hash", DbValue::Text(hashed)),
-                ("session_version", DbValue::Int(1)),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            let status = match e.status_code() {
-                409 => StatusCode::CONFLICT,
-                422 => StatusCode::UNPROCESSABLE_ENTITY,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            err_resp(status, e.message())
-        })?
-        .ok_or_else(|| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Failed to retrieve created user"))?;
-
-    let user_id = match user_row.get("user_id") {
-        Some(DbValue::Int(id)) => *id as i64,
-        _ => 0,
-    };
-
-    state
-        .memberships
-        .insert(
-            row([
-                ("user_id", DbValue::from(user_id)),
-                ("tenant_id", DbValue::Text(tenant_id.clone())),
-                ("role", DbValue::Text(role.clone())),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    let _ = log_audit_event(
-        &state.audit,
-        &tenant_id,
-        &user_id.to_string(),
-        "REGISTER",
-        "users",
-        &user_id.to_string(),
-        Some(json!({ "email": email, "role": role, "tenant_name": tenant_name })),
-    )
-    .await;
-
-    let session_data = SessionData {
-        user_id,
-        email,
-        tenant_id: tenant_id.clone(),
-        role: role.clone(),
-        session_version: 1,
-    };
-
-    let session_token = state
-        .session_store
-        .create_session(&session_data, 7 * 24 * 3600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    let mut user_json = row_to_json(&user_row);
-    if let Some(map) = user_json.as_object_mut() {
-        map.insert("tenant_id".to_string(), json!(tenant_id));
-        map.insert("role".to_string(), json!(role));
-    }
-
-    Ok((
-        StatusCode::CREATED,
-        headers,
-        Json(AuthResponse {
-            token: session_token,
-            user: user_json,
-        }),
-    ))
-}
-
-async fn login_handler(
-    State(state): State<AuthState>,
-    Json(payload): Json<LoginPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let ctx = Context::system();
-    let email_clean = payload.email.trim().to_lowercase();
-
-    let user = state
-        .users
-        .with_hidden()
-        .find_one(Query::new().eq("email", email_clean.as_str()), &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-        .ok_or_else(|| err_resp(StatusCode::UNAUTHORIZED, "Invalid email or password"))?;
-
-    let stored_hash = match user.get("password_hash") {
-        Some(DbValue::Text(h)) => h.clone(),
-        _ => String::new(),
-    };
-
-    if !verify_password(&payload.password, &stored_hash) {
-        return Err(err_resp(StatusCode::UNAUTHORIZED, "Invalid email or password"));
-    }
-
-    let user_id = match user.get("user_id") {
-        Some(DbValue::Int(id)) => *id as i64,
-        _ => 0,
-    };
-    let session_version = match user.get("session_version") {
-        Some(DbValue::Int(v)) => *v as i64,
-        _ => 1,
-    };
-    let email = match user.get("email") {
-        Some(DbValue::Text(e)) => e.clone(),
-        _ => email_clean,
-    };
-
-    let membership_query = match payload.tenant_id.as_deref() {
-        Some(tid) if !tid.trim().is_empty() => {
-            Query::new().eq("user_id", user_id).eq("tenant_id", tid.trim())
+/// Sends (or, in development without a transport, logs) an email. Failures are logged,
+/// never surfaced, so responses cannot be used to probe addresses.
+// ponytail: direct send; the outbox table makes this durable (P4).
+pub async fn mail(providers: &AuthProvidersConfig, is_dev: bool, to: &str, subject: &str, body: &str) {
+    if matches!(providers.email_transport, EmailTransportConfig::None) {
+        if is_dev {
+            tracing::info!(to, subject, "[dev mail]\n{body}");
+        } else {
+            tracing::error!(to, subject, "email transport not configured; message dropped");
         }
-        _ => Query::new().eq("user_id", user_id),
-    };
-
-    let membership = state
-        .memberships
-        .find_one(membership_query, &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-        .ok_or_else(|| err_resp(StatusCode::FORBIDDEN, "No active workspace membership found"))?;
-
-    let tenant_id = match membership.get("tenant_id") {
-        Some(DbValue::Text(t)) => t.clone(),
-        _ => String::new(),
-    };
-    let role = match membership.get("role") {
-        Some(DbValue::Text(r)) => r.clone(),
-        _ => "user".to_string(),
-    };
-
-    let _ = log_audit_event(
-        &state.audit,
-        &tenant_id,
-        &user_id.to_string(),
-        "LOGIN",
-        "auth",
-        &user_id.to_string(),
-        Some(json!({ "email": email, "role": role })),
-    )
-    .await;
-
-    let session_data = SessionData {
-        user_id,
-        email,
-        tenant_id: tenant_id.clone(),
-        role: role.clone(),
-        session_version,
-    };
-
-    let session_token = state
-        .session_store
-        .create_session(&session_data, 7 * 24 * 3600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    let mut safe_user = user;
-    safe_user.shift_remove("password_hash");
-    let mut user_json = row_to_json(&safe_user);
-    if let Some(map) = user_json.as_object_mut() {
-        map.insert("tenant_id".to_string(), json!(tenant_id));
-        map.insert("role".to_string(), json!(role));
+        return;
     }
-
-    Ok((
-        StatusCode::OK,
-        headers,
-        Json(AuthResponse {
-            token: session_token,
-            user: user_json,
-        }),
-    ))
-}
-
-async fn me_handler(
-    session: Option<Extension<SessionData>>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    match session {
-        Some(Extension(data)) => Ok(Json(json!({ "user": data }))),
-        None => Err(err_resp(StatusCode::UNAUTHORIZED, "Not authenticated")),
+    if let Err(e) = send_email(&providers.email_transport, to, subject, body).await {
+        tracing::error!(to, subject, "email send failed: {e}");
     }
 }
 
-async fn change_password_handler(
-    State(state): State<AuthState>,
-    session: Option<Extension<SessionData>>,
-    Json(payload): Json<ChangePasswordPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let Extension(sess) = session.ok_or_else(|| err_resp(StatusCode::UNAUTHORIZED, "Not authenticated"))?;
-
-    if payload.new_password.len() < 6 {
-        return Err(err_resp(
-            StatusCode::BAD_REQUEST,
-            "New password must be at least 6 characters.",
-        ));
-    }
-
-    let ctx = Context::system();
-    let user = state
-        .users
-        .with_hidden()
-        .find_one(Query::new().eq("user_id", sess.user_id), &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-        .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "User not found"))?;
-
-    let stored_hash = match user.get("password_hash") {
-        Some(DbValue::Text(h)) => h.clone(),
-        _ => String::new(),
-    };
-
-    if !verify_password(&payload.current_password, &stored_hash) {
-        return Err(err_resp(StatusCode::UNAUTHORIZED, "Current password is incorrect"));
-    }
-
-    let current_ver = match user.get("session_version") {
-        Some(DbValue::Int(v)) => *v as i64,
-        _ => 1,
-    };
-    let next_ver = current_ver + 1;
-
-    let new_hash = hash_password(&payload.new_password)
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-
-    state
-        .users
-        .patch(
-            row([
-                ("user_id", DbValue::from(sess.user_id)),
-                ("password_hash", DbValue::from(new_hash)),
-                ("session_version", DbValue::from(next_ver)),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    let _ = log_audit_event(
-        &state.audit,
-        &sess.tenant_id,
-        &sess.user_id.to_string(),
-        "PASSWORD_CHANGE",
-        "users",
-        &sess.user_id.to_string(),
-        None,
-    )
-    .await;
-
-    // Issue a fresh session for this client with the bumped session_version;
-    // all other sessions with the old session_version are now rejected by auth_middleware.
-    let updated_sess = SessionData {
-        session_version: next_ver,
-        ..sess
-    };
-    let new_token = state
-        .session_store
-        .create_session(&updated_sess, 7 * 24 * 3600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&new_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    Ok((
-        StatusCode::OK,
-        headers,
-        Json(json!({
-            "message": "Password updated successfully",
-            "token": new_token,
-            "type": "success"
-        })),
-    ))
-}
-
-async fn accept_invite_handler(
-    State(state): State<AuthState>,
-    Json(payload): Json<AcceptInvitePayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let raw_token = payload.token.trim();
-    if raw_token.is_empty() {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "Invite token is required."));
-    }
-
-    let token_hash = hash_invite_token(raw_token);
-    let ctx = Context::system();
-
-    let invite = state
-        .invites
-        .with_hidden()
-        .find_one(Query::new().eq("token_hash", token_hash.as_str()), &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-        .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "Invalid or expired invite token."))?;
-
-    if matches!(invite.get("accepted_at"), Some(DbValue::Text(s)) if !s.is_empty()) {
-        return Err(err_resp(StatusCode::CONFLICT, "This invite has already been accepted."));
-    }
-
-    let expires_at = match invite.get("expires_at") {
-        Some(DbValue::Text(s)) => s.clone(),
-        _ => String::new(),
-    };
-    if expires_at < Utc::now().to_rfc3339() {
-        return Err(err_resp(StatusCode::GONE, "This invite has expired."));
-    }
-
-    let invite_id = match invite.get("invite_id") {
-        Some(DbValue::Int(id)) => *id as i64,
-        _ => 0,
-    };
-    let email = match invite.get("email") {
-        Some(DbValue::Text(e)) => e.trim().to_lowercase(),
-        _ => String::new(),
-    };
-    let tenant_id = match invite.get("tenant_id") {
-        Some(DbValue::Text(t)) => t.clone(),
-        _ => String::new(),
-    };
-    let role = match invite.get("role") {
-        Some(DbValue::Text(r)) => r.clone(),
-        _ => "user".to_string(),
-    };
-
-    let existing_user = state
-        .users
-        .find_one(Query::new().eq("email", email.as_str()), &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    let (user_id, session_version, user_json) = if let Some(u) = existing_user {
-        let uid = match u.get("user_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => 0,
-        };
-        let ver = match u.get("session_version") {
-            Some(DbValue::Int(v)) => *v as i64,
-            _ => 1,
-        };
-        (uid, ver, row_to_json(&u))
-    } else {
-        let pw = payload.password.unwrap_or_default();
-        if pw.len() < 6 {
-            return Err(err_resp(
-                StatusCode::BAD_REQUEST,
-                "Password (>= 6 characters) is required to activate your account.",
-            ));
-        }
-        let pw_hash = hash_password(&pw)
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-        let created = state
-            .users
-            .insert(
-                row([
-                    ("email", DbValue::from(email.clone())),
-                    ("password_hash", DbValue::from(pw_hash)),
-                    ("session_version", DbValue::Int(1)),
-                ]),
-                &ctx,
-            )
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-            .ok_or_else(|| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create user"))?;
-
-        let uid = match created.get("user_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => 0,
-        };
-        (uid, 1, row_to_json(&created))
-    };
-
-    // Add membership if not already present
-    let existing_membership = state
-        .memberships
-        .find_one(
-            Query::new()
-                .eq("user_id", user_id)
-                .eq("tenant_id", tenant_id.as_str()),
-            &ctx,
-        )
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    if existing_membership.is_none() {
-        state
-            .memberships
-            .insert(
-                row([
-                    ("user_id", DbValue::from(user_id)),
-                    ("tenant_id", DbValue::Text(tenant_id.clone())),
-                    ("role", DbValue::Text(role.clone())),
-                ]),
-                &ctx,
-            )
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-    }
-
-    let _ = state
-        .invites
-        .patch(
-            row([
-                ("invite_id", DbValue::from(invite_id)),
-                ("accepted_at", DbValue::Text(Utc::now().to_rfc3339())),
-            ]),
-            &ctx,
-        )
-        .await;
-
-    let _ = log_audit_event(
-        &state.audit,
-        &tenant_id,
-        &user_id.to_string(),
-        "ACCEPT_INVITE",
-        "memberships",
-        &email,
-        Some(json!({ "role": role })),
-    )
-    .await;
-
-    let session_data = SessionData {
-        user_id,
-        email,
-        tenant_id: tenant_id.clone(),
-        role: role.clone(),
-        session_version,
-    };
-
-    let session_token = state
-        .session_store
-        .create_session(&session_data, 7 * 24 * 3600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    let mut ujson = user_json;
-    if let Some(map) = ujson.as_object_mut() {
-        map.insert("tenant_id".to_string(), json!(tenant_id));
-        map.insert("role".to_string(), json!(role));
-    }
-
-    Ok((
-        StatusCode::OK,
-        headers,
-        Json(AuthResponse {
-            token: session_token,
-            user: ujson,
-        }),
-    ))
-}
-
-async fn logout_handler(
-    State(state): State<AuthState>,
-    session: Option<Extension<SessionData>>,
-    req: Request,
-) -> impl IntoResponse {
-    if let Some(Extension(data)) = session {
+async fn audit(st: &AuthState, tenant: Option<&str>, user_id: i64, action: &str, details: Value) {
+    if let Some(t) = tenant {
         let _ = log_audit_event(
-            &state.audit,
-            &data.tenant_id,
-            &data.user_id.to_string(),
-            "LOGOUT",
+            &st.audit,
+            t,
+            &user_id.to_string(),
+            action,
             "auth",
-            &data.user_id.to_string(),
-            None,
+            &user_id.to_string(),
+            Some(details),
         )
         .await;
     }
+}
 
-    if let Some(token) = extract_token(&req) {
-        let _ = state.session_store.destroy(&token).await;
+fn session_principal(p: Option<Extension<Principal>>) -> ApiResult<Principal> {
+    let p = crate::authz::principal(p)?;
+    if p.session_id.is_none() {
+        return Err(forbidden("This endpoint requires an interactive session, not an API key."));
     }
+    Ok(p)
+}
 
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie("", 0, state.is_development),
-    );
+async fn user_by_email(db: &Db, email: &str) -> ApiResult<Option<RowMap>> {
+    Ok(db
+        .query(&format!("SELECT {USER_COLS} FROM users WHERE email = ?"), &[DbValue::from(email)])
+        .await?
+        .into_iter()
+        .next())
+}
 
+async fn user_by_id(db: &Db, user_id: i64) -> ApiResult<RowMap> {
+    db.query(&format!("SELECT {USER_COLS} FROM users WHERE user_id = ?"), &[DbValue::from(user_id)])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| not_found("User not found."))
+}
+
+async fn insert_user(st: &AuthState, db: &Db, email: &str, password: &str, verified: bool) -> ApiResult<i64> {
+    let hash = hash_password(password)?;
+    let verified_at = verified.then(|| ts(now()));
+    db.query(
+        &format!(
+            "INSERT INTO users (email, password_hash, is_superadmin, email_verified_at) \
+             VALUES (?, ?, ?, {}) RETURNING user_id",
+            db.ts()
+        ),
+        &[
+            DbValue::from(email),
+            DbValue::from(hash),
+            DbValue::Bool(st.superadmins.iter().any(|s| s == email)),
+            verified_at.map_or(DbValue::Null, DbValue::from),
+        ],
+    )
+    .await?
+    .first()
+    .and_then(|r| get_i64(r, "user_id"))
+    .ok_or_else(|| "user insert returned no id".to_string().into())
+}
+
+async fn pick_tenant(db: &Db, user_id: i64, preferred: Option<&str>) -> ApiResult<Option<String>> {
+    if let Some(t) = preferred.filter(|t| !t.trim().is_empty()) {
+        let rows = db
+            .query(
+                "SELECT tenant_id FROM memberships WHERE user_id = ? AND tenant_id = ?",
+                &[DbValue::from(user_id), DbValue::from(t.trim())],
+            )
+            .await?;
+        if !rows.is_empty() {
+            return Ok(Some(t.trim().to_string()));
+        }
+    }
+    Ok(db
+        .query(
+            "SELECT tenant_id FROM memberships WHERE user_id = ? ORDER BY membership_id LIMIT 1",
+            &[DbValue::from(user_id)],
+        )
+        .await?
+        .first()
+        .and_then(|r| get_str(r, "tenant_id")))
+}
+
+fn client_meta(headers: &HeaderMap) -> (DbValue, DbValue) {
+    let h = |n: &str| {
+        headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.chars().take(255).collect::<String>())
+    };
+    let ip = h("x-real-ip").or_else(|| h("x-forwarded-for").map(|v| v.split(',').next_back().unwrap_or("").trim().to_string()));
     (
-        StatusCode::OK,
-        headers,
-        Json(json!({"message": "Logged out successfully", "type": "success"})),
+        h("user-agent").map_or(DbValue::Null, DbValue::from),
+        ip.map_or(DbValue::Null, DbValue::from),
     )
 }
 
-async fn providers_handler(State(state): State<AuthState>) -> impl IntoResponse {
-    Json(json!({
-        "providers": state.providers.enabled_providers(),
-    }))
+pub struct Started {
+    pub token: String,
+    pub csrf: String,
+    pub principal: Principal,
 }
 
-async fn find_or_provision_user_session(
-    state: &AuthState,
-    email: &str,
-    auth_method: &str,
-) -> Result<(String, serde_json::Value), (StatusCode, Json<serde_json::Value>)> {
-    let ctx = Context::system();
-    let email_clean = email.trim().to_lowercase();
+/// Creates a `user_sessions` row; the raw token only lives in the cookie / response.
+async fn open_session(
+    st: &AuthState,
+    user_id: i64,
+    preferred_tenant: Option<&str>,
+    headers: &HeaderMap,
+    method: &str,
+) -> ApiResult<Started> {
+    let tenant = pick_tenant(&st.db, user_id, preferred_tenant).await?;
+    let token = random_token(32);
+    let (ua, ip) = client_meta(headers);
+    st.db
+        .query(
+            &format!(
+                "INSERT INTO user_sessions (session_id, user_id, token_hash, tenant_id, user_agent, ip_address, expires_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, {})",
+                st.db.ts()
+            ),
+            &[
+                DbValue::from(uuid::Uuid::new_v4().to_string()),
+                DbValue::from(user_id),
+                DbValue::from(sha256_hex(&token)),
+                tenant.clone().map_or(DbValue::Null, DbValue::from),
+                ua,
+                ip,
+                DbValue::from(ts(now() + Duration::days(SESSION_TTL_DAYS))),
+            ],
+        )
+        .await?;
+    let principal = resolve_session(&st.db, &token)
+        .await?
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "session not readable after insert"))?;
+    audit(st, tenant.as_deref(), user_id, "LOGIN", json!({ "method": method })).await;
+    Ok(Started {
+        token,
+        csrf: random_token(24),
+        principal,
+    })
+}
 
-    let existing = state
-        .users
-        .find_one(Query::new().eq("email", email_clean.as_str()), &ctx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-    let (user_id, tenant_id, role, session_version, mut user_json) = if let Some(u) = existing {
-        let uid = match u.get("user_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => 0,
-        };
-        let ver = match u.get("session_version") {
-            Some(DbValue::Int(v)) => *v as i64,
-            _ => 1,
-        };
-        let membership = state
-            .memberships
-            .find_one(Query::new().eq("user_id", uid), &ctx)
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-            .ok_or_else(|| err_resp(StatusCode::FORBIDDEN, "No active workspace membership found"))?;
-        let tid = match membership.get("tenant_id") {
-            Some(DbValue::Text(t)) => t.clone(),
-            _ => String::new(),
-        };
-        let r = match membership.get("role") {
-            Some(DbValue::Text(r)) => r.clone(),
-            _ => "user".to_string(),
-        };
-        (uid, tid, r, ver, row_to_json(&u))
-    } else {
-        let tid = format!("tenant-{}", &Uuid::new_v4().to_string()[..8]);
-        let tenant_name = format!(
-            "{}'s Workspace",
-            email_clean.split('@').next().unwrap_or("User")
-        );
-
-        state
-            .tenants
-            .upsert(
-                row([
-                    ("tenant_id", DbValue::from(tid.clone())),
-                    ("name", DbValue::from(tenant_name)),
-                    ("status", DbValue::from("active".to_string())),
-                ]),
-                &ctx,
-            )
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-        let random_pw = Uuid::new_v4().to_string();
-        let pw_hash = hash_password(&random_pw)
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-
-        let role = "admin".to_string();
-        let created = state
-            .users
-            .insert(
-                row([
-                    ("email", DbValue::from(email_clean.clone())),
-                    ("password_hash", DbValue::from(pw_hash)),
-                    ("session_version", DbValue::Int(1)),
-                ]),
-                &ctx,
-            )
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?
-            .ok_or_else(|| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "Failed to provision user"))?;
-
-        let uid = match created.get("user_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => 0,
-        };
-
-        state
-            .memberships
-            .insert(
-                row([
-                    ("user_id", DbValue::from(uid)),
-                    ("tenant_id", DbValue::Text(tid.clone())),
-                    ("role", DbValue::Text(role.clone())),
-                ]),
-                &ctx,
-            )
-            .await
-            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.message()))?;
-
-        (uid, tid, role, 1, row_to_json(&created))
+fn cookie_headers(is_dev: bool, s: Option<&Started>) -> HeaderMap {
+    let secure = if is_dev { "" } else { "; Secure" };
+    let (tok, csrf, age) = match s {
+        Some(s) => (s.token.as_str(), s.csrf.as_str(), SESSION_TTL_DAYS * 86_400),
+        None => ("", "", 0),
     };
-
-    if let Some(map) = user_json.as_object_mut() {
-        map.insert("tenant_id".to_string(), json!(tenant_id));
-        map.insert("role".to_string(), json!(role));
+    let mut h = HeaderMap::new();
+    for c in [
+        format!("{SESSION_COOKIE}={tok}; Path=/; HttpOnly; SameSite=Lax{secure}; Max-Age={age}"),
+        format!("{CSRF_COOKIE}={csrf}; Path=/; SameSite=Lax{secure}; Max-Age={age}"),
+    ] {
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            h.append(header::SET_COOKIE, v);
+        }
     }
+    h
+}
 
-    let _ = log_audit_event(
-        &state.audit,
-        &tenant_id,
-        &user_id.to_string(),
-        auth_method,
-        "auth",
-        &user_id.to_string(),
-        Some(json!({ "email": email_clean })),
+fn session_response(st: &AuthState, status: StatusCode, s: Started) -> Response {
+    let body = json!({
+        "token": s.token,
+        "csrf_token": s.csrf,
+        "user": s.principal.to_json(),
+    });
+    (status, cookie_headers(st.is_development, Some(&s)), Json(body)).into_response()
+}
+
+enum LoginOutcome {
+    Session(Started),
+    Mfa(String),
+}
+
+/// Either opens a session or, when TOTP is on, issues a 5-minute MFA challenge.
+async fn complete_login(
+    st: &AuthState,
+    user: &RowMap,
+    preferred_tenant: Option<&str>,
+    headers: &HeaderMap,
+    method: &str,
+) -> ApiResult<LoginOutcome> {
+    let user_id = get_i64(user, "user_id").unwrap_or_default();
+    if get_str(user, "totp_enabled_at").is_some() {
+        let raw = random_token(32);
+        tokens::issue(
+            &st.db,
+            tokens::MFA,
+            Some(user_id),
+            None,
+            Some(json!({ "tenant_id": preferred_tenant, "method": method })),
+            Duration::minutes(5),
+            &raw,
+        )
+        .await?;
+        return Ok(LoginOutcome::Mfa(raw));
+    }
+    Ok(LoginOutcome::Session(
+        open_session(st, user_id, preferred_tenant, headers, method).await?,
+    ))
+}
+
+fn login_json(st: &AuthState, o: LoginOutcome) -> Response {
+    match o {
+        LoginOutcome::Session(s) => session_response(st, StatusCode::OK, s),
+        LoginOutcome::Mfa(t) => Json(json!({ "mfa_required": true, "mfa_token": t })).into_response(),
+    }
+}
+
+fn login_redirect(st: &AuthState, o: LoginOutcome) -> Response {
+    match o {
+        LoginOutcome::Session(s) => {
+            (cookie_headers(st.is_development, Some(&s)), Redirect::to("/")).into_response()
+        }
+        LoginOutcome::Mfa(t) => Redirect::to(&format!("/login?mfa_token={t}")).into_response(),
+    }
+}
+
+async fn revoke_sessions(db: &Db, user_id: i64, except: Option<&str>) -> ApiResult<()> {
+    let mut params = vec![DbValue::from(ts(now())), DbValue::from(user_id)];
+    let mut extra = "";
+    if let Some(sid) = except {
+        extra = " AND session_id <> ?";
+        params.push(DbValue::from(sid));
+    }
+    db.query(
+        &format!(
+            "UPDATE user_sessions SET revoked_at = {} WHERE user_id = ? AND revoked_at IS NULL{extra}",
+            db.ts()
+        ),
+        &params,
     )
-    .await;
-
-    let session_data = SessionData {
-        user_id,
-        email: email_clean,
-        tenant_id,
-        role,
-        session_version,
-    };
-
-    let session_token = state
-        .session_store
-        .create_session(&session_data, 7 * 24 * 3600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-
-    Ok((session_token, user_json))
+    .await?;
+    Ok(())
 }
 
-async fn request_magic_link_handler(
-    State(state): State<AuthState>,
-    Json(payload): Json<MagicLinkRequestPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let email = payload.email.trim().to_lowercase();
-    if email.is_empty() || !email.contains('@') {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "Valid email address is required."));
+// ---------------------------------------------------------------------------
+// Password login, registration, me, logout
+// ---------------------------------------------------------------------------
+
+async fn providers_handler(State(st): State<AuthState>) -> impl IntoResponse {
+    Json(json!({ "providers": st.providers.enabled_providers() }))
+}
+
+#[derive(Deserialize)]
+struct RegisterPayload {
+    email: String,
+    password: String,
+    tenant_name: Option<String>,
+}
+
+async fn register(
+    State(st): State<AuthState>,
+    headers: HeaderMap,
+    Json(body): Json<RegisterPayload>,
+) -> ApiResult<Response> {
+    if !st.providers.email_password_enabled {
+        return Err(forbidden("Email/password sign-up is disabled."));
     }
+    let email = normalize_email(&body.email);
+    if !valid_email(&email) {
+        return Err(bad_request("Valid email address is required."));
+    }
+    check_password_policy(&body.password)?;
+    if user_by_email(&st.db, &email).await?.is_some() {
+        return Err(conflict("An account with this email already exists."));
+    }
+    let user_id = insert_user(&st, &st.db, &email, &body.password, false).await?;
+    let name = body
+        .tenant_name
+        .map(|n| n.trim().chars().take(100).collect::<String>())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Default Workspace".into());
+    let tenant = match provision_tenant(&st.db, &name, user_id).await {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = st
+                .db
+                .query("DELETE FROM users WHERE user_id = ?", &[DbValue::from(user_id)])
+                .await;
+            return Err(e);
+        }
+    };
+    audit(&st, Some(&tenant), user_id, "REGISTER", json!({ "email": email, "tenant_name": name })).await;
+    send_verification(&st, user_id, &email).await?;
+    let s = open_session(&st, user_id, Some(&tenant), &headers, "password").await?;
+    Ok(session_response(&st, StatusCode::CREATED, s))
+}
 
-    let code: u32 = rand::thread_rng().gen_range(100_000..999_999);
-    let code_str = code.to_string();
-    let magic_token = Uuid::new_v4().to_string();
+#[derive(Deserialize)]
+struct LoginPayload {
+    email: String,
+    password: String,
+    tenant_id: Option<String>,
+}
 
-    state
-        .marker_store
-        .set_magic_code(&email, &code_str, 900)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+async fn login(
+    State(st): State<AuthState>,
+    headers: HeaderMap,
+    Json(body): Json<LoginPayload>,
+) -> ApiResult<Response> {
+    if !st.providers.email_password_enabled {
+        return Err(forbidden("Email/password sign-in is disabled."));
+    }
+    let email = normalize_email(&body.email);
+    let Some(user) = user_by_email(&st.db, &email).await? else {
+        let _ = verify_password(&body.password, &DUMMY_HASH);
+        return Err(unauthorized("Invalid email or password"));
+    };
+    let user_id = get_i64(&user, "user_id").unwrap_or_default();
+    if get_ts(&user, "locked_until").is_some_and(|t| t > now()) {
+        return Err(err(
+            StatusCode::LOCKED,
+            "Too many failed attempts. The account is temporarily locked; try again later or reset your password.",
+        ));
+    }
+    let hash = get_str(&user, "password_hash").unwrap_or_default();
+    if !verify_password(&body.password, &hash) {
+        st.db
+            .query(
+                &format!(
+                    "UPDATE users SET \
+                     locked_until = CASE WHEN failed_login_count + 1 >= ? THEN {ts} ELSE locked_until END, \
+                     failed_login_count = CASE WHEN failed_login_count + 1 >= ? THEN 0 ELSE failed_login_count + 1 END \
+                     WHERE user_id = ?",
+                    ts = st.db.ts()
+                ),
+                &[
+                    DbValue::from(MAX_FAILED_LOGINS),
+                    DbValue::from(ts(now() + Duration::minutes(LOCKOUT_MINUTES))),
+                    DbValue::from(MAX_FAILED_LOGINS),
+                    DbValue::from(user_id),
+                ],
+            )
+            .await?;
+        tracing::warn!(user_id, "failed login");
+        return Err(unauthorized("Invalid email or password"));
+    }
+    if get_i64(&user, "failed_login_count").unwrap_or(0) > 0 || get_str(&user, "locked_until").is_some() {
+        st.db
+            .query(
+                "UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE user_id = ?",
+                &[DbValue::from(user_id)],
+            )
+            .await?;
+    }
+    let o = complete_login(&st, &user, body.tenant_id.as_deref(), &headers, "password").await?;
+    Ok(login_json(&st, o))
+}
 
-    state
-        .marker_store
-        .set_magic_token(&magic_token, &email, 900)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+#[derive(Deserialize)]
+struct MfaVerifyPayload {
+    mfa_token: String,
+    code: String,
+}
 
-    send_magic_email(&state.providers.email_transport, &email, &code_str, &magic_token)
-        .await
-        .map_err(|e| err_resp(StatusCode::BAD_REQUEST, &e))?;
+/// TOTP code or recovery code against the user's stored secrets.
+async fn check_second_factor(st: &AuthState, user: &RowMap, code: &str) -> ApiResult<bool> {
+    let user_id = get_i64(user, "user_id").unwrap_or_default();
+    let email = get_str(user, "email").unwrap_or_default();
+    if let Some(sealed) = get_str(user, "totp_secret") {
+        let secret = st.secrets.open(&sealed)?;
+        if mfa::check(&secret, &email, code) {
+            return Ok(true);
+        }
+    }
+    let mut hashes: Vec<String> = get_str(user, "totp_recovery_codes")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if mfa::use_recovery_code(&mut hashes, code) {
+        st.db
+            .query(
+                "UPDATE users SET totp_recovery_codes = ? WHERE user_id = ?",
+                &[DbValue::from(json!(hashes).to_string()), DbValue::from(user_id)],
+            )
+            .await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
 
+async fn mfa_verify(
+    State(st): State<AuthState>,
+    headers: HeaderMap,
+    Json(body): Json<MfaVerifyPayload>,
+) -> ApiResult<Response> {
+    let challenges = tokens::bump(
+        &st.db,
+        tokens::MFA,
+        "token_hash = ?",
+        vec![DbValue::from(sha256_hex(body.mfa_token.trim()))],
+    )
+    .await?;
+    let Some(ch) = challenges.into_iter().next() else {
+        return Err(unauthorized("MFA challenge invalid or expired. Sign in again."));
+    };
+    let user = user_by_id(&st.db, get_i64(&ch, "user_id").unwrap_or_default()).await?;
+    if !check_second_factor(&st, &user, &body.code).await? {
+        return Err(unauthorized("Invalid authentication code."));
+    }
+    if !tokens::mark_used(&st.db, get_i64(&ch, "auth_token_id").unwrap_or_default()).await? {
+        return Err(unauthorized("MFA challenge already used."));
+    }
+    let data = tokens::data(&ch);
+    let s = open_session(
+        &st,
+        get_i64(&user, "user_id").unwrap_or_default(),
+        data["tenant_id"].as_str(),
+        &headers,
+        data["method"].as_str().unwrap_or("password"),
+    )
+    .await?;
+    Ok(session_response(&st, StatusCode::OK, s))
+}
+
+async fn me(p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = crate::authz::principal(p)?;
+    Ok(Json(json!({ "user": p.to_json() })))
+}
+
+async fn logout(State(st): State<AuthState>, p: Option<Extension<Principal>>) -> ApiResult<Response> {
+    if let Some(Extension(p)) = p {
+        if let Some(sid) = &p.session_id {
+            st.db
+                .query(
+                    &format!("UPDATE user_sessions SET revoked_at = {} WHERE session_id = ?", st.db.ts()),
+                    &[DbValue::from(ts(now())), DbValue::from(sid.as_str())],
+                )
+                .await?;
+            audit(&st, p.tenant_id.as_deref(), p.user_id, "LOGOUT", json!({})).await;
+        }
+    }
+    Ok((
+        cookie_headers(st.is_development, None),
+        Json(json!({ "message": "Logged out successfully", "type": "success" })),
+    )
+        .into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Passwords
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ChangePasswordPayload {
+    current_password: String,
+    new_password: String,
+}
+
+async fn change_password(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<ChangePasswordPayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    check_password_policy(&body.new_password)?;
+    let user = user_by_id(&st.db, p.user_id).await?;
+    if !verify_password(&body.current_password, &get_str(&user, "password_hash").unwrap_or_default()) {
+        return Err(unauthorized("Current password is incorrect"));
+    }
+    st.db
+        .query(
+            "UPDATE users SET password_hash = ? WHERE user_id = ?",
+            &[DbValue::from(hash_password(&body.new_password)?), DbValue::from(p.user_id)],
+        )
+        .await?;
+    revoke_sessions(&st.db, p.user_id, p.session_id.as_deref()).await?;
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "PASSWORD_CHANGE", json!({})).await;
     Ok(Json(json!({
-        "message": "Sign-in code and magic link sent to your email.",
+        "message": "Password updated; other sessions were signed out.",
         "type": "success"
     })))
 }
 
-async fn verify_magic_code_handler(
-    State(state): State<AuthState>,
-    Json(payload): Json<MagicCodeVerifyPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let email = payload.email.trim().to_lowercase();
-    let code = payload.code.trim();
+#[derive(Deserialize)]
+struct EmailPayload {
+    email: String,
+}
 
-    let valid = state
-        .marker_store
-        .verify_magic_code(&email, code)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-
-    if !valid {
-        return Err(err_resp(
-            StatusCode::UNAUTHORIZED,
-            "Invalid, expired, or locked sign-in code.",
-        ));
+async fn forgot_password(
+    State(st): State<AuthState>,
+    Json(body): Json<EmailPayload>,
+) -> ApiResult<impl IntoResponse> {
+    let email = normalize_email(&body.email);
+    let mut dev_token = None;
+    if let Some(user) = user_by_email(&st.db, &email).await? {
+        if tokens::recent_count(&st.db, tokens::PASSWORD_RESET, &email).await? < tokens::MAX_LIVE_PER_EMAIL {
+            let raw = random_token(32);
+            tokens::issue(&st.db, tokens::PASSWORD_RESET, get_i64(&user, "user_id"), Some(&email), None, Duration::hours(1), &raw).await?;
+            let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
+            mail(&st.providers, st.is_development, &email, "Reset your password", &format!(
+                "Someone asked to reset your password. If it was you, open:\n{link}\n\nThis link expires in 1 hour. Otherwise ignore this email."
+            ))
+            .await;
+            if st.is_development {
+                dev_token = Some(raw);
+            }
+        }
     }
+    // Same answer whether or not the account exists.
+    Ok(Json(json!({
+        "message": "If that address has an account, a reset link is on its way.",
+        "type": "success",
+        "dev_token": dev_token,
+    })))
+}
 
-    let (session_token, user_json) =
-        find_or_provision_user_session(&state, &email, "MAGIC_CODE_LOGIN").await?;
+#[derive(Deserialize)]
+struct ResetPasswordPayload {
+    token: String,
+    new_password: String,
+}
 
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
+async fn reset_password(
+    State(st): State<AuthState>,
+    Json(body): Json<ResetPasswordPayload>,
+) -> ApiResult<impl IntoResponse> {
+    check_password_policy(&body.new_password)?;
+    let t = tokens::consume(&st.db, tokens::PASSWORD_RESET, body.token.trim())
+        .await?
+        .ok_or_else(|| unauthorized("Reset link is invalid or expired."))?;
+    let user_id = get_i64(&t, "user_id").unwrap_or_default();
+    st.db
+        .query(
+            &format!(
+                "UPDATE users SET password_hash = ?, failed_login_count = 0, locked_until = NULL, \
+                 email_verified_at = COALESCE(email_verified_at, {}) WHERE user_id = ?",
+                st.db.ts()
+            ),
+            &[
+                DbValue::from(hash_password(&body.new_password)?),
+                DbValue::from(ts(now())),
+                DbValue::from(user_id),
+            ],
+        )
+        .await?;
+    revoke_sessions(&st.db, user_id, None).await?;
+    let tenant = pick_tenant(&st.db, user_id, None).await?;
+    audit(&st, tenant.as_deref(), user_id, "PASSWORD_RESET", json!({})).await;
+    Ok(Json(json!({ "message": "Password reset. Sign in with your new password.", "type": "success" })))
+}
 
-    Ok((
-        StatusCode::OK,
-        headers,
-        Json(AuthResponse {
-            token: session_token,
-            user: user_json,
-        }),
+// ---------------------------------------------------------------------------
+// Email verification
+// ---------------------------------------------------------------------------
+
+async fn send_verification(st: &AuthState, user_id: i64, email: &str) -> ApiResult<Option<String>> {
+    if tokens::recent_count(&st.db, tokens::VERIFY_EMAIL, email).await? >= tokens::MAX_LIVE_PER_EMAIL {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Verification email recently sent; check your inbox."));
+    }
+    let raw = random_token(32);
+    tokens::issue(&st.db, tokens::VERIFY_EMAIL, Some(user_id), Some(email), None, Duration::hours(24), &raw).await?;
+    let link = format!("{}/verify-email?token={raw}", st.providers.public_base_url);
+    mail(&st.providers, st.is_development, email, "Verify your email", &format!(
+        "Confirm your email address:\n{link}\n\nThis link expires in 24 hours."
     ))
+    .await;
+    Ok(st.is_development.then_some(raw))
 }
 
-async fn verify_magic_token_handler(
-    State(state): State<AuthState>,
-    AxumQuery(query): AxumQuery<MagicTokenQuery>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let email = state
-        .marker_store
-        .take_magic_token(query.token.trim())
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?
-        .ok_or_else(|| err_resp(StatusCode::UNAUTHORIZED, "Invalid or expired magic link."))?;
-
-    let (session_token, _) =
-        find_or_provision_user_session(&state, &email, "MAGIC_LINK_LOGIN").await?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    Ok((headers, Redirect::to("/")))
+async fn request_verification(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    if p.email_verified {
+        return Ok(Json(json!({ "message": "Email already verified.", "type": "success" })));
+    }
+    let dev_token = send_verification(&st, p.user_id, &p.email).await?;
+    Ok(Json(json!({ "message": "Verification email sent.", "type": "success", "dev_token": dev_token })))
 }
 
-async fn oauth_start_handler(
-    State(state): State<AuthState>,
-    Path(provider): Path<String>,
-    AxumQuery(query): AxumQuery<OAuthStartQuery>,
-) -> Result<Response, (StatusCode, Json<serde_json::Value>)> {
-    let provider_lower = provider.to_lowercase();
-    let cfg = state
-        .providers
-        .oauth
-        .get(&provider_lower)
-        .ok_or_else(|| {
-            err_resp(
-                StatusCode::NOT_FOUND,
-                &format!("OAuth provider '{}' is not enabled in .env", provider),
-            )
-        })?;
+#[derive(Deserialize)]
+struct TokenPayload {
+    token: String,
+}
 
-    let csrf_state = Uuid::new_v4().to_string();
-    state
-        .marker_store
-        .set_oauth_state(&csrf_state, &provider_lower, 600)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
+async fn confirm_verification(
+    State(st): State<AuthState>,
+    Json(body): Json<TokenPayload>,
+) -> ApiResult<impl IntoResponse> {
+    let t = tokens::consume(&st.db, tokens::VERIFY_EMAIL, body.token.trim())
+        .await?
+        .ok_or_else(|| unauthorized("Verification link is invalid or expired."))?;
+    // Email must not have changed since the link was sent.
+    st.db
+        .query(
+            &format!(
+                "UPDATE users SET email_verified_at = COALESCE(email_verified_at, {}) WHERE user_id = ? AND email = ?",
+                st.db.ts()
+            ),
+            &[
+                DbValue::from(ts(now())),
+                DbValue::from(get_i64(&t, "user_id").unwrap_or_default()),
+                DbValue::from(get_str(&t, "email").unwrap_or_default()),
+            ],
+        )
+        .await?;
+    Ok(Json(json!({ "message": "Email verified.", "type": "success" })))
+}
 
-    let auth_url = build_oauth_authorize_url(cfg, &csrf_state);
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
 
-    if query.mode.as_deref() == Some("json") {
-        Ok(Json(json!({ "url": auth_url })).into_response())
+async fn list_sessions(State(st): State<AuthState>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    let rows = st
+        .db
+        .query(
+            &format!(
+                "SELECT session_id, tenant_id, user_agent, ip_address, created_at, last_seen_at, expires_at \
+                 FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > {} \
+                 ORDER BY created_at DESC",
+                st.db.ts()
+            ),
+            &[DbValue::from(p.user_id), DbValue::from(ts(now()))],
+        )
+        .await?;
+    let data: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let sid = get_str(r, "session_id");
+            json!({
+                "session_id": sid,
+                "current": sid == p.session_id,
+                "tenant_id": get_str(r, "tenant_id"),
+                "user_agent": get_str(r, "user_agent"),
+                "ip_address": get_str(r, "ip_address"),
+                "created_at": get_str(r, "created_at"),
+                "last_seen_at": get_str(r, "last_seen_at"),
+                "expires_at": get_str(r, "expires_at"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data, "count": data.len() })))
+}
+
+async fn revoke_session(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    Path(session_id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    let rows = st
+        .db
+        .query(
+            &format!(
+                "UPDATE user_sessions SET revoked_at = {} WHERE session_id = ? AND user_id = ? \
+                 AND revoked_at IS NULL RETURNING session_id",
+                st.db.ts()
+            ),
+            &[DbValue::from(ts(now())), DbValue::from(session_id.as_str()), DbValue::from(p.user_id)],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Err(not_found("Session not found."));
+    }
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "SESSION_REVOKE", json!({ "session_id": session_id })).await;
+    Ok(Json(json!({ "message": "Session revoked", "type": "success" })))
+}
+
+async fn revoke_other_sessions(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    revoke_sessions(&st.db, p.user_id, p.session_id.as_deref()).await?;
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "SESSION_REVOKE_OTHERS", json!({})).await;
+    Ok(Json(json!({ "message": "Other sessions signed out", "type": "success" })))
+}
+
+// ---------------------------------------------------------------------------
+// TOTP MFA
+// ---------------------------------------------------------------------------
+
+async fn mfa_setup(State(st): State<AuthState>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    if p.mfa_enabled {
+        return Err(conflict("Two-factor authentication is already enabled."));
+    }
+    let secret = mfa::new_secret();
+    let url = mfa::otpauth_url(&secret, &p.email)?;
+    st.db
+        .query(
+            "UPDATE users SET totp_secret = ? WHERE user_id = ?",
+            &[DbValue::from(st.secrets.seal(&secret)?), DbValue::from(p.user_id)],
+        )
+        .await?;
+    Ok(Json(json!({ "secret": secret, "otpauth_url": url })))
+}
+
+#[derive(Deserialize)]
+struct CodePayload {
+    code: String,
+}
+
+async fn issue_recovery_codes(st: &AuthState, user_id: i64, enable: bool) -> ApiResult<Vec<String>> {
+    let (codes, hashes) = mfa::recovery_codes();
+    let enable_sql = if enable {
+        format!(", totp_enabled_at = {}", st.db.ts())
     } else {
-        Ok(Redirect::temporary(&auth_url).into_response())
+        String::new()
+    };
+    let mut params = vec![DbValue::from(json!(hashes).to_string())];
+    if enable {
+        params.push(DbValue::from(ts(now())));
     }
+    params.push(DbValue::from(user_id));
+    st.db
+        .query(
+            &format!("UPDATE users SET totp_recovery_codes = ?{enable_sql} WHERE user_id = ?"),
+            &params,
+        )
+        .await?;
+    Ok(codes)
 }
 
-async fn oauth_callback_get_handler(
-    State(state): State<AuthState>,
+async fn mfa_enable(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<CodePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    if p.mfa_enabled {
+        return Err(conflict("Two-factor authentication is already enabled."));
+    }
+    let user = user_by_id(&st.db, p.user_id).await?;
+    let sealed = get_str(&user, "totp_secret").ok_or_else(|| bad_request("Call /mfa/setup first."))?;
+    if !mfa::check(&st.secrets.open(&sealed)?, &p.email, &body.code) {
+        return Err(bad_request("Invalid authentication code."));
+    }
+    let codes = issue_recovery_codes(&st, p.user_id, true).await?;
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_ENABLE", json!({})).await;
+    Ok(Json(json!({ "message": "Two-factor authentication enabled.", "recovery_codes": codes })))
+}
+
+#[derive(Deserialize)]
+struct MfaDisablePayload {
+    password: String,
+    code: String,
+}
+
+async fn mfa_disable(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<MfaDisablePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    let user = user_by_id(&st.db, p.user_id).await?;
+    if !verify_password(&body.password, &get_str(&user, "password_hash").unwrap_or_default())
+        || !check_second_factor(&st, &user, &body.code).await?
+    {
+        return Err(unauthorized("Password or authentication code is incorrect."));
+    }
+    st.db
+        .query(
+            "UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_recovery_codes = NULL WHERE user_id = ?",
+            &[DbValue::from(p.user_id)],
+        )
+        .await?;
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_DISABLE", json!({})).await;
+    Ok(Json(json!({ "message": "Two-factor authentication disabled.", "type": "success" })))
+}
+
+async fn mfa_regenerate(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<CodePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = session_principal(p)?;
+    if !p.mfa_enabled {
+        return Err(bad_request("Two-factor authentication is not enabled."));
+    }
+    let user = user_by_id(&st.db, p.user_id).await?;
+    if !check_second_factor(&st, &user, &body.code).await? {
+        return Err(unauthorized("Invalid authentication code."));
+    }
+    let codes = issue_recovery_codes(&st, p.user_id, false).await?;
+    Ok(Json(json!({ "recovery_codes": codes })))
+}
+
+// ---------------------------------------------------------------------------
+// Invites
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct AcceptInvitePayload {
+    token: String,
+    password: Option<String>,
+}
+
+/// An invite for an existing account can only be accepted while signed in as that
+/// account; a new account is created only for the invited email.
+async fn accept_invite(
+    State(st): State<AuthState>,
+    p: Option<Extension<Principal>>,
+    headers: HeaderMap,
+    Json(body): Json<AcceptInvitePayload>,
+) -> ApiResult<Response> {
+    let raw = body.token.trim();
+    if raw.is_empty() {
+        return Err(bad_request("Invite token is required."));
+    }
+    let invite = st
+        .db
+        .query(
+            "SELECT invite_id, tenant_id, email, role_ids, expires_at, accepted_at FROM invites WHERE token_hash = ?",
+            &[DbValue::from(sha256_hex(raw))],
+        )
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| not_found("Invalid or expired invite token."))?;
+    if get_str(&invite, "accepted_at").is_some() {
+        return Err(conflict("This invite has already been accepted."));
+    }
+    if get_ts(&invite, "expires_at").is_none_or(|e| e <= now()) {
+        return Err(err(StatusCode::GONE, "This invite has expired."));
+    }
+    let invite_id = get_i64(&invite, "invite_id").unwrap_or_default();
+    let tenant = get_str(&invite, "tenant_id").unwrap_or_default();
+    let email = normalize_email(&get_str(&invite, "email").unwrap_or_default());
+
+    let existing = user_by_email(&st.db, &email).await?;
+    let caller = p.map(|Extension(p)| p);
+    let (user_id, is_new) = match &existing {
+        Some(u) => {
+            let uid = get_i64(u, "user_id").unwrap_or_default();
+            match &caller {
+                Some(c) if c.user_id == uid && c.session_id.is_some() => (uid, false),
+                _ => {
+                    return Err(unauthorized(format!(
+                        "Sign in as {email} to accept this invite."
+                    )))
+                }
+            }
+        }
+        None => {
+            let pw = body.password.as_deref().unwrap_or_default();
+            check_password_policy(pw)?;
+            // Clicking the emailed link proves control of the address.
+            (insert_user(&st, &st.db, &email, pw, true).await?, true)
+        }
+    };
+
+    let claimed = st
+        .db
+        .query(
+            &format!(
+                "UPDATE invites SET accepted_at = {} WHERE invite_id = ? AND accepted_at IS NULL RETURNING invite_id",
+                st.db.ts()
+            ),
+            &[DbValue::from(ts(now())), DbValue::from(invite_id)],
+        )
+        .await?;
+    if claimed.is_empty() {
+        return Err(conflict("This invite has already been accepted."));
+    }
+
+    let wanted: Vec<i64> = get_str(&invite, "role_ids")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut role_ids: Vec<i64> = Vec::new();
+    if !wanted.is_empty() {
+        let mut params = vec![DbValue::from(tenant.as_str())];
+        params.extend(wanted.iter().map(|i| DbValue::from(*i)));
+        role_ids = st
+            .db
+            .query(
+                &format!(
+                    "SELECT role_id FROM roles WHERE tenant_id = ? AND role_id IN ({})",
+                    placeholders(wanted.len())
+                ),
+                &params,
+            )
+            .await?
+            .iter()
+            .filter_map(|r| get_i64(r, "role_id"))
+            .collect();
+    }
+    if role_ids.is_empty() {
+        role_ids.extend(role_id_by_name(&st.db, &tenant, "Member").await?);
+    }
+    add_membership(&st.db, user_id, &tenant, &role_ids).await?;
+    let _ = log_audit_event(
+        &st.audit,
+        &tenant,
+        &user_id.to_string(),
+        "ACCEPT_INVITE",
+        "memberships",
+        &email,
+        Some(json!({ "role_ids": role_ids })),
+    )
+    .await;
+
+    if is_new {
+        let s = open_session(&st, user_id, Some(&tenant), &headers, "invite").await?;
+        return Ok(session_response(&st, StatusCode::OK, s));
+    }
+    // Existing user: move their current session into the new workspace.
+    if let Some(sid) = caller.and_then(|c| c.session_id) {
+        st.db
+            .query(
+                "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ?",
+                &[DbValue::from(tenant.as_str()), DbValue::from(sid)],
+            )
+            .await?;
+    }
+    Ok(Json(json!({ "message": "Invite accepted", "type": "success", "tenant_id": tenant })).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Magic code / link and OAuth (passwordless; may provision a new account)
+// ---------------------------------------------------------------------------
+
+async fn find_or_provision(st: &AuthState, email: &str) -> ApiResult<RowMap> {
+    if let Some(u) = user_by_email(&st.db, email).await? {
+        if get_str(&u, "email_verified_at").is_none() {
+            st.db
+                .query(
+                    &format!("UPDATE users SET email_verified_at = {} WHERE user_id = ?", st.db.ts()),
+                    &[DbValue::from(ts(now())), DbValue::from(get_i64(&u, "user_id").unwrap_or_default())],
+                )
+                .await?;
+        }
+        return Ok(u);
+    }
+    let user_id = insert_user(st, &st.db, email, &random_token(32), true).await?;
+    let name = format!("{}'s Workspace", email.split('@').next().unwrap_or("My"));
+    let tenant = provision_tenant(&st.db, &name, user_id).await?;
+    audit(st, Some(&tenant), user_id, "REGISTER", json!({ "email": email, "method": "passwordless" })).await;
+    user_by_id(&st.db, user_id).await
+}
+
+async fn request_magic(
+    State(st): State<AuthState>,
+    Json(body): Json<EmailPayload>,
+) -> ApiResult<impl IntoResponse> {
+    let email = normalize_email(&body.email);
+    if !valid_email(&email) {
+        return Err(bad_request("Valid email address is required."));
+    }
+    if tokens::recent_count(&st.db, tokens::MAGIC_CODE, &email).await? >= tokens::MAX_LIVE_PER_EMAIL {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Too many sign-in codes requested. Try again in a few minutes."));
+    }
+    tokens::revoke_all(&st.db, tokens::MAGIC_CODE, &email).await?;
+    tokens::revoke_all(&st.db, tokens::MAGIC_LINK, &email).await?;
+    let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
+    let link_token = random_token(32);
+    let ttl = Duration::minutes(15);
+    tokens::issue(&st.db, tokens::MAGIC_CODE, None, Some(&email), None, ttl, &code).await?;
+    tokens::issue(&st.db, tokens::MAGIC_LINK, None, Some(&email), None, ttl, &link_token).await?;
+    let link = format!("{}/api/auth/email/verify?token={link_token}", st.providers.public_base_url);
+    mail(&st.providers, st.is_development, &email, "Your sign-in code", &format!(
+        "Your one-time sign-in code is: {code}\n\nOr open this link to sign in:\n{link}\n\nThis code expires in 15 minutes."
+    ))
+    .await;
+    Ok(Json(json!({
+        "message": "Sign-in code and magic link sent to your email.",
+        "type": "success",
+        "dev_code": st.is_development.then_some(code),
+    })))
+}
+
+#[derive(Deserialize)]
+struct MagicCodePayload {
+    email: String,
+    code: String,
+}
+
+async fn verify_magic_code(
+    State(st): State<AuthState>,
+    headers: HeaderMap,
+    Json(body): Json<MagicCodePayload>,
+) -> ApiResult<Response> {
+    let email = normalize_email(&body.email);
+    let hit = tokens::attempt(&st.db, tokens::MAGIC_CODE, "email = ?", vec![DbValue::from(email.as_str())], body.code.trim()).await?;
+    if hit.is_none() {
+        return Err(unauthorized("Invalid, expired, or locked sign-in code."));
+    }
+    let user = find_or_provision(&st, &email).await?;
+    let o = complete_login(&st, &user, None, &headers, "magic_code").await?;
+    Ok(login_json(&st, o))
+}
+
+#[derive(Deserialize)]
+struct MagicTokenQuery {
+    token: String,
+}
+
+async fn verify_magic_link(
+    State(st): State<AuthState>,
+    headers: HeaderMap,
+    AxumQuery(q): AxumQuery<MagicTokenQuery>,
+) -> ApiResult<Response> {
+    let t = tokens::consume(&st.db, tokens::MAGIC_LINK, q.token.trim())
+        .await?
+        .ok_or_else(|| unauthorized("Invalid or expired magic link."))?;
+    let email = get_str(&t, "email").unwrap_or_default();
+    let user = find_or_provision(&st, &email).await?;
+    let o = complete_login(&st, &user, None, &headers, "magic_link").await?;
+    Ok(login_redirect(&st, o))
+}
+
+#[derive(Deserialize)]
+struct OAuthStartQuery {
+    mode: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthCallbackParams {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn oauth_start(
+    State(st): State<AuthState>,
     Path(provider): Path<String>,
-    AxumQuery(params): AxumQuery<OAuthCallbackParams>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    finish_oauth_callback(&state, &provider, params).await
-}
-
-async fn oauth_callback_post_handler(
-    State(state): State<AuthState>,
-    Path(provider): Path<String>,
-    Form(params): Form<OAuthCallbackParams>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    finish_oauth_callback(&state, &provider, params).await
-}
-
-async fn finish_oauth_callback(
-    state: &AuthState,
-    provider: &str,
-    params: OAuthCallbackParams,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    if let Some(err) = params.error {
-        return Err(err_resp(StatusCode::BAD_REQUEST, &format!("OAuth error: {err}")));
-    }
-
-    let csrf_state = params.state.unwrap_or_default();
-    let code = params.code.unwrap_or_default();
-    if csrf_state.is_empty() || code.is_empty() {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "Missing OAuth code or state."));
-    }
-
-    let provider_lower = provider.to_lowercase();
-    let valid_state = state
-        .marker_store
-        .take_oauth_state(&csrf_state, &provider_lower)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, &e))?;
-
-    if !valid_state {
-        return Err(err_resp(StatusCode::UNAUTHORIZED, "Invalid or expired OAuth state."));
-    }
-
-    let cfg = state
+    AxumQuery(q): AxumQuery<OAuthStartQuery>,
+) -> ApiResult<Response> {
+    let provider = provider.to_lowercase();
+    let cfg = st
         .providers
         .oauth
-        .get(&provider_lower)
-        .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "OAuth provider is not enabled."))?;
+        .get(&provider)
+        .ok_or_else(|| not_found(format!("OAuth provider '{provider}' is not enabled.")))?;
+    let state = random_token(24);
+    tokens::issue(&st.db, tokens::OAUTH_STATE, None, None, Some(json!({ "provider": provider })), Duration::minutes(10), &state).await?;
+    let url = build_oauth_authorize_url(cfg, &state);
+    Ok(if q.mode.as_deref() == Some("json") {
+        Json(json!({ "url": url })).into_response()
+    } else {
+        Redirect::temporary(&url).into_response()
+    })
+}
 
-    let (email, _name) = exchange_oauth_code_for_email(cfg, &code)
+async fn oauth_callback_get(
+    State(st): State<AuthState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    AxumQuery(params): AxumQuery<OAuthCallbackParams>,
+) -> ApiResult<Response> {
+    finish_oauth(&st, &provider, &headers, params).await
+}
+
+async fn oauth_callback_post(
+    State(st): State<AuthState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    Form(params): Form<OAuthCallbackParams>,
+) -> ApiResult<Response> {
+    finish_oauth(&st, &provider, &headers, params).await
+}
+
+async fn finish_oauth(
+    st: &AuthState,
+    provider: &str,
+    headers: &HeaderMap,
+    params: OAuthCallbackParams,
+) -> ApiResult<Response> {
+    if let Some(e) = params.error {
+        return Err(bad_request(format!("OAuth error: {e}")));
+    }
+    let (Some(state), Some(code)) = (params.state, params.code) else {
+        return Err(bad_request("Missing OAuth code or state."));
+    };
+    let provider = provider.to_lowercase();
+    let t = tokens::consume(&st.db, tokens::OAUTH_STATE, &state)
+        .await?
+        .ok_or_else(|| unauthorized("Invalid or expired OAuth state."))?;
+    if tokens::data(&t)["provider"].as_str() != Some(provider.as_str()) {
+        return Err(unauthorized("Invalid or expired OAuth state."));
+    }
+    let cfg = st
+        .providers
+        .oauth
+        .get(&provider)
+        .ok_or_else(|| not_found("OAuth provider is not enabled."))?;
+    let (email, _) = exchange_oauth_code_for_email(cfg, &code)
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, &e))?;
-
-    let (session_token, _) = find_or_provision_user_session(
-        state,
-        &email,
-        &format!("OAUTH_{}", provider.to_uppercase()),
-    )
-    .await?;
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::SET_COOKIE,
-        make_cookie(&session_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    Ok((headers, Redirect::to("/")))
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, e))?;
+    let user = find_or_provision(st, &normalize_email(&email)).await?;
+    let o = complete_login(st, &user, None, headers, &format!("oauth_{provider}")).await?;
+    Ok(login_redirect(st, o))
 }

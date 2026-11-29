@@ -1,12 +1,13 @@
 use std::sync::Arc;
-use axum::{middleware::from_fn, Router};
+use axum::{middleware::from_fn_with_state, Router};
 use dbmr::core::types::row;
 use dbmr::http::{create_model_router_with, RouterOptions};
 use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::middleware::require_role;
+use crate::authz::{authorize, Guard};
+use crate::db::Db;
 
 pub fn build_audit_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
     Model::builder(db, "audit_logs")
@@ -38,6 +39,10 @@ pub async fn log_audit_event(
 ) -> Result<(), dbmr::AppError> {
     let details_str = details.map(|d| d.to_string()).unwrap_or_default();
     let ctx = Context::system();
+    // Serialise read-prev-hash + insert so concurrent events cannot fork the chain.
+    // ponytail: in-process lock; with several app instances use a Postgres advisory lock.
+    static CHAIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = CHAIN.lock().await;
 
     // Compute ALCOA+ hash chain linked to the latest entry for this tenant
     let prev_hash = match audit_model
@@ -96,7 +101,7 @@ pub async fn log_audit_event(
     Ok(())
 }
 
-pub fn audit_router(audit: Model) -> Router {
+pub fn audit_router(audit: Model, db: Db) -> Router {
     create_model_router_with(audit, RouterOptions::read_only())
-        .layer(from_fn(require_role(vec!["admin", "manager"])))
+        .layer(from_fn_with_state(Guard::new(db, "audit", Some("user_id")), authorize))
 }

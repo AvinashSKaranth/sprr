@@ -2,10 +2,7 @@ use std::sync::Arc;
 use dbmr::adapters::{PostgresAdapter, SqliteAdapter};
 use dbmr::DatabaseAdapter;
 
-#[path = "../config.rs"]
-mod config;
-#[path = "../db/migrations.rs"]
-mod migrations;
+use sprr_backend::{config, db::migrations};
 
 use config::{Config, DatabaseKind};
 use migrations::{get_migration_status, rollback_latest_migration, run_migrations};

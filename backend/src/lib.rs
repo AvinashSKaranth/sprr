@@ -1,0 +1,237 @@
+//! SPRR backend as a library: `main.rs`, the `migrate` binary and integration tests all
+//! build the same app through [`build_app`].
+use std::sync::Arc;
+
+use axum::{
+    http::HeaderValue,
+    middleware::{from_fn_with_state},
+    response::Html,
+    routing::get,
+    Router,
+};
+use dbmr::http::{health_router, openapi, openapi_route, RouterOptions};
+use dbmr::{DbValue, Model};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tower_http::cors::{self, AllowOrigin, CorsLayer};
+use tower_http::trace::TraceLayer;
+
+pub mod authz;
+pub mod config;
+pub mod db;
+pub mod middleware;
+pub mod modules;
+pub mod util;
+
+use authz::{principal_middleware, AuthzState};
+use config::{Config, DatabaseKind, SessionKind};
+use db::Db;
+use middleware::{
+    rate_limit_middleware, security_headers_middleware, RateLimitConfig, RateLimiter,
+    SecurityHeadersConfig,
+};
+use modules::{
+    api_keys::{api_keys_router, ApiKeyState},
+    audit::{audit_router, build_audit_model},
+    auth::{auth_router, mfa::SecretBox, providers::AuthProvidersConfig, AuthState},
+    health::{health_api_router, metrics_middleware, prometheus_metrics_handler, HealthState, MetricsRegistry},
+    items::{build_item_model_with_jobs, items_router},
+    jobs::{build_job_model, jobs_router, spawn_job_worker},
+    rbac::{rbac_router, RbacState},
+    tenants::{build_tenant_model, tenants_router, TenantModuleState},
+};
+
+pub struct App {
+    pub router: Router,
+    pub db: Db,
+    pub jobs: Model,
+    pub items: Model,
+    pub audit: Model,
+    pub shutdown: watch::Sender<bool>,
+    pub worker: Option<JoinHandle<()>>,
+}
+
+pub struct AppOptions {
+    pub spawn_worker: bool,
+    /// Requests per minute per client: (all routes, /api/auth).
+    pub rate_limits: (usize, usize),
+    pub providers: AuthProvidersConfig,
+}
+
+impl AppOptions {
+    pub fn from_env() -> Self {
+        Self {
+            spawn_worker: true,
+            rate_limits: (100, 20),
+            providers: AuthProvidersConfig::from_env(),
+        }
+    }
+}
+
+pub async fn build_app(
+    config: &Config,
+    db: Db,
+    opts: AppOptions,
+) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
+    if !config.superadmin_emails.is_empty() {
+        let mut params: Vec<DbValue> = vec![DbValue::Bool(true)];
+        params.extend(config.superadmin_emails.iter().map(|e| DbValue::from(e.as_str())));
+        db.query(
+            &format!(
+                "UPDATE users SET is_superadmin = ? WHERE email IN ({})",
+                modules::rbac::placeholders(config.superadmin_emails.len())
+            ),
+            &params,
+        )
+        .await?;
+    }
+
+    let adapter = db.adapter.clone();
+    let tenants = build_tenant_model(adapter.clone())?;
+    let audit = build_audit_model(adapter.clone())?;
+    let jobs = build_job_model(adapter.clone())?;
+    let items = build_item_model_with_jobs(adapter.clone(), Some(jobs.clone()))?;
+
+    let router_opts = RouterOptions::default();
+    let read_opts = RouterOptions::read_only();
+    let spec = openapi(
+        "SPRR API",
+        "1.0.0",
+        &[
+            ("/api/items", &items, &router_opts),
+            ("/api/tenants", &tenants, &read_opts),
+            ("/api/jobs", &jobs, &read_opts),
+            ("/api/audit", &audit, &read_opts),
+        ],
+    );
+
+    let auth_state = AuthState {
+        db: db.clone(),
+        audit: audit.clone(),
+        providers: opts.providers.clone(),
+        is_development: config.is_development,
+        secrets: SecretBox::from_secret(&config.data_encryption_key),
+        superadmins: Arc::new(config.superadmin_emails.clone()),
+    };
+    let rbac_state = RbacState {
+        db: db.clone(),
+        audit: audit.clone(),
+        providers: opts.providers.clone(),
+        is_development: config.is_development,
+    };
+
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = opts.spawn_worker.then(|| {
+        spawn_job_worker(
+            adapter.clone(),
+            matches!(config.database_kind, DatabaseKind::Postgres),
+            jobs.clone(),
+            items.clone(),
+            audit.clone(),
+            shutdown_rx,
+        )
+    });
+
+    let metrics = MetricsRegistry::new();
+    let health_state = HealthState {
+        jobs: jobs.clone(),
+        metrics: metrics.clone(),
+        database_type: match config.database_kind {
+            DatabaseKind::Postgres => "postgres".into(),
+            DatabaseKind::Sqlite => "sqlite".into(),
+        },
+        session_store_type: "database".into(),
+    };
+
+    let limiter = |name, n| async move {
+        match config.session_kind {
+            SessionKind::Redis => RateLimiter::new_redis(name, &config.redis_url, n, 60).await,
+            _ => RateLimiter::new(name, n, 60),
+        }
+    };
+    let global_limiter = limiter("global", opts.rate_limits.0).await;
+    let auth_limiter = limiter("auth", opts.rate_limits.1).await;
+
+    let cors_layer = if config.cors_allowed_origins.is_empty() {
+        CorsLayer::new()
+            .allow_origin(cors::Any)
+            .allow_methods(cors::Any)
+            .allow_headers(cors::Any)
+    } else {
+        let origins: Vec<HeaderValue> = config
+            .cors_allowed_origins
+            .iter()
+            .filter_map(|o| HeaderValue::from_str(o).ok())
+            .collect();
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(origins))
+            .allow_methods(cors::Any)
+            .allow_headers(cors::Any)
+    };
+
+    let auth_rt = auth_router(auth_state).layer(from_fn_with_state(
+        RateLimitConfig {
+            limiter: auth_limiter,
+            trusted_proxy: config.trusted_proxy,
+        },
+        rate_limit_middleware,
+    ));
+
+    let router = Router::new()
+        .nest("/health", health_router(adapter.clone()))
+        .nest("/api/health", health_api_router(health_state.clone()))
+        .route("/metrics", get(prometheus_metrics_handler).with_state(health_state))
+        .nest("/openapi.json", openapi_route(spec))
+        .route("/docs", get(api_docs_handler))
+        .nest("/api/auth", auth_rt)
+        .nest("/api/items", items_router(items.clone(), db.clone()))
+        .nest("/api/tenants", tenants_router(TenantModuleState { db: db.clone(), audit: audit.clone() }))
+        .nest("/api/rbac", rbac_router(rbac_state))
+        .nest("/api/api-keys", api_keys_router(ApiKeyState { db: db.clone(), audit: audit.clone() }))
+        .nest("/api/jobs", jobs_router(jobs.clone(), audit.clone(), db.clone()))
+        .nest("/api/audit", audit_router(audit.clone(), db.clone()))
+        .layer(from_fn_with_state(AuthzState { db: db.clone() }, principal_middleware))
+        .layer(from_fn_with_state(
+            RateLimitConfig {
+                limiter: global_limiter,
+                trusted_proxy: config.trusted_proxy,
+            },
+            rate_limit_middleware,
+        ))
+        .layer(from_fn_with_state(metrics, metrics_middleware))
+        .layer(from_fn_with_state(
+            SecurityHeadersConfig {
+                is_development: config.is_development,
+            },
+            security_headers_middleware,
+        ))
+        .layer(cors_layer)
+        .layer(TraceLayer::new_for_http());
+
+    Ok(App {
+        router,
+        db,
+        jobs,
+        items,
+        audit,
+        shutdown,
+        worker,
+    })
+}
+
+async fn api_docs_handler() -> Html<&'static str> {
+    Html(
+        r#"<!doctype html>
+<html>
+  <head>
+    <title>SPRR API Reference</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <script id="api-reference" data-url="/openapi.json"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.25.0"></script>
+  </body>
+</html>"#,
+    )
+}

@@ -14,9 +14,9 @@ use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::middleware::writers_only_middleware;
 use crate::modules::audit::log_audit_event;
-use crate::session::SessionData;
+use crate::authz::{request_ctx, Principal};
+use dbmr::{CurrentUser, Scope};
 
 #[derive(Clone)]
 pub struct JobState {
@@ -116,7 +116,7 @@ pub async fn enqueue_job(
     Ok(row_to_json(&created))
 }
 
-pub fn jobs_router(jobs: Model, audit: Model) -> Router {
+pub fn jobs_router(jobs: Model, audit: Model, db: crate::db::Db) -> Router {
     let state = JobState {
         jobs: jobs.clone(),
         audit,
@@ -142,12 +142,17 @@ pub fn jobs_router(jobs: Model, audit: Model) -> Router {
         .route("/{id}/resume", post(resume_job_handler))
         .with_state(state)
         .fallback_service(create_model_router_with(jobs, read_opts))
-        .layer(axum::middleware::from_fn(writers_only_middleware))
+        .layer(axum::middleware::from_fn_with_state(
+            crate::authz::Guard::new(db, "jobs", Some("created_by")),
+            crate::authz::authorize,
+        ))
 }
 
 async fn get_job_handler(
     State(state): State<JobState>,
-    session: Option<Extension<SessionData>>,
+    session: Option<Extension<Principal>>,
+    user: Option<Extension<CurrentUser>>,
+    scope: Option<Extension<Scope>>,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let Extension(sess) = session.ok_or_else(|| {
@@ -156,14 +161,14 @@ async fn get_job_handler(
             Json(json!({"message": "Not authenticated", "type": "danger"})),
         )
     })?;
+    let _ = &sess;
 
-    let ctx = Context::system();
+    let ctx = request_ctx(user, scope);
     let job = state
         .jobs
         .find_one(
             Query::new()
-                .eq("job_id", id)
-                .eq("tenant_id", sess.tenant_id.as_str()),
+                .eq("job_id", id),
             &ctx,
         )
         .await
@@ -185,7 +190,7 @@ async fn get_job_handler(
 
 async fn enqueue_job_handler(
     State(state): State<JobState>,
-    session: Option<Extension<SessionData>>,
+    session: Option<Extension<Principal>>,
     Json(payload): Json<EnqueueJobPayload>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let Extension(sess) = session.ok_or_else(|| {
@@ -194,6 +199,7 @@ async fn enqueue_job_handler(
             Json(json!({"message": "Not authenticated", "type": "danger"})),
         )
     })?;
+    let sess_tenant = sess.tenant_id.clone().unwrap_or_default();
 
     if payload.job_type.trim().is_empty() {
         return Err((
@@ -204,7 +210,7 @@ async fn enqueue_job_handler(
 
     let created = enqueue_job(
         &state.jobs,
-        &sess.tenant_id,
+        &sess_tenant,
         payload.job_type.trim(),
         payload.payload,
         payload.max_attempts.unwrap_or(5),
@@ -220,14 +226,14 @@ async fn enqueue_job_handler(
     })?;
 
     let job_id = created
-        .get("id")
+        .get("job_id")
         .and_then(|v| v.as_i64())
         .map(|id| id.to_string())
         .unwrap_or_default();
 
     let _ = log_audit_event(
         &state.audit,
-        &sess.tenant_id,
+        &sess_tenant,
         &sess.user_id.to_string(),
         "JOB_ENQUEUED",
         "jobs",
@@ -241,7 +247,9 @@ async fn enqueue_job_handler(
 
 async fn retry_job_handler(
     State(state): State<JobState>,
-    session: Option<Extension<SessionData>>,
+    session: Option<Extension<Principal>>,
+    user: Option<Extension<CurrentUser>>,
+    scope: Option<Extension<Scope>>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let Extension(sess) = session.ok_or_else(|| {
@@ -250,14 +258,14 @@ async fn retry_job_handler(
             Json(json!({"message": "Not authenticated", "type": "danger"})),
         )
     })?;
+    let _ = &sess;
 
-    let ctx = Context::system();
+    let ctx = request_ctx(user, scope);
     let job = state
         .jobs
         .find_one(
             Query::new()
-                .eq("job_id", id.as_str())
-                .eq("tenant_id", sess.tenant_id.as_str()),
+                .eq("job_id", id.as_str()),
             &ctx,
         )
         .await
@@ -318,7 +326,9 @@ async fn retry_job_handler(
 
 async fn resume_job_handler(
     State(state): State<JobState>,
-    session: Option<Extension<SessionData>>,
+    session: Option<Extension<Principal>>,
+    user: Option<Extension<CurrentUser>>,
+    scope: Option<Extension<Scope>>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
     let Extension(sess) = session.ok_or_else(|| {
@@ -327,14 +337,14 @@ async fn resume_job_handler(
             Json(json!({"message": "Not authenticated", "type": "danger"})),
         )
     })?;
+    let _ = &sess;
 
-    let ctx = Context::system();
+    let ctx = request_ctx(user, scope);
     let job = state
         .jobs
         .find_one(
             Query::new()
-                .eq("job_id", id.as_str())
-                .eq("tenant_id", sess.tenant_id.as_str()),
+                .eq("job_id", id.as_str()),
             &ctx,
         )
         .await
@@ -702,7 +712,7 @@ async fn execute_job(
                     let found = items
                         .find_one(
                             Query::new()
-                                .eq("id", item_id)
+                                .eq("item_id", item_id)
                                 .eq("tenant_id", tenant_id),
                             &Context::system(),
                         )

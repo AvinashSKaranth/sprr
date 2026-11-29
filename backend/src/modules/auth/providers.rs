@@ -400,17 +400,13 @@ fn extract_email_from_jwt(jwt: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-pub async fn send_magic_email(
+pub async fn send_email(
     transport: &EmailTransportConfig,
     to_email: &str,
-    code: &str,
-    magic_url: &str,
+    subject: &str,
+    body_text: &str,
 ) -> Result<(), String> {
-    let subject = "Your SPRR Sign-In Code";
-    let body_text = format!(
-        "Your one-time sign-in code is: {code}\n\nOr click this link to sign in:\n{magic_url}\n\nThis code expires in 15 minutes."
-    );
-
+    let body_text = body_text.to_string();
     match transport {
         EmailTransportConfig::None => Err("Email provider is not configured in .env".to_string()),
         EmailTransportConfig::Smtp {

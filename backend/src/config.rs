@@ -29,6 +29,10 @@ pub struct Config {
     pub is_development: bool,
     pub trusted_proxy: bool,
     pub cors_allowed_origins: Vec<String>,
+    /// Users with these emails are platform super-admins (may grant `global`).
+    pub superadmin_emails: Vec<String>,
+    /// Encrypts secrets at rest (TOTP); falls back to SESSION_SECRET.
+    pub data_encryption_key: String,
 }
 
 impl fmt::Debug for Config {
@@ -44,6 +48,7 @@ impl fmt::Debug for Config {
             .field("is_development", &self.is_development)
             .field("trusted_proxy", &self.trusted_proxy)
             .field("cors_allowed_origins", &self.cors_allowed_origins)
+            .field("superadmin_emails", &self.superadmin_emails)
             .finish()
     }
 }
@@ -100,7 +105,18 @@ impl Config {
             .filter(|s| !s.is_empty())
             .collect();
 
+        let superadmin_emails = env::var("SUPERADMIN_EMAILS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let data_encryption_key =
+            env::var("DATA_ENCRYPTION_KEY").unwrap_or_else(|_| session_secret.clone());
+
         Self {
+            superadmin_emails,
+            data_encryption_key,
             database_kind,
             database_url: db_url,
             session_kind,

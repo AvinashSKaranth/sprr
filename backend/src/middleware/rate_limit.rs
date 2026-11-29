@@ -21,26 +21,30 @@ enum RateLimitBackend {
 
 #[derive(Clone)]
 pub struct RateLimiter {
+    /// Key prefix so several limiters never share counters.
+    name: &'static str,
     backend: RateLimitBackend,
     max_requests: usize,
     window_duration: Duration,
 }
 
 impl RateLimiter {
-    pub fn new(max_requests: usize, window_secs: u64) -> Self {
+    pub fn new(name: &'static str, max_requests: usize, window_secs: u64) -> Self {
         Self {
+            name,
             backend: RateLimitBackend::Memory(Arc::new(Mutex::new(HashMap::new()))),
             max_requests,
             window_duration: Duration::from_secs(window_secs),
         }
     }
 
-    pub async fn new_redis(redis_url: &str, max_requests: usize, window_secs: u64) -> Self {
+    pub async fn new_redis(name: &'static str, redis_url: &str, max_requests: usize, window_secs: u64) -> Self {
         match redis::Client::open(redis_url) {
             Ok(client) => match ConnectionManager::new(client).await {
                 Ok(conn) => {
                     tracing::info!("RateLimiter initialized with Redis backend");
                     return Self {
+                        name,
                         backend: RateLimitBackend::Redis(Box::new(conn)),
                         max_requests,
                         window_duration: Duration::from_secs(window_secs),
@@ -50,10 +54,11 @@ impl RateLimiter {
             },
             Err(e) => tracing::warn!("RateLimiter Redis client error ({e}); falling back to Memory"),
         }
-        Self::new(max_requests, window_secs)
+        Self::new(name, max_requests, window_secs)
     }
 
     async fn check_and_record(&self, key: &str) -> bool {
+        let key = &format!("{}:{key}", self.name);
         match &self.backend {
             RateLimitBackend::Memory(state) => {
                 let now = Instant::now();
@@ -103,7 +108,7 @@ impl RateLimiter {
 
 impl Default for RateLimiter {
     fn default() -> Self {
-        Self::new(100, 60)
+        Self::new("default", 100, 60)
     }
 }
 
@@ -114,11 +119,19 @@ pub struct RateLimitConfig {
 }
 
 fn extract_client_ip(req: &Request, trusted_proxy: bool) -> String {
+    // Behind a trusted proxy use what *it* observed: X-Real-IP, else the last
+    // X-Forwarded-For hop (earlier entries are client-controlled).
     if trusted_proxy {
-        if let Some(xff) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-                return first.to_string();
-            }
+        let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
+        if let Some(ip) = h("x-real-ip").map(str::trim).filter(|s| !s.is_empty()) {
+            return ip.to_string();
+        }
+        if let Some(last) = h("x-forwarded-for")
+            .and_then(|x| x.rsplit(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return last.to_string();
         }
     }
     req.extensions()
@@ -147,7 +160,7 @@ pub async fn rate_limit_middleware(
 
         res.headers_mut().insert(
             header::RETRY_AFTER,
-            header::HeaderValue::from_str(&retry_after).unwrap(),
+            header::HeaderValue::from_str(&retry_after).unwrap_or(header::HeaderValue::from_static("60")),
         );
         return res;
     }

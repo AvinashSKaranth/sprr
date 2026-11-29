@@ -1,60 +1,29 @@
-use std::sync::Arc;
+//! Workspaces the caller belongs to: list, create, switch, rename.
 use axum::{
     extract::{Extension, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
-use chrono::{Duration as ChronoDuration, Utc};
-use dbmr::core::types::{row, row_to_json};
-use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use sha2::{Digest, Sha256};
-use uuid::Uuid;
+use dbmr::{DatabaseAdapter, DbValue, Model, Query};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
+use crate::authz::{principal, Action, Level, Principal};
+use crate::db::Db;
 use crate::modules::audit::log_audit_event;
-use crate::session::{extract_token_from_headers, SessionData, SessionStore};
+use crate::modules::rbac::provision_tenant;
+use crate::util::{bad_request, forbidden, get_str, not_found, ApiResult};
 
 #[derive(Clone)]
 pub struct TenantModuleState {
-    pub tenants: Model,
-    pub users: Model,
-    pub memberships: Model,
-    pub invites: Model,
+    pub db: Db,
     pub audit: Model,
-    pub session_store: Arc<dyn SessionStore>,
-    pub is_development: bool,
 }
 
-#[derive(Deserialize)]
-pub struct InviteMemberPayload {
-    pub email: String,
-    pub role: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct CreateTenantPayload {
-    pub tenant_id: Option<String>,
-    pub id: Option<String>,
-    pub name: String,
-    pub status: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct SwitchTenantPayload {
-    pub tenant_id: String,
-}
-
-#[derive(Serialize)]
-pub struct SwitchTenantResponse {
-    pub message: String,
-    pub tenant_id: String,
-    pub role: String,
-    pub token: String,
-}
-
+/// dbmr model, used for the OpenAPI schema and system lookups.
 pub fn build_tenant_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
     Model::builder(db, "tenants")
         .primary_key("tenant_id")
@@ -68,470 +37,135 @@ pub fn build_tenant_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::A
         .build()
 }
 
-pub fn build_membership_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
-    Model::builder(db, "memberships")
-        .primary_key("membership_id")
-        .column("membership_id", "integer")
-        .column("user_id", "required|integer")
-        .column("tenant_id", "required|string")
-        .column("role", "required|string")
-        .column("created_at", "string|nullable")
-        .created_at("created_at")
-        .build()
-}
-
-pub fn build_invite_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
-    Model::builder(db, "invites")
-        .primary_key("invite_id")
-        .column("invite_id", "integer")
-        .column("tenant_id", "required|string")
-        .column("email", "required|email")
-        .column("role", "required|string")
-        .column("token_hash", "required|string")
-        .column("invited_by", "integer|nullable")
-        .column("expires_at", "required|string")
-        .column("accepted_at", "string|nullable")
-        .column("created_at", "string|nullable")
-        .created_at("created_at")
-        .hidden(["token_hash"])
-        .unique(["token_hash"])
-        .build()
-}
-
-pub fn hash_invite_token(raw_token: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(raw_token.as_bytes());
-    hex::encode(hasher.finalize())
-}
-
-fn make_session_cookie(token: &str, max_age: i64, is_development: bool) -> HeaderValue {
-    let secure_attr = if is_development { "" } else { "; Secure" };
-    let cookie = format!(
-        "sprr_session={token}; Path=/; HttpOnly; SameSite=Lax{secure_attr}; Max-Age={max_age}"
-    );
-    HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
-}
-
 pub fn tenants_router(state: TenantModuleState) -> Router {
     Router::new()
-        .route("/", get(list_my_tenants_handler).post(create_tenant_handler))
-        .route("/switch", post(switch_tenant_handler))
-        .route("/members", get(list_members_handler))
-        .route("/invite", post(invite_member_handler))
+        .route("/", get(list_mine).post(create))
+        .route("/switch", post(switch))
+        .route("/current", get(current).patch(rename))
         .with_state(state)
 }
 
-async fn list_my_tenants_handler(
-    State(state): State<TenantModuleState>,
-    session: Option<Extension<SessionData>>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "Authentication required", "type": "danger" })),
+async fn list_mine(State(st): State<TenantModuleState>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let rows = st
+        .db
+        .query(
+            "SELECT t.tenant_id, t.name, t.status, t.created_at, r.name AS role_name \
+             FROM memberships m JOIN tenants t ON t.tenant_id = m.tenant_id \
+             LEFT JOIN membership_roles mr ON mr.membership_id = m.membership_id \
+             LEFT JOIN roles r ON r.role_id = mr.role_id \
+             WHERE m.user_id = ? ORDER BY t.name, t.tenant_id, r.role_id",
+            &[DbValue::from(p.user_id)],
         )
-    })?;
-
-    let ctx = Context::system();
-    let memberships = state
-        .memberships
-        .find(Query::new().eq("user_id", sess.user_id), &ctx)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?;
-
-    let mut data = Vec::new();
-    for m in memberships.data {
-        let tid = match m.get("tenant_id") {
-            Some(DbValue::Text(t)) => t.clone(),
-            _ => continue,
-        };
-        let role = match m.get("role") {
-            Some(DbValue::Text(r)) => r.clone(),
-            _ => "user".to_string(),
-        };
-        if let Ok(Some(t)) = state.tenants.by_id(tid.as_str(), &ctx).await {
-            let mut obj = row_to_json(&t);
-            if let Some(map) = obj.as_object_mut() {
-                map.insert("role".to_string(), json!(role));
+        .await?;
+    let mut data: Vec<Value> = Vec::new();
+    for r in &rows {
+        let tid = get_str(r, "tenant_id");
+        if data.last().is_none_or(|v| v["tenant_id"].as_str() != tid.as_deref()) {
+            data.push(json!({
+                "tenant_id": tid,
+                "name": get_str(r, "name"),
+                "status": get_str(r, "status"),
+                "created_at": get_str(r, "created_at"),
+                "current": tid == p.tenant_id,
+                "roles": [],
+            }));
+        }
+        if let (Some(role), Some(last)) = (get_str(r, "role_name"), data.last_mut()) {
+            if let Some(a) = last["roles"].as_array_mut() {
+                a.push(json!(role));
             }
-            data.push(obj);
         }
     }
-
-    let count = data.len();
-    Ok(Json(json!({ "data": data, "count": count })))
+    Ok(Json(json!({ "data": data, "count": data.len() })))
 }
 
-async fn create_tenant_handler(
-    State(state): State<TenantModuleState>,
-    session: Option<Extension<SessionData>>,
-    Json(payload): Json<CreateTenantPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "Authentication required", "type": "danger" })),
-        )
-    })?;
-
-    if payload.name.trim().is_empty() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "message": "Tenant name is required", "type": "danger" })),
-        ));
-    }
-
-    let tenant_id = payload
-        .tenant_id
-        .or(payload.id)
-        .filter(|i| !i.trim().is_empty())
-        .unwrap_or_else(|| format!("tenant-{}", &Uuid::new_v4().to_string()[..8]));
-
-    let status = payload
-        .status
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "active".to_string());
-
-    let ctx = Context::system();
-    if state
-        .tenants
-        .by_id(tenant_id.as_str(), &ctx)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?
-        .is_some()
-    {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({ "message": "Tenant ID already exists", "type": "danger" })),
-        ));
-    }
-
-    let tenant_row = state
-        .tenants
-        .upsert(
-            row([
-                ("tenant_id", DbValue::Text(tenant_id.clone())),
-                ("name", DbValue::Text(payload.name)),
-                ("status", DbValue::Text(status)),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": "Failed to create tenant", "type": "danger" })),
-            )
-        })?;
-
-    // Creator becomes admin of the newly created tenant
-    let _ = state
-        .memberships
-        .insert(
-            row([
-                ("user_id", DbValue::from(sess.user_id)),
-                ("tenant_id", DbValue::Text(tenant_id.clone())),
-                ("role", DbValue::Text("admin".to_string())),
-            ]),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?;
-
-    let _ = log_audit_event(
-        &state.audit,
-        &tenant_id,
-        &sess.user_id.to_string(),
-        "CREATE_TENANT",
-        "tenants",
-        &tenant_id,
-        None,
-    )
-    .await;
-
-    Ok((StatusCode::OK, Json(row_to_json(&tenant_row))))
+#[derive(Deserialize)]
+struct NamePayload {
+    name: String,
 }
 
-async fn switch_tenant_handler(
-    State(state): State<TenantModuleState>,
-    headers: HeaderMap,
-    Json(payload): Json<SwitchTenantPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let token = extract_token_from_headers(&headers).ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "Authentication required", "type": "danger" })),
-        )
-    })?;
-
-    let mut session = state
-        .session_store
-        .get(&token)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.to_string(), "type": "danger" })),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "message": "Invalid or expired session", "type": "danger" })),
-            )
-        })?;
-
-    let ctx = Context::system();
-    let existing = state
-        .tenants
-        .find_one(Query::new().eq("tenant_id", payload.tenant_id.as_str()), &ctx)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?;
-
-    if existing.is_none() {
-        return Err((
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "message": format!("Target tenant '{}' does not exist.", payload.tenant_id),
-                "type": "danger"
-            })),
-        ));
+fn clean_name(n: &str) -> ApiResult<String> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 100 {
+        return Err(bad_request("Workspace name is required (max 100 characters)."));
     }
-
-    // Verify user has a membership in the target tenant and take role from membership
-    let membership = state
-        .memberships
-        .find_one(
-            Query::new()
-                .eq("user_id", session.user_id)
-                .eq("tenant_id", payload.tenant_id.as_str()),
-            &ctx,
-        )
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "message": format!("You are not a member of workspace '{}'.", payload.tenant_id),
-                    "type": "danger"
-                })),
-            )
-        })?;
-
-    let new_role = match membership.get("role") {
-        Some(DbValue::Text(r)) => r.clone(),
-        _ => "user".to_string(),
-    };
-
-    let old_tenant = session.tenant_id.clone();
-    session.tenant_id = payload.tenant_id.clone();
-    session.role = new_role.clone();
-
-    let updated_token = state
-        .session_store
-        .update_session(&token, &session, 7 * 24 * 3600)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.to_string(), "type": "danger" })),
-            )
-        })?;
-
-    let _ = log_audit_event(
-        &state.audit,
-        &payload.tenant_id,
-        &session.user_id.to_string(),
-        "SWITCH_TENANT",
-        "tenants",
-        &payload.tenant_id,
-        Some(json!({ "previous_tenant_id": old_tenant, "role": new_role })),
-    )
-    .await;
-
-    let mut resp_headers = HeaderMap::new();
-    resp_headers.insert(
-        header::SET_COOKIE,
-        make_session_cookie(&updated_token, 7 * 24 * 3600, state.is_development),
-    );
-
-    Ok((
-        StatusCode::OK,
-        resp_headers,
-        Json(SwitchTenantResponse {
-            message: format!("Switched to workspace '{}'", payload.tenant_id),
-            tenant_id: payload.tenant_id,
-            role: new_role,
-            token: updated_token,
-        }),
-    ))
+    Ok(n.to_string())
 }
 
-async fn list_members_handler(
-    State(state): State<TenantModuleState>,
-    session: Option<Extension<SessionData>>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "Not authenticated", "type": "danger" })),
-        )
-    })?;
-
-    let ctx = Context::system();
-    let memberships = state
-        .memberships
-        .find(Query::new().eq("tenant_id", sess.tenant_id.as_str()), &ctx)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": e.message(), "type": "danger" })),
-            )
-        })?;
-
-    let mut data = Vec::new();
-    for m in memberships.data {
-        let uid = match m.get("user_id") {
-            Some(DbValue::Int(id)) => *id as i64,
-            _ => continue,
-        };
-        let role = match m.get("role") {
-            Some(DbValue::Text(r)) => r.clone(),
-            _ => "user".to_string(),
-        };
-        if let Ok(Some(u)) = state.users.by_id(uid, &ctx).await {
-            let mut obj = row_to_json(&u);
-            if let Some(map) = obj.as_object_mut() {
-                map.insert("role".to_string(), json!(role));
-                map.insert("tenant_id".to_string(), json!(sess.tenant_id));
-            }
-            data.push(obj);
-        }
+/// Any signed-in user may create a workspace; they become its Admin.
+async fn create(
+    State(st): State<TenantModuleState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<NamePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    if p.api_key_id.is_some() {
+        return Err(forbidden("API keys cannot create workspaces."));
     }
-
-    let count = data.len();
-    Ok(Json(json!({ "data": data, "count": count })))
+    let name = clean_name(&body.name)?;
+    let tenant_id = provision_tenant(&st.db, &name, p.user_id).await?;
+    let _ = log_audit_event(&st.audit, &tenant_id, &p.user_id.to_string(), "TENANT_CREATE", "tenants", &tenant_id, Some(json!({ "name": name }))).await;
+    Ok((StatusCode::CREATED, Json(json!({ "tenant_id": tenant_id, "name": name }))))
 }
 
-async fn invite_member_handler(
-    State(state): State<TenantModuleState>,
-    session: Option<Extension<SessionData>>,
-    Json(payload): Json<InviteMemberPayload>,
-) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let Extension(sess) = session.ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "message": "Not authenticated", "type": "danger" })),
+#[derive(Deserialize)]
+struct SwitchPayload {
+    tenant_id: String,
+}
+
+async fn switch(
+    State(st): State<TenantModuleState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<SwitchPayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let sid = p
+        .session_id
+        .clone()
+        .ok_or_else(|| forbidden("API keys are bound to one workspace."))?;
+    let member = st
+        .db
+        .query(
+            "SELECT 1 AS x FROM memberships WHERE user_id = ? AND tenant_id = ?",
+            &[DbValue::from(p.user_id), DbValue::from(body.tenant_id.as_str())],
         )
-    })?;
-
-    if sess.role != "admin" {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({ "message": "Only workspace admins can invite members.", "type": "danger" })),
-        ));
+        .await?;
+    if member.is_empty() {
+        return Err(forbidden("You are not a member of that workspace."));
     }
-
-    let email_clean = payload.email.trim().to_lowercase();
-    if email_clean.is_empty() || !email_clean.contains('@') {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "message": "A valid email address is required.", "type": "danger" })),
-        ));
-    }
-
-    let role = payload
-        .role
-        .filter(|r| matches!(r.as_str(), "admin" | "manager" | "user" | "viewer"))
-        .unwrap_or_else(|| "user".to_string());
-
-    let raw_token = Uuid::new_v4().to_string();
-    let token_hash = hash_invite_token(&raw_token);
-    let expires_at = (Utc::now() + ChronoDuration::hours(72)).to_rfc3339();
-
-    let ctx = Context::system();
-    let created = state
-        .invites
-        .insert(
-            row([
-                ("tenant_id", DbValue::from(sess.tenant_id.clone())),
-                ("email", DbValue::from(email_clean.clone())),
-                ("role", DbValue::from(role.clone())),
-                ("token_hash", DbValue::from(token_hash)),
-                ("invited_by", DbValue::from(sess.user_id)),
-                ("expires_at", DbValue::from(expires_at.clone())),
-            ]),
-            &ctx,
+    st.db
+        .query(
+            "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ?",
+            &[DbValue::from(body.tenant_id.as_str()), DbValue::from(sid)],
         )
-        .await
-        .map_err(|e| {
-            let status = match e.status_code() {
-                409 => StatusCode::CONFLICT,
-                422 => StatusCode::UNPROCESSABLE_ENTITY,
-                _ => StatusCode::INTERNAL_SERVER_ERROR,
-            };
-            (status, Json(json!({ "message": e.message(), "type": "danger" })))
-        })?
-        .ok_or_else(|| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "message": "Failed to create invite", "type": "danger" })),
-            )
-        })?;
+        .await?;
+    let _ = log_audit_event(&st.audit, &body.tenant_id, &p.user_id.to_string(), "SWITCH_TENANT", "tenants", &body.tenant_id, None).await;
+    Ok(Json(json!({ "message": "Workspace switched", "type": "success", "tenant_id": body.tenant_id })))
+}
 
-    let _ = log_audit_event(
-        &state.audit,
-        &sess.tenant_id,
-        &sess.user_id.to_string(),
-        "INVITE_MEMBER",
-        "invites",
-        &email_clean,
-        Some(json!({ "email": email_clean, "role": role })),
-    )
-    .await;
+async fn current(State(st): State<TenantModuleState>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    let tid = p.tenant()?;
+    let t = build_tenant_model(st.db.adapter.clone())?
+        .find_one(Query::new().eq("tenant_id", tid), &dbmr::Context::system())
+        .await?
+        .ok_or_else(|| not_found("Workspace not found."))?;
+    Ok(Json(dbmr::core::types::row_to_json(&t)))
+}
 
-    let mut out = row_to_json(&created);
-    if let Some(map) = out.as_object_mut() {
-        // Return the one-time invite token/link for delivery (email or admin copy)
-        map.insert("invite_token".to_string(), json!(raw_token));
-        map.insert(
-            "accept_url".to_string(),
-            json!(format!("/accept-invite?token={raw_token}")),
-        );
-    }
-
-    Ok((StatusCode::CREATED, Json(out)))
+async fn rename(
+    State(st): State<TenantModuleState>,
+    p: Option<Extension<Principal>>,
+    Json(body): Json<NamePayload>,
+) -> ApiResult<impl IntoResponse> {
+    let p = principal(p)?;
+    p.require("tenants", Action::Update, Level::Tenant)?;
+    let tid = p.tenant()?.to_string();
+    let name = clean_name(&body.name)?;
+    st.db
+        .query("UPDATE tenants SET name = ? WHERE tenant_id = ?", &[DbValue::from(name.as_str()), DbValue::from(tid.as_str())])
+        .await?;
+    let _ = log_audit_event(&st.audit, &tid, &p.user_id.to_string(), "TENANT_RENAME", "tenants", &tid, Some(json!({ "name": name }))).await;
+    Ok(Json(json!({ "tenant_id": tid, "name": name })))
 }

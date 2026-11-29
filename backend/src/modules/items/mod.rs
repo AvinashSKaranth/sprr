@@ -2,17 +2,18 @@ use std::sync::Arc;
 use axum::{
     extract::{Extension, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    middleware::from_fn,
+    middleware::from_fn_with_state,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use dbmr::core::types::{json_to_row, row_to_json};
 use dbmr::http::{create_model_router_with, RouterOptions};
-use dbmr::{Context, CurrentUser, DatabaseAdapter, DbValue, Model, ModelHooks, Scope};
+use dbmr::{CurrentUser, DatabaseAdapter, DbValue, Model, ModelHooks, Scope};
 use serde_json::{json, Value};
 
-use crate::middleware::writers_only_middleware;
+use crate::authz::{authorize, request_ctx, Action, Guard};
+use crate::db::Db;
 use crate::modules::jobs::enqueue_job;
 
 pub fn build_item_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
@@ -83,6 +84,8 @@ pub fn build_item_model_with_jobs(
         .column("is_deleted", "boolean")
         .column("created_by", "string|nullable")
         .column("updated_by", "string|nullable")
+        .column("approved_by", "string|nullable")
+        .column("approved_at", "string|nullable")
         .column("created_at", "string|nullable")
         .column("modified_at", "string|nullable")
         .created_at("created_at")
@@ -93,17 +96,6 @@ pub fn build_item_model_with_jobs(
         .search_columns(["title", "description"])
         .hooks(hooks)
         .build()
-}
-
-fn build_ctx(user: Option<Extension<CurrentUser>>, scope: Option<Extension<Scope>>) -> Context {
-    let mut ctx = Context::default();
-    if let Some(Extension(u)) = user {
-        ctx.user = u.0;
-    }
-    if let Some(Extension(s)) = scope {
-        ctx.scope = s.0;
-    }
-    ctx
 }
 
 fn item_etag(v: &Value) -> Option<HeaderValue> {
@@ -118,7 +110,7 @@ async fn get_item_handler(
     user: Option<Extension<CurrentUser>>,
     scope: Option<Extension<Scope>>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let ctx = build_ctx(user, scope);
+    let ctx = request_ctx(user, scope);
     let rec = items
         .by_id(id, &ctx)
         .await
@@ -145,7 +137,7 @@ async fn patch_item_handler(
     scope: Option<Extension<Scope>>,
     Json(mut body): Json<Value>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let ctx = build_ctx(user, scope);
+    let ctx = request_ctx(user, scope);
     if let Some(obj) = body.as_object_mut() {
         obj.insert("item_id".to_string(), json!(id));
         if obj.get("version").is_none_or(Value::is_null) {
@@ -184,7 +176,7 @@ async fn delete_item_handler(
     user: Option<Extension<CurrentUser>>,
     scope: Option<Extension<Scope>>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
-    let ctx = build_ctx(user, scope);
+    let ctx = request_ctx(user, scope);
     let summary = items
         .remove(json!({ "item_id": id }), &ctx)
         .await
@@ -199,15 +191,50 @@ async fn delete_item_handler(
     Ok(Json(json!({ "rows": summary.rows, "message": "Deleted", "type": "success" })))
 }
 
-pub fn items_router(items: Model) -> Router {
+/// Approve: requires `items.approve`; the record must be inside the caller's scope.
+async fn approve_item_handler(
+    State(items): State<Model>,
+    Path(id): Path<i64>,
+    user: Option<Extension<CurrentUser>>,
+    scope: Option<Extension<Scope>>,
+) -> Result<impl IntoResponse, (StatusCode, Json<Value>)> {
+    let ctx = request_ctx(user, scope);
+    let fail = |e: dbmr::AppError| {
+        let status = StatusCode::from_u16(e.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, Json(json!({ "message": e.message(), "type": "danger" })))
+    };
+    let not_found = || (StatusCode::NOT_FOUND, Json(json!({ "message": "Not Found", "type": "danger" })));
+    let rec = items.by_id(id, &ctx).await.map_err(fail)?.ok_or_else(not_found)?;
+    let approver = ctx.user.get("user_id").map(|v| v.to_string()).unwrap_or_default();
+    let mut patch = json!({
+        "item_id": id,
+        "approved_by": approver,
+        "approved_at": crate::util::ts(crate::util::now()),
+    });
+    patch["version"] = json!(crate::util::get_i64(&rec, "version").unwrap_or(1));
+    let updated = items
+        .patch(json_to_row(&patch), &ctx)
+        .await
+        .map_err(fail)?
+        .ok_or_else(not_found)?;
+    Ok(Json(row_to_json(&updated)))
+}
+
+pub fn items_router(items: Model, db: Db) -> Router {
     let collection_opts = RouterOptions {
         get: false,
         patch: false,
         delete: false,
         ..RouterOptions::default()
     };
+    let guard = Guard::new(db, "items", Some("created_by"));
 
-    Router::new()
+    let approve = Router::new()
+        .route("/{id}/approve", post(approve_item_handler))
+        .with_state(items.clone())
+        .route_layer(from_fn_with_state(guard.clone().action(Action::Approve), authorize));
+
+    let main = Router::new()
         .route(
             "/{id}",
             get(get_item_handler)
@@ -216,5 +243,7 @@ pub fn items_router(items: Model) -> Router {
         )
         .with_state(items.clone())
         .fallback_service(create_model_router_with(items, collection_opts))
-        .layer(from_fn(writers_only_middleware))
+        .layer(from_fn_with_state(guard, authorize));
+
+    approve.merge(main)
 }
