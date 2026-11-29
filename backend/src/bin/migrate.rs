@@ -9,7 +9,7 @@ use migrations::{get_migration_status, rollback_latest_migration, run_migrations
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let config = Config::from_env();
+    let config = Config::from_env()?;
     let is_postgres = matches!(config.database_kind, DatabaseKind::Postgres);
 
     let db: Arc<dyn DatabaseAdapter> = match config.database_kind {

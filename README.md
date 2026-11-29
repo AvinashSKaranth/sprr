@@ -36,7 +36,7 @@ graph TD
         DB_Switch -->|postgres| PG[(PostgreSQL<br/>Scalable Production)]
         DB_Switch -->|sqlite| SQLite[(SQLite<br/>Non-scalable / Dev)]
 
-        AuthMid -->|SESSION_STORE| Sess_Switch{Session Store}
+        AuthMid -->|CACHE_STORE| Sess_Switch{Rate-limit Store}
         Sess_Switch -->|redis| Redis[(Redis<br/>Distributed Session)]
         Sess_Switch -->|memory| Mem[(In-Memory<br/>Zero-Dependency Dev)]
     end
@@ -137,7 +137,7 @@ docker compose up -d --build
 - Frontend: [http://localhost](http://localhost)
 - Backend API: [http://localhost:3000](http://localhost:3000)
 - OpenAPI Specification: [http://localhost:3000/openapi.json](http://localhost:3000/openapi.json)
-- Health Probe: [http://localhost:3000/health](http://localhost:3000/health)
+- Health Probes: [/livez](http://localhost:3000/livez) (liveness), [/readyz](http://localhost:3000/readyz) (readiness: DB up, not draining), [/health](http://localhost:3000/health)
 
 ---
 

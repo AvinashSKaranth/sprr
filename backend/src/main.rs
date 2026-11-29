@@ -1,20 +1,18 @@
 use std::net::SocketAddr;
 
-use sprr_backend::{build_app, config::Config, db::init_db, AppOptions};
+use sprr_backend::{build_app, config::Config, db::init_db, telemetry, AppOptions};
 use tokio::sync::watch;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "sprr_backend=debug,tower_http=info,dbmr=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
-    let config = Config::from_env();
+    let config = match Config::from_env() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let _telemetry = telemetry::init(config.log_json);
     tracing::info!("Starting SPRR backend: {:?}", config);
 
     let db = init_db(&config).await?;

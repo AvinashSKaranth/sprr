@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use axum::{
-    http::HeaderValue,
-    middleware::{from_fn_with_state},
-    response::Html,
+    extract::State,
+    http::{HeaderValue, Request, StatusCode},
+    middleware::from_fn_with_state,
+    response::{Html, IntoResponse},
     routing::get,
     Router,
 };
@@ -14,17 +15,19 @@ use dbmr::{DbValue, Model};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tower_http::cors::{self, AllowOrigin, CorsLayer};
-use tower_http::trace::TraceLayer;
+use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
 
 pub mod authz;
 pub mod config;
 pub mod db;
 pub mod middleware;
+pub mod telemetry;
 pub mod modules;
 pub mod util;
 
 use authz::{principal_middleware, AuthzState};
-use config::{Config, DatabaseKind, SessionKind};
+use config::{CacheKind, Config, DatabaseKind};
 use db::Db;
 use middleware::{
     rate_limit_middleware, security_headers_middleware, RateLimitConfig, RateLimiter,
@@ -121,6 +124,7 @@ pub async fn build_app(
     };
 
     let (shutdown, shutdown_rx) = watch::channel(false);
+    let ready = ReadyState { db: db.clone(), shutdown: shutdown_rx.clone() };
     let worker = opts.spawn_worker.then(|| {
         spawn_job_worker(
             adapter.clone(),
@@ -144,13 +148,20 @@ pub async fn build_app(
     };
 
     let limiter = |name, n| async move {
-        match config.session_kind {
-            SessionKind::Redis => RateLimiter::new_redis(name, &config.redis_url, n, 60).await,
-            _ => RateLimiter::new(name, n, 60),
+        let Some(url) = config.redis_url.as_deref().filter(|_| config.cache_kind == CacheKind::Redis) else {
+            return Ok(RateLimiter::new(name, n, 60));
+        };
+        match RateLimiter::new_redis(name, url, n, 60).await {
+            Ok(l) => Ok(l),
+            Err(e) if config.is_development => {
+                tracing::warn!("Redis unreachable ({e}); rate limiter '{name}' uses memory");
+                Ok(RateLimiter::new(name, n, 60))
+            }
+            Err(e) => Err(format!("CACHE_STORE=redis but Redis is unreachable: {e}")),
         }
     };
-    let global_limiter = limiter("global", opts.rate_limits.0).await;
-    let auth_limiter = limiter("auth", opts.rate_limits.1).await;
+    let global_limiter = limiter("global", opts.rate_limits.0).await?;
+    let auth_limiter = limiter("auth", opts.rate_limits.1).await?;
 
     let cors_layer = if config.cors_allowed_origins.is_empty() {
         CorsLayer::new()
@@ -179,6 +190,8 @@ pub async fn build_app(
 
     let router = Router::new()
         .nest("/health", health_router(adapter.clone()))
+        .route("/livez", get(|| async { axum::Json(serde_json::json!({ "status": "ok" })) }))
+        .route("/readyz", get(readyz).with_state(ready))
         .nest("/api/health", health_api_router(health_state.clone()))
         .route("/metrics", get(prometheus_metrics_handler).with_state(health_state))
         .nest("/openapi.json", openapi_route(spec))
@@ -206,7 +219,12 @@ pub async fn build_app(
             security_headers_middleware,
         ))
         .layer(cors_layer)
-        .layer(TraceLayer::new_for_http());
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+            let id = req.headers().get("x-request-id").and_then(|v| v.to_str().ok()).unwrap_or("");
+            tracing::info_span!("http", method = %req.method(), path = %req.uri().path(), request_id = %id)
+        }).on_response(DefaultOnResponse::new().level(tracing::Level::INFO)))
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid));
 
     Ok(App {
         router,
@@ -217,6 +235,28 @@ pub async fn build_app(
         shutdown,
         worker,
     })
+}
+
+#[derive(Clone)]
+struct ReadyState {
+    db: Db,
+    shutdown: watch::Receiver<bool>,
+}
+
+/// Readiness: database reachable and not draining. Liveness (`/livez`) checks nothing,
+/// so a slow database never gets the pod killed, only taken out of rotation.
+async fn readyz(State(st): State<ReadyState>) -> impl IntoResponse {
+    let db_up = st.db.adapter.ping().await.is_ok();
+    let draining = *st.shutdown.borrow();
+    let ok = db_up && !draining;
+    (
+        if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE },
+        axum::Json(serde_json::json!({
+            "status": if ok { "ok" } else { "unavailable" },
+            "database": if db_up { "up" } else { "down" },
+            "draining": draining,
+        })),
+    )
 }
 
 async fn api_docs_handler() -> Html<&'static str> {

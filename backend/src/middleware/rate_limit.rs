@@ -38,23 +38,14 @@ impl RateLimiter {
         }
     }
 
-    pub async fn new_redis(name: &'static str, redis_url: &str, max_requests: usize, window_secs: u64) -> Self {
-        match redis::Client::open(redis_url) {
-            Ok(client) => match ConnectionManager::new(client).await {
-                Ok(conn) => {
-                    tracing::info!("RateLimiter initialized with Redis backend");
-                    return Self {
-                        name,
-                        backend: RateLimitBackend::Redis(Box::new(conn)),
-                        max_requests,
-                        window_duration: Duration::from_secs(window_secs),
-                    };
-                }
-                Err(e) => tracing::warn!("RateLimiter Redis connect failed ({e}); falling back to Memory"),
-            },
-            Err(e) => tracing::warn!("RateLimiter Redis client error ({e}); falling back to Memory"),
-        }
-        Self::new(name, max_requests, window_secs)
+    pub async fn new_redis(name: &'static str, redis_url: &str, max_requests: usize, window_secs: u64) -> Result<Self, redis::RedisError> {
+        let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
+        Ok(Self {
+            name,
+            backend: RateLimitBackend::Redis(Box::new(conn)),
+            max_requests,
+            window_duration: Duration::from_secs(window_secs),
+        })
     }
 
     async fn check_and_record(&self, key: &str) -> bool {

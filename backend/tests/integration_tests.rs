@@ -10,7 +10,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sprr_backend::{
     build_app,
-    config::{Config, DatabaseKind, SessionKind},
+    config::{CacheKind, Config, DatabaseKind},
     db::{migrations, Db},
     modules::{auth::providers::AuthProvidersConfig, jobs::process_due_jobs_once},
     App, AppOptions,
@@ -59,16 +59,18 @@ async fn setup(o: Opts) -> T {
     let config = Config {
         database_kind: if is_pg() { DatabaseKind::Postgres } else { DatabaseKind::Sqlite },
         database_url: String::new(),
-        session_kind: SessionKind::Memory,
-        session_secret: "test-secret-at-least-32-bytes-long!!".into(),
-        redis_url: String::new(),
+        database_url_set: true,
+        cache_kind: CacheKind::Memory,
+        redis_url: None,
         port: 0,
         host: "127.0.0.1".into(),
         is_development: o.dev,
         trusted_proxy: false,
         cors_allowed_origins: vec![],
         superadmin_emails: o.superadmins,
-        data_encryption_key: "test-data-key".into(),
+        data_encryption_key: "test-data-key-at-least-32-characters".into(),
+        public_base_url: None,
+        log_json: false,
     };
     let mut providers = AuthProvidersConfig::from_env();
     providers.email_password_enabled = true;
@@ -202,6 +204,20 @@ async fn health_headers_openapi() {
     assert_eq!(spec.body["openapi"], "3.1.0");
     assert!(spec.body["paths"]["/api/items"].is_object());
     assert!(spec.body["paths"]["/api/audit"].is_object());
+
+    // Request IDs: generated when absent, echoed when supplied.
+    assert!(!r.headers.get("x-request-id").unwrap().is_empty());
+    let req = Request::builder().uri("/livez").header("x-request-id", "abc-123").body(Body::empty()).unwrap();
+    let live = t.send(req).await;
+    assert_eq!(live.status, StatusCode::OK);
+    assert_eq!(live.headers.get("x-request-id").unwrap(), "abc-123");
+    let ready = t.call(Method::GET, "/readyz", None, None).await;
+    assert_eq!(ready.status, StatusCode::OK);
+    assert_eq!(ready.body["database"], "up");
+    // Draining: readiness flips to 503 once shutdown starts; liveness stays up.
+    t.app.shutdown.send(true).unwrap();
+    assert_eq!(t.call(Method::GET, "/readyz", None, None).await.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(t.call(Method::GET, "/livez", None, None).await.status, StatusCode::OK);
 
     let h = t.call(Method::GET, "/api/health", None, None).await;
     assert_eq!(h.body["database"]["status"], "up");

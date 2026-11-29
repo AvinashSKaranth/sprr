@@ -51,7 +51,7 @@ sprr/
 │   ├── Cargo.toml                 # Backend dependencies (dbmr, axum, sqlx, redis)
 │   ├── src/
 │   │   ├── main.rs                # Axum server, routing & OpenAPI
-│   │   ├── config.rs              # Env parsing (DATABASE_TYPE, SESSION_STORE)
+│   │   ├── config.rs              # Env parsing + startup validation (fails fast in production)
 │   │   ├── db/                    # DB adapters (SQLite & Postgres) & DDL migrations
 │   │   ├── session/               # Pluggable SessionStore (Memory & Redis) & middleware
 │   │   ├── models/                # dbmr Model declarations (User, Tenant, Item)
@@ -119,7 +119,7 @@ cd backend && cargo run
 cd backend && cargo test
 
 # Run with PostgreSQL and Redis
-DATABASE_TYPE=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432/app SESSION_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
+DATABASE_TYPE=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432/app CACHE_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
 ```
 
 ### Frontend (Svelte 5)
