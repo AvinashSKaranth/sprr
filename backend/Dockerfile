@@ -15,6 +15,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 
 COPY backend/Cargo.toml backend/Cargo.lock ./
 COPY backend/src ./src
+COPY backend/templates ./templates
 COPY backend/tests ./tests
 COPY migrations ./migrations
 RUN cargo build --release --bin sprr-backend
