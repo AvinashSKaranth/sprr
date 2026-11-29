@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import { api, type Item } from '../api';
   import { session } from '../session.svelte';
+  import { EditStore } from '../edit.svelte';
+  import { t } from '../i18n.svelte';
   import { Card, Button, Input, Alert, Chip, Modal } from 'svelte-multistyle-ui';
 
   let items = $state<Item[]>([]);
@@ -17,17 +19,15 @@
   let newDesc = $state('');
   let newStatus = $state('todo');
 
-  // Edit item form
-  let editingItem = $state<Item | null>(null);
-  let editTitle = $state('');
-  let editDesc = $state('');
-  let editStatus = $state('todo');
+  const editor = new EditStore<Item>(
+    (cur) => api.getItem(cur.item_id),
+    (cur, body) => api.updateItem(cur.item_id, body),
+  );
 
   async function loadItems() {
-    if (!session.token) return;
     isLoading = true;
     try {
-      const res = await api.listItems(session.token, search, statusFilter);
+      const res = await api.listItems(search, statusFilter);
       items = res.data;
       count = res.count;
     } catch (err: any) {
@@ -43,10 +43,10 @@
 
   async function handleCreate(e: Event) {
     e.preventDefault();
-    if (!session.token || !newTitle.trim()) return;
+    if (!newTitle.trim()) return;
 
     try {
-      await api.createItem(session.token, {
+      await api.createItem({
         title: newTitle,
         description: newDesc || undefined,
         status: newStatus,
@@ -61,49 +61,24 @@
     }
   }
 
-  function startEdit(item: Item) {
-    editingItem = { ...item };
-    editTitle = item.title;
-    editDesc = item.description || '';
-    editStatus = item.status;
-  }
-
-  async function handleUpdate(e: Event) {
-    e.preventDefault();
-    if (!session.token || !editingItem) return;
-
-    try {
-      await api.updateItem(
-        session.token,
-        editingItem.item_id,
-        {
-          title: editTitle,
-          description: editDesc || undefined,
-          status: editStatus,
-        },
-        editingItem._etag || String(editingItem.version)
-      );
-      feedback = { type: 'success', message: `Item #${editingItem.item_id} updated! (Optimistic lock validated)` };
-      editingItem = null;
+  async function finishSave(p: Promise<Item | null>) {
+    const saved = await p;
+    if (saved) {
+      feedback = { type: 'success', message: `Item #${saved.item_id} updated (v${saved.version}).` };
       await loadItems();
-    } catch (err: any) {
-      if (err.status === 409) {
-        feedback = {
-          type: 'danger',
-          message: '409 Conflict: Record was modified by another concurrent request! Please refresh.',
-        };
-      } else {
-        feedback = { type: 'danger', message: err.message };
-      }
     }
   }
 
+  function handleUpdate(e: Event) {
+    e.preventDefault();
+    finishSave(editor.save());
+  }
+
   async function handleDelete(id: number) {
-    if (!session.token) return;
     if (!confirm('Are you sure you want to delete this item? (dbmr will soft-delete it)')) return;
 
     try {
-      await api.deleteItem(session.token, id);
+      await api.deleteItem(id);
       feedback = { type: 'info', message: `Item #${id} soft-deleted.` };
       await loadItems();
     } catch (err: any) {
@@ -187,8 +162,8 @@
             </div>
 
             <div class="item-actions">
-              <button type="button" class="action-btn edit-btn" onclick={() => startEdit(item)}>
-                Edit (Lock Check)
+              <button type="button" class="action-btn edit-btn" onclick={() => editor.open(item, ['title', 'description', 'status'])}>
+                Edit
               </button>
               <button type="button" class="action-btn delete-btn" onclick={() => handleDelete(item.item_id)}>
                 Delete (Soft)
@@ -247,12 +222,12 @@
   {/if}
 
   <!-- Edit Modal -->
-  {#if editingItem}
+  {#if editor.base}
     <div
       class="modal-overlay"
       role="presentation"
-      onclick={() => (editingItem = null)}
-      onkeydown={(e) => e.key === 'Escape' && (editingItem = null)}
+      onclick={() => editor.close()}
+      onkeydown={(e) => e.key === 'Escape' && editor.close()}
     >
       <div
         class="modal-content"
@@ -263,28 +238,38 @@
       >
         <Card>
           <div class="modal-body">
-            <h2>Edit Item #{editingItem.item_id} (Optimistic Locking)</h2>
-            <p class="lock-notice">Current Version: <strong>v{editingItem.version}</strong> (ETag: <code>{editingItem._etag || editingItem.version}</code>)</p>
+            <h2>Edit Item #{editor.base.item_id}</h2>
+            <p class="lock-notice">Version <strong>v{editor.base.version}</strong></p>
+            {#if editor.conflict}
+              <Alert variant="warning">
+                {t('common.conflict')}
+                <div class="modal-buttons">
+                  <button type="button" class="btn-secondary" onclick={() => editor.reload()}>{t('common.reload')}</button>
+                  <button type="button" class="btn-primary" onclick={() => finishSave(editor.overwrite())}>{t('common.overwrite')}</button>
+                </div>
+              </Alert>
+            {/if}
+            {#if editor.error}<Alert variant="danger">{editor.error}</Alert>{/if}
             <form onsubmit={handleUpdate}>
               <div class="form-group">
                 <label for="edit-title">Title *</label>
-                <input id="edit-title" type="text" required class="modal-input" bind:value={editTitle} />
+                <input id="edit-title" type="text" required class="modal-input" bind:value={editor.draft.title} />
               </div>
               <div class="form-group">
                 <label for="edit-desc">Description</label>
-                <textarea id="edit-desc" rows="3" class="modal-input" bind:value={editDesc}></textarea>
+                <textarea id="edit-desc" rows="3" class="modal-input" bind:value={editor.draft.description}></textarea>
               </div>
               <div class="form-group">
                 <label for="edit-status">Status</label>
-                <select id="edit-status" class="modal-input" bind:value={editStatus}>
+                <select id="edit-status" class="modal-input" bind:value={editor.draft.status}>
                   <option value="todo">To Do</option>
                   <option value="in_progress">In Progress</option>
                   <option value="done">Completed</option>
                 </select>
               </div>
               <div class="modal-buttons">
-                <button type="button" class="btn-secondary" onclick={() => (editingItem = null)}>Cancel</button>
-                <button type="submit" class="btn-primary">Save (With ETag If-Match)</button>
+                <button type="button" class="btn-secondary" onclick={() => editor.close()}>Cancel</button>
+                <button type="submit" class="btn-primary" disabled={editor.saving || !!editor.conflict}>{t('common.save')}</button>
               </div>
             </form>
           </div>

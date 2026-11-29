@@ -4,7 +4,8 @@
   import { initMultistyleUI } from 'svelte-multistyle-ui';
   import { api } from '$lib/api';
   import { session } from '$lib/session.svelte';
-  import { page } from '$lib/router/index.svelte';
+  import { page, accessFor } from '$lib/router/index.svelte';
+  import { t, i18n, setLocale, LOCALES } from '$lib/i18n.svelte';
   import StylePicker from '$lib/components/StylePicker.svelte';
   import ThemePicker from '$lib/components/ThemePicker.svelte';
   import AuthModal from '$lib/components/AuthModal.svelte';
@@ -17,6 +18,10 @@
   let { children }: Props = $props();
 
   let healthStatus = $state<string>('checking');
+  const access = $derived(accessFor(page.path));
+  const allowed = $derived(
+    access === 'public' || (session.isAuthenticated && (access === 'auth' || session.can(access[0], access[1]))),
+  );
 
   onMount(async () => {
     // 1. Initialize Multistyle UI
@@ -51,13 +56,14 @@
 
       <!-- SvelteKit-style Client Navigation Links -->
       <nav class="nav-links">
-        <a href="/" class:active={page.path === '/'}>Dashboard</a>
-        <a href="/items" class:active={page.path.startsWith('/items')}>Items</a>
-        <a href="/jobs" class:active={page.path.startsWith('/jobs')}>Jobs</a>
-        <a href="/audit" class:active={page.path.startsWith('/audit')}>Audit Trail</a>
-        <a href="/tenants" class:active={page.path.startsWith('/tenants')}>Tenants</a>
-        <a href="/health" class:active={page.path.startsWith('/health')}>Health</a>
-        <a href="/profile" class:active={page.path.startsWith('/profile')}>Profile</a>
+        <a href="/" class:active={page.path === '/'}>{t('nav.dashboard')}</a>
+        {#if session.can('items')}<a href="/items" class:active={page.path.startsWith('/items')}>{t('nav.items')}</a>{/if}
+        {#if session.can('jobs')}<a href="/jobs" class:active={page.path.startsWith('/jobs')}>{t('nav.jobs')}</a>{/if}
+        {#if session.can('audit')}<a href="/audit" class:active={page.path.startsWith('/audit')}>{t('nav.audit')}</a>{/if}
+        {#if session.isAuthenticated}<a href="/tenants" class:active={page.path.startsWith('/tenants')}>{t('nav.tenants')}</a>{/if}
+        {#if session.can('users')}<a href="/admin" class:active={page.path.startsWith('/admin')}>{t('nav.admin')}</a>{/if}
+        <a href="/health" class:active={page.path.startsWith('/health')}>{t('nav.health')}</a>
+        {#if session.isAuthenticated}<a href="/profile" class:active={page.path.startsWith('/profile')}>{t('nav.profile')}</a>{/if}
       </nav>
     </div>
 
@@ -65,6 +71,9 @@
       <div class="pickers">
         <StylePicker />
         <ThemePicker />
+        <select aria-label={t('profile.language')} class="locale-select" value={i18n.locale} onchange={(e) => setLocale(e.currentTarget.value)}>
+          {#each LOCALES as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+        </select>
       </div>
 
       <div class="health-badge" class:healthy={healthStatus === 'ok'} class:offline={healthStatus !== 'ok'}>
@@ -77,7 +86,7 @@
           <span class="user-email">{session.user?.email}</span>
           <span class="tenant-badge">{session.user?.tenant_id}</span>
           <button type="button" class="logout-btn" onclick={() => session.logout()}>
-            Logout
+            {t('nav.logout')}
           </button>
         </div>
       {/if}
@@ -88,13 +97,18 @@
   <main class="app-main">
     {#if session.isLoading}
       <div class="loading-screen">
-        <p>Initializing SPRR session...</p>
+        <p>{t('common.loading')}</p>
       </div>
-    {:else if !session.isAuthenticated && page.path !== '/' && page.path !== '/health'}
+    {:else if !allowed && !session.isAuthenticated}
       <div class="auth-gate-container">
-        <h2>Authentication Required</h2>
-        <p>Please log in or register an account to access <code>{page.path}</code>.</p>
+        <h2>{t('auth.required')}</h2>
+        <p>{t('auth.requiredBody', { path: page.path })}</p>
         <AuthModal />
+      </div>
+    {:else if !allowed}
+      <div class="auth-gate-container">
+        <h2>403</h2>
+        <p>{t('auth.forbidden')}</p>
       </div>
     {:else}
       {@render children?.()}
@@ -186,6 +200,31 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+  }
+
+  :global(.token-form) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-width: 360px;
+    margin: 3rem auto;
+  }
+
+  :global(.token-form input),
+  :global(.token-form button) {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--t-border);
+    border-radius: 6px;
+    background: var(--t-surface);
+    color: var(--t-foreground);
+  }
+
+  .locale-select {
+    background: var(--t-surface);
+    color: var(--t-foreground);
+    border: 1px solid var(--t-border);
+    border-radius: 6px;
+    padding: 0.3rem 0.4rem;
   }
 
   .pickers {

@@ -249,6 +249,28 @@ async fn health_headers_openapi() {
     assert!(m.body.as_str().unwrap().contains("sprr_http_requests_total"));
 }
 
+/// The frontend client is generated from `frontend/openapi.json`. This keeps it in sync:
+/// fails on drift, `UPDATE_OPENAPI=1 cargo test openapi_snapshot` rewrites it.
+#[tokio::test]
+async fn openapi_snapshot() {
+    let t = setup(Opts::default()).await;
+    let spec = t.call(Method::GET, "/openapi.json", None, None).await.body;
+    // Every $ref resolves.
+    let text = serde_json::to_string(&spec).unwrap();
+    for part in text.split("\"$ref\":\"#/components/schemas/").skip(1) {
+        let name = &part[..part.find('"').unwrap()];
+        assert!(spec["components"]["schemas"][name].is_object(), "dangling $ref {name}");
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/openapi.json");
+    let pretty = serde_json::to_string_pretty(&spec).unwrap() + "\n";
+    if std::env::var("UPDATE_OPENAPI").is_ok() {
+        std::fs::write(path, &pretty).unwrap();
+    } else {
+        let current = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(current == pretty, "frontend/openapi.json is stale: run `npm run gen:api`");
+    }
+}
+
 #[tokio::test]
 async fn rate_limiters_do_not_share_counters() {
     let t = setup(Opts { limits: (100, 2), ..Default::default() }).await;

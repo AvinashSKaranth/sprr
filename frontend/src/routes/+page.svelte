@@ -19,7 +19,7 @@
       <div>
         <h2>Welcome back, <span class="highlight">{session.user?.email}</span></h2>
         <p class="tenant-info">
-          Active Workspace: <strong>{session.user?.tenant_id}</strong> &bull; Role: <strong>{session.user?.role}</strong>
+          Active Workspace: <strong>{session.user?.tenant_id}</strong> &bull; Role: <strong>{session.user?.roles.map((r) => r.name).join(', ')}</strong>
         </p>
       </div>
     </div>

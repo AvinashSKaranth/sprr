@@ -1,311 +1,223 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type User } from '$lib/api';
+  import { api, type ApiKey, type Role, type SessionInfo } from '$lib/api';
   import { session } from '$lib/session.svelte';
+  import { t } from '$lib/i18n.svelte';
   import { toast } from '$lib/toast.svelte';
 
-  let currentPassword = $state('');
-  let newPassword = $state('');
-  let confirmPassword = $state('');
-  let changingPw = $state(false);
+  let sessions = $state<SessionInfo[]>([]);
+  let keys = $state<ApiKey[]>([]);
+  let roles = $state<Role[]>([]);
+  let curPw = $state('');
+  let newPw = $state('');
+  let mfaSecret = $state<{ secret: string; otpauth_url: string } | null>(null);
+  let mfaCode = $state('');
+  let mfaDisablePw = $state('');
+  let recovery = $state<string[]>([]);
+  let keyName = $state('');
+  let keyRole = $state<number | null>(null);
+  let newKey = $state('');
 
-  let members = $state<User[]>([]);
-  let loadingMembers = $state(false);
+  const canKeys = $derived(session.can('api_keys'));
 
-  let inviteEmail = $state('');
-  let inviteRole = $state('user');
-  let inviting = $state(false);
-  let lastInviteUrl = $state<string | null>(null);
-
-  async function loadMembers() {
-    if (!session.token) return;
-    loadingMembers = true;
+  /** Runs an action, toasts its error, returns its result (or undefined). */
+  async function run<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> {
     try {
-      const res = await api.listTenantMembers(session.token);
-      members = res.data;
+      const r = await fn();
+      if (ok) toast.success(ok);
+      return r;
     } catch (e: any) {
-      toast.error(e.message || 'Failed to load workspace members');
-    } finally {
-      loadingMembers = false;
+      toast.error(e.message);
     }
   }
 
-  onMount(() => {
-    loadMembers();
-  });
+  async function load() {
+    sessions = (await run(api.listSessions))?.data ?? [];
+    if (canKeys) {
+      keys = (await run(api.listApiKeys))?.data ?? [];
+      roles = (await run(api.listRoles))?.data ?? [];
+    }
+  }
+  onMount(load);
 
-  async function handleChangePassword(e: Event) {
+  async function changePassword(e: Event) {
     e.preventDefault();
-    if (!session.token) return;
-    if (newPassword.length < 6) {
-      toast.warning('New password must be at least 6 characters.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      toast.warning('New password and confirmation do not match.');
-      return;
-    }
-
-    changingPw = true;
-    try {
-      const res = await api.changePassword(session.token, currentPassword, newPassword);
-      if (res.token && session.user) {
-        session.setSession(res.token, session.user);
-      }
-      toast.success('Password updated successfully.');
-      currentPassword = '';
-      newPassword = '';
-      confirmPassword = '';
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update password');
-    } finally {
-      changingPw = false;
+    if (await run(() => api.changePassword(curPw, newPw), 'Password changed. Other sessions were signed out.')) {
+      curPw = newPw = '';
+      load();
     }
   }
 
-  async function handleInvite(e: Event) {
+  async function enableMfa(e: Event) {
     e.preventDefault();
-    if (!session.token) return;
-    if (!inviteEmail.trim() || !inviteEmail.includes('@')) {
-      toast.warning('Provide a valid email address.');
-      return;
+    const r = await run(() => api.mfaEnable(mfaCode));
+    if (r) {
+      recovery = r.recovery_codes;
+      mfaSecret = null;
+      mfaCode = '';
+      session.checkAuth();
     }
+  }
 
-    inviting = true;
-    lastInviteUrl = null;
-    try {
-      const res = await api.inviteTenantMember(session.token, {
-        email: inviteEmail.trim(),
-        role: inviteRole,
-      });
-      lastInviteUrl = res.accept_url;
-      toast.success(`Invite created for ${inviteEmail.trim()} as ${inviteRole}`);
-      inviteEmail = '';
-      await loadMembers();
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to invite member');
-    } finally {
-      inviting = false;
+  async function disableMfa(e: Event) {
+    e.preventDefault();
+    if (await run(() => api.mfaDisable(mfaDisablePw, mfaCode), 'Two-factor disabled.')) {
+      mfaDisablePw = mfaCode = '';
+      session.checkAuth();
+    }
+  }
+
+  async function createKey(e: Event) {
+    e.preventDefault();
+    if (keyRole == null) return;
+    const r = await run(() => api.createApiKey(keyName, keyRole!));
+    if (r) {
+      newKey = r.key;
+      keyName = '';
+      load();
     }
   }
 </script>
 
-<section class="page-header">
-  <div>
-    <h1>Profile &amp; Workspace Security</h1>
-    <p class="subtitle">Manage your account credentials, active tenant session, and workspace members.</p>
-  </div>
-</section>
-
-<div class="profile-grid">
-  <div class="card">
-    <h2>Account &amp; Session</h2>
-    <dl class="meta-list">
-      <dt>Email</dt>
-      <dd>{session.user?.email}</dd>
-      <dt>Role</dt>
-      <dd><code>{session.user?.role}</code></dd>
-      <dt>Active Tenant</dt>
-      <dd><code>{session.user?.tenant_id}</code></dd>
-    </dl>
-  </div>
-
-  <div class="card">
-    <h2>Change Password</h2>
-    <form class="stack-form" onsubmit={handleChangePassword}>
-      <label>
-        <span>Current Password</span>
-        <input type="password" bind:value={currentPassword} required />
-      </label>
-      <label>
-        <span>New Password (min 6 chars)</span>
-        <input type="password" bind:value={newPassword} minlength="6" required />
-      </label>
-      <label>
-        <span>Confirm New Password</span>
-        <input type="password" bind:value={confirmPassword} minlength="6" required />
-      </label>
-      <button type="submit" class="btn-primary" disabled={changingPw}>
-        {changingPw ? 'Updating...' : 'Update Password'}
-      </button>
-    </form>
-  </div>
-
-  <div class="card full-width">
-    <div class="card-head">
-      <h2>Workspace Members ({members.length})</h2>
-      <button type="button" class="btn-secondary" onclick={loadMembers} disabled={loadingMembers}>
-        Refresh
-      </button>
-    </div>
-
-    {#if session.user?.role === 'admin'}
-      <form class="invite-row" onsubmit={handleInvite}>
-        <input type="email" placeholder="teammate@example.com" bind:value={inviteEmail} required />
-        <select bind:value={inviteRole}>
-          <option value="user">user</option>
-          <option value="viewer">viewer</option>
-          <option value="admin">admin</option>
-        </select>
-        <button type="submit" class="btn-primary" disabled={inviting}>
-          {inviting ? 'Creating Invite...' : 'Send Invite'}
-        </button>
-      </form>
-      {#if lastInviteUrl}
-        <p class="subtitle" style="margin-bottom: 1rem;">
-          Share invite link: <code>{lastInviteUrl}</code>
-        </p>
-      {/if}
+<div class="page">
+  <h2>{session.user?.email}</h2>
+  <p class="muted">
+    {session.user?.roles.map((r) => r.name).join(', ')} · {session.user?.tenant_id}
+    {#if !session.user?.email_verified}
+      · <button class="link" onclick={() => run(api.requestVerification, 'Verification email sent.')}>{t('profile.verifyEmail')}</button>
     {/if}
+  </p>
 
-    <div class="table-wrap">
-      <table>
-        <thead>
+  <section class="panel">
+    <h3>{t('auth.newPassword')}</h3>
+    <form onsubmit={changePassword} class="row">
+      <input type="password" placeholder="Current password" autocomplete="current-password" required bind:value={curPw} />
+      <input type="password" placeholder="New password" autocomplete="new-password" minlength="8" required bind:value={newPw} />
+      <button class="primary">{t('common.save')}</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h3>{t('profile.mfa')}: {session.user?.mfa_enabled ? t('profile.mfaOn') : t('profile.mfaOff')}</h3>
+    {#if recovery.length}
+      <p>{t('profile.recovery')}</p>
+      <pre class="codes">{recovery.join('\n')}</pre>
+    {/if}
+    {#if session.user?.mfa_enabled}
+      <form onsubmit={disableMfa} class="row">
+        <input type="password" placeholder="Password" required bind:value={mfaDisablePw} />
+        <input placeholder="123456" inputmode="numeric" required bind:value={mfaCode} />
+        <button class="danger">{t('common.delete')}</button>
+      </form>
+    {:else if mfaSecret}
+      <p>{t('profile.mfaScan')}</p>
+      <code class="secret">{mfaSecret.secret}</code>
+      <p><a href={mfaSecret.otpauth_url}>otpauth://</a></p>
+      <form onsubmit={enableMfa} class="row">
+        <input placeholder="123456" inputmode="numeric" autocomplete="one-time-code" required bind:value={mfaCode} />
+        <button class="primary">{t('common.save')}</button>
+      </form>
+    {:else}
+      <button class="primary" onclick={async () => (mfaSecret = (await run(api.mfaSetup)) ?? null)}>{t('profile.mfaSetup')}</button>
+    {/if}
+  </section>
+
+  <section class="panel">
+    <div class="head">
+      <h3>{t('profile.sessions')}</h3>
+      <button onclick={async () => { await run(api.revokeOtherSessions); load(); }}>{t('profile.revokeOthers')}</button>
+    </div>
+    <table>
+      <tbody>
+        {#each sessions as s (s.session_id)}
           <tr>
-            <th>ID</th>
-            <th>Email</th>
-            <th>Role</th>
-            <th>Tenant</th>
+            <td>{s.user_agent ?? '—'}{#if s.current} <strong>({t('profile.thisDevice')})</strong>{/if}</td>
+            <td>{s.ip_address ?? ''}</td>
+            <td>{s.last_seen_at ? new Date(s.last_seen_at).toLocaleString() : ''}</td>
+            <td>
+              {#if !s.current}
+                <button onclick={async () => { await run(() => api.revokeSession(s.session_id)); load(); }}>{t('profile.revoke')}</button>
+              {/if}
+            </td>
           </tr>
-        </thead>
+        {/each}
+      </tbody>
+    </table>
+  </section>
+
+  {#if canKeys}
+    <section class="panel">
+      <h3>{t('profile.apiKeys')}</h3>
+      {#if newKey}
+        <p>{t('profile.keyOnce')}</p>
+        <code class="secret">{newKey}</code>
+      {/if}
+      <form onsubmit={createKey} class="row">
+        <input placeholder="Name" required bind:value={keyName} />
+        <select required bind:value={keyRole}>
+          {#each roles as r (r.role_id)}<option value={r.role_id}>{r.name}</option>{/each}
+        </select>
+        <button class="primary">{t('common.create')}</button>
+      </form>
+      <table>
         <tbody>
-          {#each members as member (member.user_id)}
-            <tr>
-              <td>{member.user_id}</td>
-              <td>{member.email}</td>
-              <td><code>{member.role}</code></td>
-              <td><code>{member.tenant_id}</code></td>
+          {#each keys as k (k.api_key_id)}
+            <tr class:revoked={k.revoked_at}>
+              <td>{k.name}</td>
+              <td><code>{k.key_prefix}…</code></td>
+              <td>{k.role_name}</td>
+              <td>{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : '—'}</td>
+              <td>
+                {#if !k.revoked_at}
+                  <button onclick={async () => { await run(() => api.revokeApiKey(k.api_key_id)); load(); }}>{t('profile.revoke')}</button>
+                {/if}
+              </td>
             </tr>
           {/each}
         </tbody>
       </table>
-    </div>
-  </div>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .page-header {
-    margin-bottom: 1.5rem;
+  .page { display: flex; flex-direction: column; gap: 1rem; }
+  .muted { color: var(--t-foreground-muted); }
+  .panel {
+    background: var(--t-surface);
+    border: 1px solid var(--t-border);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
   }
-
-  .subtitle {
-    color: var(--t-muted-foreground, #64748b);
-    margin: 0.25rem 0 0;
+  .head { display: flex; justify-content: space-between; align-items: center; }
+  .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+  input, select {
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--t-border);
+    border-radius: 6px;
+    background: var(--t-background);
+    color: var(--t-foreground);
   }
-
-  .profile-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 1.25rem;
-  }
-
-  .full-width {
-    grid-column: 1 / -1;
-  }
-
-  .card {
-    background: var(--t-surface, #ffffff);
-    border: 1px solid var(--t-border, #e2e8f0);
-    border-radius: var(--t-radius, 10px);
-    padding: 1.25rem;
-  }
-
-  .card h2 {
-    margin: 0 0 1rem;
-    font-size: 1.1rem;
-  }
-
-  .card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 1rem;
-  }
-
-  .card-head h2 {
-    margin: 0;
-  }
-
-  .meta-list {
-    display: grid;
-    grid-template-columns: 120px 1fr;
-    gap: 0.6rem 1rem;
-    margin: 0;
-  }
-
-  .meta-list dt {
-    color: var(--t-muted-foreground, #64748b);
-    font-weight: 500;
-  }
-
-  .meta-list dd {
-    margin: 0;
-  }
-
-  .stack-form {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .stack-form label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.875rem;
-  }
-
-  .invite-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    margin-bottom: 1rem;
-  }
-
-  .invite-row input,
-  .invite-row select,
-  .stack-form input {
-    padding: 0.5rem 0.7rem;
-    border: 1px solid var(--t-border, #cbd5e1);
-    border-radius: var(--t-radius, 6px);
-    background: var(--t-background, #f8fafc);
-    color: var(--t-foreground, #0f172a);
-  }
-
-  .btn-primary,
-  .btn-secondary {
-    padding: 0.5rem 0.9rem;
-    border-radius: var(--t-radius, 6px);
+  button {
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--t-border);
+    border-radius: 6px;
+    background: var(--t-surface);
+    color: var(--t-foreground);
     cursor: pointer;
-    font-weight: 600;
-    border: 1px solid transparent;
   }
-
-  .btn-primary {
-    background: var(--t-primary, #2563eb);
-    color: #ffffff;
-  }
-
-  .btn-secondary {
-    background: transparent;
-    border-color: var(--t-border, #cbd5e1);
-    color: var(--t-foreground, #0f172a);
-  }
-
-  .table-wrap {
-    overflow-x: auto;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.875rem;
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: 0.6rem 0.5rem;
-    border-bottom: 1px solid var(--t-border, #e2e8f0);
+  button.primary { background: var(--t-primary); color: var(--t-primary-foreground); border-color: var(--t-primary); }
+  button.danger { color: var(--t-danger); border-color: var(--t-danger); }
+  button.link { border: none; background: none; color: var(--t-primary); padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+  td { padding: 0.4rem; border-top: 1px solid var(--t-border); font-size: 0.9rem; }
+  tr.revoked { opacity: 0.5; }
+  .secret, .codes {
+    display: block;
+    padding: 0.5rem;
+    background: var(--t-background);
+    border: 1px dashed var(--t-border);
+    border-radius: 6px;
+    word-break: break-all;
   }
 </style>

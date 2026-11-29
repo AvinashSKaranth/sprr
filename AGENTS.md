@@ -76,7 +76,7 @@ sprr/
 │   │   │   ├── profile/
 │   │   │   │   └── +page.svelte   # Profile, password change & team invites (/profile)
 │   │   │   └── +error.svelte      # 404 Not Found error view
-│   │   └── lib/                   # API client, session runes, components, router
+│   │   └── lib/                   # Generated API client (api/), session, i18n, EditStore, router + guards
 │   └── pages/                     # Sample YAML templates for CLI generator
 ├── docker-compose.yml             # Full stack (Postgres + Redis + App)
 └── README.md                      # Human-facing documentation
@@ -129,7 +129,10 @@ pnpm install
 pnpm dev      # Starts Vite dev server (proxies /api to backend)
 pnpm build    # Production build
 pnpm check    # Svelte TypeScript check
+pnpm test     # vitest unit tests
+pnpm test:e2e # Playwright end-to-end (boots backend + Vite)
 ```
+After adding or changing a backend route: describe it in `backend/src/openapi.rs` (custom routes) and run `npm run gen:api` (root) to refresh the typed client. Call the API only through `$lib/api` (`api.*` or `client.GET/POST…`), never raw `fetch`.
 
 ---
 

@@ -155,12 +155,25 @@ frontend/src/routes/
 │   └── +page.svelte      # Immutable GxP / ALCOA+ Audit Trail (/audit)
 ├── tenants/
 │   └── +page.svelte      # Workspace switcher and provisioning (/tenants)
+├── admin/
+│   └── +page.svelte      # Roles & permission matrix, members, invites (/admin)
+├── profile/
+│   └── +page.svelte      # Password, 2FA, sessions, API keys (/profile)
+├── reset-password/ verify-email/ accept-invite/   # Emailed-link landing pages
 └── +error.svelte         # 404 Not Found error view
 ```
 
 - **Declarative Navigation**: Standard `<a href="/items">` links are automatically intercepted for smooth client-side page transitions.
 - **Programmatic Navigation**: Import `goto('/items')` and the reactive `page` store from `$lib/router`.
 - **Pure Client-Side**: No Node.js runtime or SSR required in production; compiles to static static assets (`dist/`) deployable anywhere.
+
+### Typed API Client, Auth & Guards
+- **Generated client**: `frontend/src/lib/api/schema.d.ts` is generated from the backend's `/openapi.json` (snapshot in `frontend/openapi.json`). After changing a route, run `npm run gen:api`; the `openapi_snapshot` backend test fails if the snapshot is stale. Custom (non-dbmr) endpoints are described in `backend/src/openapi.rs`.
+- **Cookie auth + CSRF**: the browser holds an HttpOnly `sprr_session` cookie; the client echoes the `sprr_csrf` cookie in `x-csrf-token` on unsafe methods. Bearer tokens (API keys) are for machines.
+- **Route guards**: `ACCESS` in `$lib/router/index.svelte.ts` maps paths to `public`, `auth`, or `[module, action]`; `session.can(module, action)` hides nav and actions. The API enforces the same rules regardless.
+- **409 handling**: `EditStore` (`$lib/edit.svelte.ts`) sends the loaded `version`; on conflict it keeps your draft and offers *reload* or *overwrite*.
+- **i18n**: `t('key')` from `$lib/i18n.svelte`; dictionaries in `$lib/locales/{en,es,hi,zh,de}.json` (English fallback).
+- **Tests**: `npm run test:frontend` (svelte-check + vitest), `npm run test:e2e` (Playwright: boots a throwaway SQLite backend + Vite; first run `pnpm exec playwright install chromium` in `frontend/`).
 
 ### Visual Styling with `svelte-multistyle-ui`
 The template features live visual switching across **13 visual styles** and **10 color themes**:

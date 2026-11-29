@@ -2,6 +2,7 @@
 name = "sprr-backend"
 version = "0.1.0"
 edition = "2021"
+default-run = "sprr-backend"
 
 [lib]
 name = "sprr_backend"

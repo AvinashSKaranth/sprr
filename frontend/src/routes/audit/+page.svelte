@@ -8,11 +8,10 @@
   let errorMsg = $state<string | null>(null);
 
   async function fetchAuditLogs() {
-    if (!session.token) return;
     isLoading = true;
     errorMsg = null;
     try {
-      const res = await api.listAuditLogs(session.token);
+      const res = await api.listAuditLogs();
       logs = res.data || [];
     } catch (err: any) {
       errorMsg = err.message || 'Failed to fetch audit records.';

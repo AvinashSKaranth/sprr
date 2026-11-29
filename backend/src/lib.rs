@@ -10,7 +10,7 @@ use axum::{
     routing::get,
     Router,
 };
-use dbmr::http::{health_router, openapi, openapi_route, RouterOptions};
+use dbmr::http::{health_router, openapi as dbmr_openapi, openapi_route, RouterOptions};
 use dbmr::DbValue;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -22,6 +22,7 @@ pub mod authz;
 pub mod config;
 pub mod db;
 pub mod middleware;
+pub mod openapi;
 pub mod telemetry;
 pub mod modules;
 pub mod util;
@@ -42,7 +43,7 @@ use modules::{
     items::{build_item_model, items_router},
     jobs::{build_job_model, handlers, jobs_router, runner::{JobRegistry, JobRunner}, JobApi},
     rbac::{rbac_router, RbacState},
-    tenants::{build_tenant_model, tenants_router, TenantModuleState},
+    tenants::{tenants_router, TenantModuleState},
 };
 
 pub struct App {
@@ -93,7 +94,6 @@ pub async fn build_app(
     }
 
     let adapter = db.adapter.clone();
-    let tenants = build_tenant_model(adapter.clone())?;
     let audit = build_audit_model(adapter.clone())?;
     let jobs = build_job_model(adapter.clone())?;
     let items = build_item_model(adapter.clone(), Some(db.clone()))?;
@@ -102,17 +102,17 @@ pub async fn build_app(
 
     let router_opts = RouterOptions::default();
     let read_opts = RouterOptions::read_only();
-    let spec = openapi(
+    let mut spec = dbmr_openapi(
         "SPRR API",
         "1.0.0",
         &[
             ("/api/items", &items, &router_opts),
             ("/api/files", &files, &read_opts),
-            ("/api/tenants", &tenants, &read_opts),
             ("/api/jobs", &jobs, &read_opts),
             ("/api/audit", &audit, &read_opts),
         ],
     );
+    crate::openapi::extend(&mut spec);
 
     let auth_state = AuthState {
         db: db.clone(),

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type AuthProviderInfo } from '../api';
+  import { t } from '../i18n.svelte';
   import { session } from '../session.svelte';
   import { Card, Alert } from 'svelte-multistyle-ui';
 
-  let mode = $state<'login' | 'register' | 'magic'>('login');
+  let mode = $state<'login' | 'register' | 'magic' | 'mfa' | 'forgot'>('login');
+  let mfaToken = $state('');
+  let mfaCode = $state('');
   let email = $state('');
   let password = $state('');
   let magicCode = $state('');
@@ -36,18 +39,25 @@
     try {
       if (mode === 'login') {
         const res = await api.login(email, password);
-        session.setSession(res.token, res.user);
+        if (res.mfa_required && res.mfa_token) {
+          mfaToken = res.mfa_token;
+          mode = 'mfa';
+        } else if (res.user) {
+          session.setUser(res.user);
+        }
+      } else if (mode === 'mfa') {
+        session.setUser((await api.verifyMfa(mfaToken, mfaCode)).user);
+      } else if (mode === 'forgot') {
+        infoMsg = (await api.forgotPassword(email)).message;
       } else if (mode === 'register') {
-        const res = await api.register(email, password, tenantName || undefined);
-        session.setSession(res.token, res.user);
+        session.setUser((await api.register(email, password, tenantName || undefined)).user);
       } else if (mode === 'magic') {
         if (!magicSent) {
           const res = await api.requestMagicLink(email);
           magicSent = true;
           infoMsg = res.message;
         } else {
-          const res = await api.verifyMagicCode(email, magicCode);
-          session.setSession(res.token, res.user);
+          session.setUser((await api.verifyMagicCode(email, magicCode)).user);
         }
       }
     } catch (err: any) {
@@ -68,7 +78,7 @@
           class:active={mode === 'login'}
           onclick={() => { mode = 'login'; errorMsg = ''; infoMsg = ''; }}
         >
-          Sign In
+          {t('auth.signIn')}
         </button>
         <button
           type="button"
@@ -76,7 +86,7 @@
           class:active={mode === 'register'}
           onclick={() => { mode = 'register'; errorMsg = ''; infoMsg = ''; }}
         >
-          Create Account
+          {t('auth.register')}
         </button>
         {#if magicEnabled}
           <button
@@ -85,7 +95,7 @@
             class:active={mode === 'magic'}
             onclick={() => { mode = 'magic'; magicSent = false; errorMsg = ''; infoMsg = ''; }}
           >
-            Email Code
+            {t('auth.emailCode')}
           </button>
         {/if}
       </div>
@@ -107,6 +117,12 @@
       {/if}
 
       <form onsubmit={handleSubmit} class="auth-form">
+        {#if mode === 'mfa'}
+          <div class="form-group">
+            <label for="auth-mfa">{t('auth.mfaCode')}</label>
+            <input id="auth-mfa" type="text" inputmode="numeric" autocomplete="one-time-code" required class="native-input" bind:value={mfaCode} />
+          </div>
+        {:else}
         <div class="form-group">
           <label for="auth-email">Email Address</label>
           <input
@@ -119,7 +135,8 @@
           />
         </div>
 
-        {#if mode !== 'magic'}
+        {/if}
+        {#if mode === 'login' || mode === 'register'}
           <div class="form-group">
             <label for="auth-password">Password</label>
             <input
@@ -132,7 +149,7 @@
               bind:value={password}
             />
           </div>
-        {:else if magicSent}
+        {:else if mode === 'magic' && magicSent}
           <div class="form-group">
             <label for="auth-magic-code">6-Digit Sign-In Code</label>
             <input
@@ -163,8 +180,10 @@
           <button type="submit" class="submit-btn" disabled={isSubmitting}>
             {#if isSubmitting}
               Processing...
-            {:else if mode === 'login'}
-              Sign In
+            {:else if mode === 'login' || mode === 'mfa'}
+              {t('auth.signIn')}
+            {:else if mode === 'forgot'}
+              {t('auth.sendReset')}
             {:else if mode === 'register'}
               Register Workspace
             {:else if magicSent}
@@ -175,6 +194,9 @@
           </button>
         </div>
       </form>
+      {#if mode === 'login'}
+        <button type="button" class="link-btn" onclick={() => { mode = 'forgot'; errorMsg = ''; infoMsg = ''; }}>{t('auth.forgot')}</button>
+      {/if}
 
       {#if oauthProviders.length > 0}
         <div class="oauth-divider"><span>or continue with</span></div>
@@ -191,6 +213,14 @@
 </div>
 
 <style>
+  .link-btn {
+    background: none;
+    border: none;
+    color: var(--t-primary);
+    cursor: pointer;
+    margin-top: 0.75rem;
+    padding: 0;
+  }
   .auth-container {
     max-width: 440px;
     margin: 3rem auto;

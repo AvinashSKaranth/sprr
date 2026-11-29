@@ -1,53 +1,51 @@
-import { api, type User } from './api';
+import { api, unauthorized, type Perm, type User } from './api';
+
+export type Action = 'read' | 'write' | 'update' | 'delete' | 'approve';
 
 class SessionStore {
   user = $state<User | null>(null);
-  token = $state<string | null>(localStorage.getItem('sprr_token'));
   isLoading = $state(true);
-
-  isAuthenticated = $derived(!!this.token && !!this.user);
+  isAuthenticated = $derived(!!this.user);
 
   constructor() {
+    unauthorized.addEventListener('401', () => (this.user = null));
     this.init();
   }
 
+  /** The session cookie is HttpOnly, so ask the server who we are. */
   async init() {
-    if (this.token) {
-      try {
-        const res = await api.me(this.token);
-        this.user = res.user;
-      } catch {
-        this.clear();
-      }
+    try {
+      this.user = (await api.me()).user;
+    } catch {
+      this.user = null;
     }
     this.isLoading = false;
   }
 
-  async checkAuth() {
+  checkAuth() {
     return this.init();
   }
 
-  setSession(token: string, user: User) {
-    this.token = token;
+  setUser(user: User) {
     this.user = user;
-    localStorage.setItem('sprr_token', token);
   }
 
-  clear() {
-    this.token = null;
-    this.user = null;
-    localStorage.removeItem('sprr_token');
+  /** Mirrors the backend matrix; the server still enforces every call. */
+  can(module: string, action: Action = 'read'): boolean {
+    const u = this.user;
+    if (!u) return false;
+    if (u.is_superadmin) return true;
+    const p: Perm | undefined = u.permissions[module];
+    return !!p?.[action];
   }
 
   async logout() {
-    if (this.token) {
-      try {
-        await api.logout(this.token);
-      } catch {
-        // ignore
-      }
+    try {
+      await api.logout();
+    } catch {
+      // already gone
     }
-    this.clear();
+    this.user = null;
   }
 }
 

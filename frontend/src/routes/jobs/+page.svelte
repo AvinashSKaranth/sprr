@@ -3,8 +3,12 @@
   import { api, type Job } from '$lib/api';
   import { session } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
+  import { t } from '$lib/i18n.svelte';
 
   let jobs = $state<Job[]>([]);
+  let types = $state<string[]>(['process_item', 'echo']);
+  /** '' = all jobs, 'dead' = dead-letter queue. */
+  let view = $state<'' | 'dead'>('');
   let loading = $state(false);
   let submitting = $state(false);
 
@@ -17,10 +21,9 @@
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
   async function loadJobs() {
-    if (!session.token) return;
     loading = true;
     try {
-      const res = await api.listJobs(session.token);
+      const res = await api.listJobs(view || undefined);
       jobs = res.data;
     } catch (e: any) {
       toast.error(e.message || 'Failed to load jobs');
@@ -31,6 +34,7 @@
 
   onMount(() => {
     loadJobs();
+    api.jobTypes().then((r) => (types = r.data)).catch(() => {});
     pollTimer = setInterval(() => {
       if (jobs.some((j) => j.status === 'pending' || j.status === 'processing' || j.status === 'waiting')) {
         loadJobs();
@@ -44,7 +48,6 @@
 
   async function handleEnqueue(e: Event) {
     e.preventDefault();
-    if (!session.token) return;
 
     submitting = true;
     try {
@@ -59,7 +62,7 @@
         payload.wait_secs = Number(waitSecs);
       }
 
-      await api.enqueueJob(session.token, {
+      await api.enqueueJob({
         job_type: jobType,
         payload,
         max_attempts: Number(maxAttempts),
@@ -74,9 +77,8 @@
   }
 
   async function handleRetry(id: number) {
-    if (!session.token) return;
     try {
-      await api.retryJob(session.token, id);
+      await api.retryJob(id);
       toast.info(`Job #${id} re-queued for retry`);
       await loadJobs();
     } catch (err: any) {
@@ -84,10 +86,19 @@
     }
   }
 
-  async function handleResume(id: number) {
-    if (!session.token) return;
+  async function handleCancel(id: number) {
     try {
-      await api.resumeJob(session.token, id);
+      await api.cancelJob(id);
+      toast.info(`Job #${id} cancelled`);
+      await loadJobs();
+    } catch (err: any) {
+      toast.error(err.message || 'Cancel failed');
+    }
+  }
+
+  async function handleResume(id: number) {
+    try {
+      await api.resumeJob(id);
       toast.info(`Job #${id} woken from waiting state`);
       await loadJobs();
     } catch (err: any) {
@@ -114,8 +125,7 @@
     <label>
       <span>Job Type</span>
       <select bind:value={jobType}>
-        <option value="process_item">process_item (3-step pipeline)</option>
-        <option value="export_report">export_report</option>
+        {#each types as ty (ty)}<option value={ty}>{ty}</option>{/each}
       </select>
     </label>
 
@@ -146,9 +156,12 @@
 </div>
 
 <div class="card">
-  <h2>Tenant Jobs ({jobs.length})</h2>
+  <div class="tabs">
+    <button type="button" class:active={view === ''} onclick={() => { view = ''; loadJobs(); }}>{t('jobs.all')}</button>
+    <button type="button" class:active={view === 'dead'} onclick={() => { view = 'dead'; loadJobs(); }}>{t('jobs.deadLetter')}</button>
+  </div>
   {#if jobs.length === 0}
-    <p class="empty">No jobs yet. Create an item or enqueue a job above.</p>
+    <p class="empty">{t('jobs.empty')}</p>
   {:else}
     <div class="table-wrap">
       <table>
@@ -177,12 +190,12 @@
                   <button type="button" class="btn-small" onclick={() => handleResume(job.job_id)}>
                     Resume Now
                   </button>
-                {:else if job.status === 'dead' || job.status === 'pending'}
-                  <button type="button" class="btn-small" onclick={() => handleRetry(job.job_id)}>
-                    Retry
-                  </button>
-                {:else}
-                  <span>—</span>
+                {/if}
+                {#if job.status === 'dead' || job.status === 'cancelled'}
+                  <button type="button" class="btn-small" onclick={() => handleRetry(job.job_id)}>{t('common.retry')}</button>
+                {/if}
+                {#if job.status === 'pending' || job.status === 'waiting' || job.status === 'dead'}
+                  <button type="button" class="btn-small" onclick={() => handleCancel(job.job_id)}>{t('jobs.cancel')}</button>
                 {/if}
               </td>
             </tr>
@@ -194,6 +207,16 @@
 </div>
 
 <style>
+  .tabs { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .tabs button {
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--t-border);
+    border-radius: 6px;
+    background: var(--t-surface);
+    color: var(--t-foreground);
+    cursor: pointer;
+  }
+  .tabs button.active { background: var(--t-primary); color: var(--t-primary-foreground); border-color: var(--t-primary); }
   .page-header {
     display: flex;
     justify-content: space-between;

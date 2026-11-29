@@ -1,24 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type Tenant } from '$lib/api';
+  import { api, type Workspace } from '$lib/api';
   import { session } from '$lib/session.svelte';
 
-  let tenants = $state<Tenant[]>([]);
+  let tenants = $state<Workspace[]>([]);
   let isLoading = $state(true);
   let errorMsg = $state<string | null>(null);
   let successMsg = $state<string | null>(null);
 
   // New Tenant Form
-  let newTenantId = $state('');
   let newTenantName = $state('');
   let isCreating = $state(false);
 
   async function fetchTenants() {
-    if (!session.token) return;
     isLoading = true;
     errorMsg = null;
     try {
-      const res = await api.listTenants(session.token);
+      const res = await api.listTenants();
       tenants = res.data || [];
     } catch (err: any) {
       errorMsg = err.message || 'Failed to fetch tenants.';
@@ -28,18 +26,11 @@
   }
 
   async function handleSwitchTenant(targetTenantId: string) {
-    if (!session.token || targetTenantId === session.user?.tenant_id) return;
+    if (targetTenantId === session.user?.tenant_id) return;
     errorMsg = null;
     successMsg = null;
     try {
-      const res = await api.switchTenant(session.token, targetTenantId);
-      if (session.user && res.token) {
-        session.setSession(res.token, {
-          ...session.user,
-          tenant_id: res.tenant_id,
-          role: res.role,
-        });
-      }
+      await api.switchTenant(targetTenantId);
       successMsg = `Switched workspace context to '${targetTenantId}'.`;
       await session.checkAuth();
       await fetchTenants();
@@ -50,19 +41,15 @@
 
   async function handleCreateTenant(e: SubmitEvent) {
     e.preventDefault();
-    if (!session.token || !newTenantName.trim()) return;
+    if (!newTenantName.trim()) return;
 
     isCreating = true;
     errorMsg = null;
     successMsg = null;
 
     try {
-      await api.createTenant(session.token, {
-        tenant_id: newTenantId.trim() || undefined,
-        name: newTenantName.trim(),
-      });
+      await api.createTenant(newTenantName.trim());
       successMsg = `Workspace '${newTenantName}' created successfully.`;
-      newTenantId = '';
       newTenantName = '';
       await fetchTenants();
     } catch (err: any) {
@@ -101,7 +88,7 @@
           <span class="dot"></span>
           <strong>{session.user?.tenant_id}</strong>
         </div>
-        <p class="muted">Role: <code>{session.user?.role}</code></p>
+        <p class="muted">Role: <code>{session.user?.roles.map((r) => r.name).join(', ')}</code></p>
       </div>
 
       <div class="panel">
@@ -118,15 +105,6 @@
             />
           </div>
 
-          <div class="form-group">
-            <label for="tenant-id">Workspace Slug / ID (Optional)</label>
-            <input
-              id="tenant-id"
-              type="text"
-              bind:value={newTenantId}
-              placeholder="e.g. acme-ops (auto-generated if empty)"
-            />
-          </div>
 
           <button type="submit" class="submit-btn" disabled={isCreating}>
             {isCreating ? 'Provisioning...' : '+ Provision Workspace'}

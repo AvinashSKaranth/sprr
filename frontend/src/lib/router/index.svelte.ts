@@ -53,7 +53,7 @@ export function setupRoutes() {
     // Convert /src/routes/items/[id]/+page.svelte -> /items/:id
     let routePath = filePath
       .replace(/^\/src\/routes/, '')
-      .replace(/\/+page\.svelte$/, '');
+      .replace(/\/\+page\.svelte$/, '');
 
     if (routePath === '') routePath = '/';
 
@@ -173,4 +173,30 @@ export function initClientRouter() {
       goto(url.pathname + url.search + url.hash);
     }
   });
+}
+
+// --- Auth guards ---------------------------------------------------------------
+// `public`: anyone. `auth`: any signed-in user. `[module, action]`: needs that
+// permission. Longest matching prefix wins; unknown paths need sign-in.
+// UX only — the API enforces the same rules on every request.
+export type Access = 'public' | 'auth' | [string, 'read' | 'write' | 'update' | 'delete' | 'approve'];
+export const ACCESS: Record<string, Access> = {
+  '/': 'public',
+  '/health': 'public',
+  '/reset-password': 'public',
+  '/verify-email': 'public',
+  '/accept-invite': 'public',
+  '/profile': 'auth',
+  '/tenants': 'auth',
+  '/items': ['items', 'read'],
+  '/jobs': ['jobs', 'read'],
+  '/audit': ['audit', 'read'],
+  '/admin': ['users', 'read'],
+};
+
+export function accessFor(path: string): Access {
+  const key = Object.keys(ACCESS)
+    .filter((k) => path === k || (k !== '/' && path.startsWith(k + '/')))
+    .sort((a, b) => b.length - a.length)[0];
+  return key ? ACCESS[key] : 'auth';
 }
