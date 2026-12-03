@@ -154,6 +154,7 @@ pub struct Principal {
     pub session_id: Option<String>,
     pub api_key_id: Option<i64>,
     pub mfa_enabled: bool,
+    pub totp_name: Option<String>,
     pub email_verified: bool,
     pub roles: Vec<RoleRef>,
     pub perms: BTreeMap<String, Perm>,
@@ -202,6 +203,7 @@ impl Principal {
             "tenant_id": self.tenant_id,
             "is_superadmin": self.is_superadmin,
             "mfa_enabled": self.mfa_enabled,
+            "totp_name": self.totp_name,
             "email_verified": self.email_verified,
             "roles": self.roles,
             "permissions": self.perms,
@@ -349,7 +351,7 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
     let rows = db
         .query(
             "SELECT s.session_id, s.user_id, s.tenant_id, s.expires_at, s.last_seen_at, \
-             u.email, u.is_superadmin, u.totp_enabled_at, u.email_verified_at \
+             u.email, u.is_superadmin, u.totp_enabled_at, u.totp_name, u.email_verified_at \
              FROM user_sessions s JOIN users u ON u.user_id = s.user_id \
              WHERE s.token_hash = ? AND s.revoked_at IS NULL",
             &[DbValue::from(sha256_hex(token))],
@@ -378,6 +380,7 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
         session_id: Some(session_id),
         api_key_id: None,
         mfa_enabled: get_str(r, "totp_enabled_at").is_some(),
+        totp_name: get_str(r, "totp_name"),
         email_verified: get_str(r, "email_verified_at").is_some(),
         roles: vec![],
         perms: BTreeMap::new(),
@@ -429,6 +432,7 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
         session_id: None,
         api_key_id: Some(key_id),
         mfa_enabled: false,
+        totp_name: None,
         email_verified: get_str(r, "email_verified_at").is_some(),
         roles,
         perms,
@@ -483,6 +487,22 @@ async fn scope_for(g: &Guard, p: Option<Principal>, method: &Method) -> Result<(
     let tenant = p.tenant()?.to_string();
     let action = g.action.unwrap_or_else(|| Action::from_method(method));
     let level = p.require(g.module, action, Level::Own)?;
+    if action != Action::Read {
+        let rows = g
+            .db
+            .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
+            .await?;
+        let status = rows
+            .first()
+            .and_then(|r| get_str(r, "status"))
+            .unwrap_or_else(|| "active".into());
+        if status == "locked" {
+            return Err(forbidden("Workspace is locked."));
+        }
+        if status == "archived" {
+            return Err(forbidden("Workspace is archived."));
+        }
+    }
     let scope = match (level, g.owner) {
         (Level::Own, Some(col)) => Scope::new([
             ("tenant_id", json!(tenant)),

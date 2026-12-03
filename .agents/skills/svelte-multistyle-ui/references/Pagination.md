@@ -12,6 +12,8 @@ Source: `src/lib/components/Pagination.svelte` · styles: `pagination-styles.css
 
 Plus `style`, `theme` (optional). `...rest` spreads onto the root.
 
+Past 7 pages the list collapses to first, last and a window around the current page, with `…` gaps. The current page button carries `aria-current="page"`.
+
 ## Example
 
 ```svelte

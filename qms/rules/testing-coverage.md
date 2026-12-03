@@ -1,50 +1,48 @@
-# Testing & Quality Strategy (>95% Coverage) (QMS-RULE-005)
+# Testing, OQ & Coverage Strategy (QMS-RULE-005)
 
-## 1. The >95% Test Coverage Mandate
-In order to guarantee stability in mission-critical and enterprise environments, code in this repository must maintain an aggregate test coverage of **>95%** across core domain logic, API handlers, and security middleware.
+Testing in SPRR is intentionally split into **per-ticket OQ verification**, **defensive default behavior**, **post-ticket coverage measurement**, and **independent adversarial review**.
 
-## 2. Required Test Tiers
-1. **Unit Tests**:
-   - Model rule validation failures.
-   - Password hashing and verification.
-   - Role permission assertions.
-   - Svelte 5 state runes and reactive derivations.
-2. **Integration Tests (Axum + `tower::ServiceExt::oneshot`)**:
-   - Authentication flows: register, login, invalid credentials (401), session expiry.
-   - Row-level tenancy isolation: cross-tenant access returns 404/401.
-   - Optimistic locking: valid version updates (200), stale version conflicts (409).
-   - Soft delete: deletion sets flag, subsequent reads return 404.
-   - Security headers: verify all 6 required headers are present on responses.
-   - Rate limiting: burst requests exceeding limit receive 429.
-3. **End-to-End Tests**:
-   - Full flow testing against running seeded server.
+---
 
-## 3. Storage Test Strategy (Postgres on tmpfs & SQLite In-Memory)
-To guarantee 100% database engine fidelity without disk I/O bottlenecks or persistent test residue:
-1. **PostgreSQL on `tmpfs` (In-Memory RAM Mount)**:
-   - When running tests (`npm test`, `npm run test:backend`, or `.githooks/pre-push`), an ephemeral PostgreSQL instance is mounted directly on `tmpfs`:
-     `--tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=512m`
-     with `fsync=off -c synchronous_commit=off -c full_page_writes=off`.
-   - The entire database runs purely in RAM. Zero disk writes, zero storage fragmentation, and lightning-fast execution.
-   - On exit, the container is destroyed and memory is immediately reclaimed.
-2. **In-Memory SQLite Fallback**:
-   - If Docker is not available in the local environment, the test runner automatically falls back to isolated in-memory SQLite (`sqlite::memory:`).
+## 1. Per-Ticket Gate: OQ (Operational Qualification) Tests
+While tickets (`TCK-xxx`) are being built, tests **only need to cover OQ behavior** — proving what a user **is allowed** to do and **is not allowed** to do:
 
-## 4. Enforcement Commands
+1. **Good Cases (`G-AC-*` — Allowed Actions):**
+   - Valid inputs, authorized roles, expected `200`/`201` responses, persisted state, and ALCOA+ `audit_logs` entries.
+2. **Known Bad Cases (`B-AC-*` — Disallowed Actions):**
+   - Unauthenticated access (`401`), unauthorized RBAC role (`403`), cross-tenant access (`404`/`401`), invalid/malformed payloads (`400`/`422`), stale optimistic-lock version (`409`), and rate-limit bursts (`429`).
+3. **Defensive Default Behavior (`D-AC-*` — Preventing Unknown Cases):**
+   - **Every user story MUST define Default Behavior (`D-AC-*`)** to prevent unknown or unhandled cases (defensive programming):
+     - Fail-closed authorization (deny by default when role/scope/setting is missing).
+     - Bounded defaults (default `page`/`limit`, max caps, safe fallback values for omitted fields).
+     - Stripping/ignoring undeclared payload fields and handling empty/edge inputs gracefully without 500s.
+
+---
+
+## 2. Post-All-Tickets Gate: Full Code Coverage (>95%)
+- Aggregate line/branch coverage (**>95%** across core domain logic, API handlers, and security middleware) is measured **after all tickets are finished** as part of the release gate (`verify-release.mjs` / `runtime.coverageCommand`), **not** during individual ticket builds.
+- Tools: `cargo llvm-cov` (Rust backend) and `vitest run --coverage` (Svelte frontend).
+
+---
+
+## 3. Pre-PR Gate: Independent Adversarial Review
+Before opening or merging a release PR, run an **Adversarial Review** (see [`.agents/skills/adversarial-review/SKILL.md`](file:///C:/Workspace/eForge/sprr/.agents/skills/adversarial-review/SKILL.md)) using an independent agent/CLI (**Claude, Codex, AGY, OpenCode, Pi, etc.**) to challenge:
+- Authz & row-level tenant isolation bypasses
+- Missing known Bad Cases in OQ tests
+- Missing or unsafe Default Behaviors (`D-AC-*`) on unknown inputs
+- ALCOA+ / OWASP / concurrency regressions
+
+---
+
+## 4. Storage Test Strategy (Postgres on `tmpfs` & SQLite In-Memory)
+1. **PostgreSQL on `tmpfs` (In-Memory RAM Mount):**
+   - `npm test`, `npm run test:backend`, and `npm run test:postgres` spin up ephemeral Postgres on `tmpfs` (`fsync=off -c synchronous_commit=off -c full_page_writes=off`) with zero disk residue.
+2. **In-Memory SQLite Fallback:**
+   - `npm run test:sqlite` or automatic fallback when Docker is unavailable.
+
+## 5. Commands
 ```bash
-# Run backend tests against in-memory PostgreSQL on tmpfs (or SQLite fallback)
-npm run test:backend
-
-# Explicitly test PostgreSQL on tmpfs
-npm run test:postgres
-
-# Run tests against SQLite in-memory directly
-npm run test:sqlite
-
-# Run frontend checks
-npm run test:frontend
-
-# Run unified test suite
-npm test
+npm run test:backend    # Backend OQ & integration tests (Postgres tmpfs or SQLite)
+npm run test:frontend   # svelte-check + vitest
+npm test                # Full deterministic suite + OQ report
 ```
-Pre-push hooks refuse code submission if tests fail or coverage drops below thresholds.

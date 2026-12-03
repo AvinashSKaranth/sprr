@@ -21,9 +21,7 @@ pnpm gen:sample   # dry-runs the sample fixture
 |------|-------------|
 | `--input <path>` | YAML source file (required) |
 | `--output <path>` | Output `.svelte` path (required unless `--dry-run`) |
-| `--style <name>` | Override default visual style |
-| `--theme <name>` | Override default color theme |
-| `--mode <system\|light\|dark>` | Override color mode |
+| `--style`, `--theme`, `--mode` | Accepted for compatibility, not written into the page — style, theme and mode come from `initMultistyleUI()` in the app layout |
 | `--dry-run` | Print generated Svelte to stdout instead of writing a file |
 | `--watch`, `-w` | Re-generate when the input YAML changes |
 | `--help`, `-h` | Show help |
@@ -103,7 +101,8 @@ Bindable components automatically receive a `$state` declaration and the correct
 - `Select` → `bind:value`
 - `MultiSelect` → `bind:selected`
 - `Checkbox`, `Toggle` → `bind:checked`
-- `Radio` → `bind:group`
+- `Radio` → `bind:group` (radios sharing a `name`, or unnamed siblings, share one state variable)
+- `FileUpload` → `bind:files`
 - `Slider`, `Rating` → `bind:value`
 - `ButtonGroup` → `bind:value`
 - `Tabs` → `bind:active`
@@ -111,6 +110,8 @@ Bindable components automatically receive a `$state` declaration and the correct
 - `Popover`, `Modal`, `Drawer`, `CommandPalette` → `bind:open`
 
 State variable names are derived from `label`, `placeholder`, `title`, or the component name, and de-duplicated automatically.
+
+`MermaidChart` is imported from its own entry (`svelte-multistyle-ui/charts/MermaidChart.svelte`), so generated pages using it don't need `chart.js`.
 
 Use the verbose schema for [GraphEditor](GraphEditor.md) so its `bind:graph` state starts with a graph object.
 

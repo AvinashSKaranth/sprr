@@ -92,7 +92,7 @@ npm run init
 Root `package.json` provides unified project scripts:
 
 ```bash
-# 1. Start both backend and frontend concurrently for local dev
+# 1. Start both backend (auto-restarts on backend/migration changes) and frontend concurrently for local dev
 npm run dev
 
 # 2. Start full production stack via Docker Compose
@@ -163,18 +163,16 @@ docker compose up -d --build
 The frontend adopts the familiar **SvelteKit directory-based routing convention** while remaining a pure client-side Single Page Application (SPA):
 ```
 frontend/src/routes/
-├── +layout.svelte        # Global shell: header, nav links, style/theme pickers, footer
-├── +page.svelte          # Root dashboard (/)
-├── items/
-│   └── +page.svelte      # Tenant-isolated items CRUD (/items)
-├── audit/
-│   └── +page.svelte      # Immutable GxP / ALCOA+ Audit Trail (/audit)
-├── tenants/
-│   └── +page.svelte      # Workspace switcher and provisioning (/tenants)
-├── admin/
-│   └── +page.svelte      # Roles & permission matrix, members, invites (/admin)
-├── profile/
-│   └── +page.svelte      # Password, 2FA, sessions, API keys (/profile)
+├── +layout.svelte        # Global shell: header, nav links, auth gate, toast container
+├── +page.svelte          # Public landing page / authenticated dashboard (/)
+├── login/+page.svelte    # Password sign-in, registration, TOTP/Passkey MFA & SSO (/login)
+├── items/+page.svelte    # Tenant-isolated items CrudView (/items)
+├── jobs/+page.svelte     # Durable async jobs queue & cron schedules (/jobs)
+├── audit/+page.svelte    # Immutable ALCOA+ Audit Trail CrudView (/audit)
+├── tenants/+page.svelte  # Workspaces CrudView: switch, billing, lock/archive (/tenants)
+├── api-keys/+page.svelte # Role-bound API keys (/api-keys)
+├── admin/                # Tabbed Members, Invites, Roles (/admin), Role Editor (/admin/roles/[id]), Superadmin SSO (/admin/providers)
+├── profile/+page.svelte  # Password, QR 2FA, Passkey MFA, active sessions (/profile)
 ├── reset-password/ verify-email/ accept-invite/   # Emailed-link landing pages
 └── +error.svelte         # 404 Not Found error view
 ```
@@ -205,8 +203,8 @@ Generate new Svelte pages from compact YAML DSL definitions:
 
 ```bash
 npx svelte-multistyle-ui generate \
-  --input frontend/pages/dashboard.yaml \
-  --output frontend/src/generated/Dashboard.svelte \
+  --input page.yaml \
+  --output frontend/src/routes/example/+page.svelte \
   --style material \
   --theme ocean
 ```

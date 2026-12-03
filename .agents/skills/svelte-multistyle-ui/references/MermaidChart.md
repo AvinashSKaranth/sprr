@@ -13,7 +13,7 @@ The component renders after mounting and displays an inline error when Mermaid r
 
 ```svelte
 <script>
-  import { MermaidChart } from 'svelte-multistyle-ui';
+  import MermaidChart from 'svelte-multistyle-ui/charts/MermaidChart.svelte';
 
   let source = $state('sequenceDiagram\n  Customer->>Support: Open a ticket\n  Support-->>Customer: Confirm receipt');
 </script>

@@ -84,6 +84,8 @@ Override any of these in your `.theme-*` class. Unset tokens inherit the base de
 
 Dark-native (ship dark surfaces in both modes, have their own `html.dark` overrides): `midnight`, `storm`, `royal`. All others flip to a dark palette under `html.dark`.
 
+A preset's `dark` block can also override brand/status colours (`primary`, `secondary`, `info`, `success`, `warning`, `error`, `textOnPrimary`). `ocean`, `forest` and `rose` do: their light-mode fills are too dark to read on a dark surface, so dark mode uses brighter colours with dark text on filled buttons.
+
 ## Creating a custom theme
 
 ### 1. Minimal — override a few tokens

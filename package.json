@@ -5,7 +5,7 @@
   "description": "SPRR Full-Stack Webapp Template: Svelte 5 + Postgres/SQLite + Rust (dbmr) + Redis/Memory",
   "scripts": {
     "dev": "concurrently -n \"backend,frontend\" -c \"yellow,cyan\" \"npm run dev:backend\" \"npm run dev:frontend\"",
-    "dev:backend": "cargo run --manifest-path backend/Cargo.toml",
+    "dev:backend": "node scripts/dev-backend.mjs",
     "dev:frontend": "npm run --prefix frontend dev",
     "start": "docker compose up",
     "build": "npm run build:backend && npm run build:frontend",

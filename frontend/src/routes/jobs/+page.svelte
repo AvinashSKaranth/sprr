@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { Modal, Select, Input, Button, iconClass } from 'svelte-multistyle-ui';
   import { api, type Job } from '$lib/api';
   import { session } from '$lib/session.svelte';
   import { toast } from '$lib/toast.svelte';
@@ -11,12 +12,14 @@
   let view = $state<'' | 'dead'>('');
   let loading = $state(false);
   let submitting = $state(false);
+  let enqueueOpen = $state(false);
 
   let jobType = $state('process_item');
-  let itemIdInput = $state('');
-  let failUntilAttempt = $state(0);
-  let waitSecs = $state(0);
-  let maxAttempts = $state(5);
+  let failUntilAttempt = $state('0');
+  let waitSecs = $state('0');
+  let maxAttempts = $state('5');
+
+  const typeOptions = $derived(types.map((ty) => ({ value: ty, label: ty })));
 
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -52,22 +55,20 @@
     submitting = true;
     try {
       const payload: Record<string, any> = {};
-      if (itemIdInput.trim()) {
-        payload.item_id = Number(itemIdInput.trim());
-      }
-      if (failUntilAttempt > 0) {
+      if (Number(failUntilAttempt) > 0) {
         payload.fail_until_attempt = Number(failUntilAttempt);
       }
-      if (waitSecs > 0) {
+      if (Number(waitSecs) > 0) {
         payload.wait_secs = Number(waitSecs);
       }
 
       await api.enqueueJob({
         job_type: jobType,
         payload,
-        max_attempts: Number(maxAttempts),
+        max_attempts: Number(maxAttempts) || 5,
       });
       toast.success(`Enqueued "${jobType}" job`);
+      enqueueOpen = false;
       await loadJobs();
     } catch (err: any) {
       toast.error(err.message || 'Failed to enqueue job');
@@ -114,46 +115,32 @@
       Durable background jobs with step checkpointing, automatic retries, and waiting/deferral states.
     </p>
   </div>
-  <button type="button" class="btn-secondary" onclick={loadJobs} disabled={loading}>
-    {loading ? 'Refreshing...' : 'Refresh'}
-  </button>
+  <div class="header-actions">
+    <Button variant="outlined" onclick={loadJobs} disabled={loading}>
+      <i class={iconClass} aria-hidden="true">refresh</i>
+      <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+    </Button>
+    <Button variant="contained" onclick={() => (enqueueOpen = true)}>
+      <span>Enqueue</span>
+      <i class={iconClass} aria-hidden="true">add</i>
+    </Button>
+  </div>
 </section>
 
-<div class="card enqueue-card">
-  <h2>Enqueue Job</h2>
-  <form class="enqueue-form" onsubmit={handleEnqueue}>
-    <label>
-      <span>Job Type</span>
-      <select bind:value={jobType}>
-        {#each types as ty (ty)}<option value={ty}>{ty}</option>{/each}
-      </select>
-    </label>
-
-    <label>
-      <span>Item ID (optional)</span>
-      <input type="number" placeholder="e.g. 1" bind:value={itemIdInput} />
-    </label>
-
-    <label>
-      <span>Simulate Failures (attempts)</span>
-      <input type="number" min="0" max="10" bind:value={failUntilAttempt} />
-    </label>
-
-    <label>
-      <span>Simulate Wait (secs)</span>
-      <input type="number" min="0" max="120" bind:value={waitSecs} />
-    </label>
-
-    <label>
-      <span>Max Attempts</span>
-      <input type="number" min="1" max="20" bind:value={maxAttempts} />
-    </label>
-
-    <button type="submit" class="btn-primary" disabled={submitting}>
-      {submitting ? 'Enqueueing...' : 'Enqueue Job'}
-    </button>
+<Modal bind:open={enqueueOpen} title="Enqueue Job" size="small">
+  <form class="enqueue-modal-form" onsubmit={handleEnqueue}>
+    <Select label="Job Type" options={typeOptions} searchable={false} bind:value={jobType} />
+    <Input type="number" label="Simulate Failures (attempts)" bind:value={failUntilAttempt} />
+    <Input type="number" label="Simulate Wait (secs)" bind:value={waitSecs} />
+    <Input type="number" label="Max Attempts" bind:value={maxAttempts} />
+    <div class="modal-actions">
+      <Button variant="outlined" onclick={() => (enqueueOpen = false)}>Cancel</Button>
+      <Button type="submit" variant="contained" disabled={submitting}>
+        {submitting ? 'Enqueueing...' : 'Enqueue Job'}
+      </Button>
+    </div>
   </form>
-</div>
+</Modal>
 
 <div class="card">
   <div class="tabs">
@@ -167,7 +154,6 @@
       <table>
         <thead>
           <tr>
-            <th>ID</th>
             <th>Type</th>
             <th>Status</th>
             <th>Attempts</th>
@@ -179,7 +165,6 @@
         <tbody>
           {#each jobs as job (job.job_id)}
             <tr>
-              <td>#{job.job_id}</td>
               <td><code>{job.job_type}</code></td>
               <td><span class="status-pill status-{job.status}">{job.status}</span></td>
               <td>{job.attempts} / {job.max_attempts}</td>
@@ -213,10 +198,10 @@
     border: 1px solid var(--t-border);
     border-radius: 6px;
     background: var(--t-surface);
-    color: var(--t-foreground);
+    color: var(--t-text);
     cursor: pointer;
   }
-  .tabs button.active { background: var(--t-primary); color: var(--t-primary-foreground); border-color: var(--t-primary); }
+  .tabs button.active { background: var(--t-primary); color: var(--t-card-bg); border-color: var(--t-primary); }
   .page-header {
     display: flex;
     justify-content: space-between;
@@ -226,7 +211,7 @@
   }
 
   .subtitle {
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
     margin: 0.25rem 0 0;
   }
 
@@ -238,60 +223,34 @@
     margin-bottom: 1.25rem;
   }
 
-  .card h2 {
-    margin: 0 0 1rem;
-    font-size: 1.1rem;
-  }
-
-  .enqueue-form {
+  .header-actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    align-items: flex-end;
+    gap: 0.5rem;
+    align-items: center;
   }
 
-  .enqueue-form label {
+  .enqueue-modal-form {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    font-size: 0.8rem;
-    color: var(--t-muted-foreground, #64748b);
+    gap: 0.85rem;
   }
 
-  .enqueue-form input,
-  .enqueue-form select {
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--t-border, #cbd5e1);
-    border-radius: var(--t-radius, 6px);
-    background: var(--t-background, #f8fafc);
-    color: var(--t-foreground, #0f172a);
-  }
-
-  .btn-primary,
-  .btn-secondary,
-  .btn-small {
-    padding: 0.5rem 0.9rem;
-    border-radius: var(--t-radius, 6px);
-    cursor: pointer;
-    font-weight: 600;
-    border: 1px solid transparent;
-  }
-
-  .btn-primary {
-    background: var(--t-primary, #2563eb);
-    color: #ffffff;
-  }
-
-  .btn-secondary,
-  .btn-small {
-    background: transparent;
-    border-color: var(--t-border, #cbd5e1);
-    color: var(--t-foreground, #0f172a);
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
   }
 
   .btn-small {
     padding: 0.3rem 0.6rem;
+    border-radius: var(--t-radius, 6px);
+    cursor: pointer;
+    font-weight: 600;
     font-size: 0.8rem;
+    background: transparent;
+    border: 1px solid var(--t-border);
+    color: var(--t-text);
   }
 
   .table-wrap {
@@ -338,7 +297,7 @@
 
   .status-dead {
     background: rgba(220, 38, 38, 0.15);
-    color: var(--t-danger, #b91c1c);
+    color: var(--t-error, #b91c1c);
   }
 
   .small-json {
@@ -349,10 +308,10 @@
   .err-cell {
     max-width: 240px;
     font-size: 0.8rem;
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
   }
 
   .empty {
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
   }
 </style>

@@ -182,15 +182,18 @@ export function initClientRouter() {
 export type Access = 'public' | 'auth' | [string, 'read' | 'write' | 'update' | 'delete' | 'approve'];
 export const ACCESS: Record<string, Access> = {
   '/': 'public',
+  '/login': 'public',
   '/health': 'public',
   '/reset-password': 'public',
   '/verify-email': 'public',
   '/accept-invite': 'public',
   '/profile': 'auth',
   '/tenants': 'auth',
-  '/items': ['items', 'read'],
   '/jobs': ['jobs', 'read'],
   '/audit': ['audit', 'read'],
+  '/api-keys': ['api_keys', 'read'],
+  '/admin/roles': ['roles', 'read'],
+  '/admin/providers': 'auth',
   '/admin': ['users', 'read'],
   // gen:crud access
 };

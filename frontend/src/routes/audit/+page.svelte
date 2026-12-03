@@ -1,214 +1,137 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type AuditLog } from '$lib/api';
-  import { session } from '$lib/session.svelte';
+  import { CrudView } from 'svelte-multistyle-ui';
+  import { dbmr } from '$lib/api/dbmr';
+  import { api } from '$lib/api';
+  import { toast } from '$lib/toast.svelte';
 
-  let logs = $state<AuditLog[]>([]);
-  let isLoading = $state(true);
-  let errorMsg = $state<string | null>(null);
+  type Row = Record<string, any>;
+  type Params = {
+    page: number;
+    perPage: number;
+    sortKey: string;
+    sortDirection: string;
+    filters: any[];
+    search: string;
+    conjunction: string;
+  };
 
-  async function fetchAuditLogs() {
-    isLoading = true;
-    errorMsg = null;
+  const client = dbmr('/api/audit', 'audit_log_id');
+
+  const columns = [
+    { key: 'action', label: 'Action', type: 'badge', primary: true },
+    { key: 'resource', label: 'Resource' },
+    { key: 'resource_id', label: 'Resource' },
+    { key: 'user_id', label: 'Actor' },
+    { key: 'created_at', label: 'Timestamp (UTC)' },
+    { key: 'details', label: 'Details' },
+  ];
+
+  let rows = $state<Row[]>([]);
+  let total = $state(0);
+  let loading = $state(false);
+  let discovery = $state<any>(null);
+  let tenantName = $state('');
+  let params = $state<Params>({
+    page: 1,
+    perPage: 10,
+    sortKey: 'audit_log_id',
+    sortDirection: 'desc',
+    filters: [],
+    search: '',
+    conjunction: 'and',
+  });
+
+  async function load(p: Partial<Params> = {}) {
+    params = { ...params, ...p };
+    loading = true;
     try {
-      const res = await api.listAuditLogs();
-      logs = res.data || [];
-    } catch (err: any) {
-      errorMsg = err.message || 'Failed to fetch audit records.';
+      const res = await client.list(params);
+      rows = res.data ?? [];
+      total = res.count ?? rows.length;
+    } catch (e: any) {
+      toast.error(e.message || 'Failed to fetch audit records.');
     } finally {
-      isLoading = false;
+      loading = false;
     }
   }
 
-  onMount(() => {
-    fetchAuditLogs();
+  onMount(async () => {
+    const [disc, tRes] = await Promise.all([
+      client.discover().catch(() => null),
+      api.currentTenant().catch(() => null),
+    ]);
+    discovery = disc;
+    tenantName = tRes?.name ?? '';
   });
 </script>
 
-<div class="audit-page">
-  <div class="page-header">
-    <div>
-      <h2>Immutable Audit Trail</h2>
-      <p class="subtitle">GxP / ALCOA+ Attributable, Contemporaneous & Legible mutation logs.</p>
-    </div>
-    <button class="refresh-btn" onclick={fetchAuditLogs} disabled={isLoading}>
-      {isLoading ? 'Refreshing...' : '🔄 Refresh Log'}
-    </button>
-  </div>
-
-  {#if errorMsg}
-    <div class="alert danger">{errorMsg}</div>
-  {/if}
-
-  {#if isLoading}
-    <div class="loading">Loading audit events...</div>
-  {:else if logs.length === 0}
-    <div class="empty-state">No audit logs recorded for active tenant context.</div>
-  {:else}
-    <div class="table-container">
-      <table class="audit-table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Action</th>
-            <th>Resource</th>
-            <th>Resource ID</th>
-            <th>Actor (User)</th>
-            <th>Timestamp (UTC)</th>
-            <th>Details</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each logs as log}
-            <tr>
-              <td><code>#{log.audit_log_id}</code></td>
-              <td><span class="action-badge {log.action.toLowerCase()}">{log.action}</span></td>
-              <td><strong>{log.resource}</strong></td>
-              <td><code>{log.resource_id}</code></td>
-              <td>{log.user_id}</td>
-              <td class="timestamp">{log.created_at || 'N/A'}</td>
-              <td>
-                {#if log.details}
-                  <pre class="details-json">{JSON.stringify(log.details)}</pre>
-                {:else}
-                  <span class="muted">-</span>
-                {/if}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
-  {/if}
-</div>
+<CrudView
+  title="Immutable Audit Trail"
+  subtitle={tenantName ? `ALCOA+ hash-chained log for ${tenantName}` : 'ALCOA+ hash-chained log'}
+  bind:data={rows}
+  bind:sortKey={params.sortKey}
+  bind:sortDirection={params.sortDirection}
+  {columns}
+  {discovery}
+  {loading}
+  serverSide
+  totalCount={total}
+  idField="audit_log_id"
+  primaryKey="action"
+  titleAction="view"
+  searchPlaceholder="Search action, resource, or actor…"
+  allowCreate={false}
+  allowAdd={false}
+  allowEdit={false}
+  allowDelete={false}
+  allowArchive={false}
+  allowImport={false}
+  allowExport={true}
+  selectable={false}
+  onchange={(p: Params) => load(p)}
+  onfiltersearch={(key: string, q: string) => client.discover(key, q)}
+  onexport={() => window.open(client.exportUrl(params, 'csv'), '_blank')}
+>
+  {#snippet cell({ item, column }: { item: Row; column: any })}
+    {#if column.key === 'action'}
+      <span class="action-badge">{item.action}</span>
+    {:else if column.key === 'resource_id'}
+      <code>{item.resource_id}</code>
+    {:else if column.key === 'details'}
+      {#if item.details}
+        <code class="details-code">{typeof item.details === 'string' ? item.details : JSON.stringify(item.details)}</code>
+      {:else}
+        <span class="muted">—</span>
+      {/if}
+    {:else}
+      {item[column.key] ?? '—'}
+    {/if}
+  {/snippet}
+</CrudView>
 
 <style>
-  .audit-page {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-  }
-
-  .page-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-
-  .page-header h2 {
-    font-size: 1.5rem;
-    font-weight: 700;
-  }
-
-  .subtitle {
-    color: var(--t-foreground-muted, #64748b);
-    font-size: 0.9rem;
-  }
-
-  .refresh-btn {
-    background: var(--t-surface, #ffffff);
-    border: 1px solid var(--t-border, #cbd5e1);
-    padding: 0.5rem 1rem;
-    border-radius: 6px;
-    font-size: 0.85rem;
-    cursor: pointer;
-    font-weight: 600;
-  }
-
-  .refresh-btn:hover {
-    background: rgba(0, 0, 0, 0.04);
-  }
-
-  .table-container {
-    background: var(--t-surface, #ffffff);
-    border: 1px solid var(--t-border, #e2e8f0);
-    border-radius: 12px;
-    overflow-x: auto;
-  }
-
-  .audit-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.875rem;
-  }
-
-  th, td {
-    padding: 0.75rem 1rem;
-    text-align: left;
-    border-bottom: 1px solid var(--t-border, #e2e8f0);
-  }
-
-  th {
-    background: rgba(0, 0, 0, 0.02);
-    font-weight: 600;
-    color: var(--t-foreground-muted, #64748b);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
   .action-badge {
     display: inline-block;
-    padding: 0.2rem 0.5rem;
-    border-radius: 4px;
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    text-transform: uppercase;
+    padding: 0.18rem 0.45rem;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--t-primary) 12%, transparent);
+    color: var(--t-primary);
   }
 
-  .action-badge.register, .action-badge.login {
-    background: #e0f2fe;
-    color: #0369a1;
-  }
-
-  .action-badge.create {
-    background: #dcfce7;
-    color: #15803d;
-  }
-
-  .action-badge.update, .action-badge.switch_tenant {
-    background: #fef9c3;
-    color: #854d0e;
-  }
-
-  .action-badge.delete {
-    background: #fee2e2;
-    color: #b91c1c;
-  }
-
-  .timestamp {
-    font-family: monospace;
-    font-size: 0.8rem;
-    color: var(--t-foreground-muted, #64748b);
-  }
-
-  .details-json {
-    font-family: monospace;
-    font-size: 0.75rem;
-    max-width: 250px;
-    white-space: nowrap;
+  .details-code {
+    display: inline-block;
+    max-width: 280px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(0, 0, 0, 0.03);
-    padding: 0.2rem 0.4rem;
-    border-radius: 4px;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    color: var(--t-text-hint);
   }
 
-  .loading, .empty-state {
-    padding: 3rem;
-    text-align: center;
-    color: var(--t-foreground-muted, #64748b);
-    background: var(--t-surface, #ffffff);
-    border: 1px solid var(--t-border, #e2e8f0);
-    border-radius: 12px;
-  }
-
-  .alert.danger {
-    padding: 0.75rem 1rem;
-    background: #fef2f2;
-    color: #991b1b;
-    border: 1px solid #fecaca;
-    border-radius: 6px;
-    font-size: 0.875rem;
+  .muted {
+    color: var(--t-text-hint);
   }
 </style>

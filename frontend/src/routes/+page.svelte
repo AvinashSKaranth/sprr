@@ -1,42 +1,99 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { iconClass } from 'svelte-multistyle-ui';
+  import { api } from '$lib/api';
   import { session } from '$lib/session.svelte';
-  import AuthModal from '$lib/components/AuthModal.svelte';
+
+  let allowSelfRegistration = $state(true);
+  let activeWorkspaceName = $state('');
+  onMount(async () => {
+    try {
+      const res = await api.getAuthProviders();
+      allowSelfRegistration = res.allow_self_registration ?? true;
+    } catch {
+      allowSelfRegistration = true;
+    }
+  });
+  $effect(() => {
+    if (session.isAuthenticated) {
+      api
+        .currentTenant()
+        .then((t) => {
+          activeWorkspaceName = t?.name ?? '';
+        })
+        .catch(() => {
+          activeWorkspaceName = '';
+        });
+    } else {
+      activeWorkspaceName = '';
+    }
+  });
 </script>
 
 <div class="dashboard-page">
   {#if !session.isAuthenticated}
-    <div class="welcome-hero">
+    <section class="landing-hero">
+      <span class="hero-badge">Svelte 5 &bull; Postgres/SQLite &bull; Rust Axum &bull; Redis/Cookie</span>
       <h1>SPRR Full-Stack Template</h1>
       <p class="hero-subtitle">
         An Agent-First web application architecture engineered with Svelte 5 runes,
-        client-side <code>/routes</code> architecture, <code>svelte-multistyle-ui</code>,
+        client-side <code>/routes</code>, <code>svelte-multistyle-ui</code>,
         Rust Axum with <code>dbmr</code>, and dual-mode persistence.
       </p>
-    </div>
-    <AuthModal />
+      <div class="hero-actions">
+        <a href="/login" class="cta-primary">Sign In</a>
+        {#if allowSelfRegistration}
+          <a href="/login?mode=register" class="cta-secondary">Create Workspace</a>
+        {/if}
+        <a href="/health" class="cta-ghost">System Health</a>
+      </div>
+    </section>
+
+    <section class="landing-grid">
+      <div class="landing-card">
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">dns</i></div>
+        <h3>Rust + Axum + dbmr</h3>
+        <p>Schema-driven REST routers, optimistic locking, soft deletes, OpenAPI 3.1 generation, and typed client codegen.</p>
+      </div>
+      <div class="landing-card">
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">apartment</i></div>
+        <h3>Multi-Tenant &amp; RBAC</h3>
+        <p>Row-level tenant isolation, custom role permission matrices, token-based invites, MFA, and workspace billing &amp; locking.</p>
+      </div>
+      <div class="landing-card">
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">history</i></div>
+        <h3>ALCOA+ Audit &amp; Jobs</h3>
+        <p>Append-only hash-chained audit logs, durable async job queue with cron schedules, and object-storage uploads.</p>
+      </div>
+      <div class="landing-card">
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">palette</i></div>
+        <h3>Svelte 5 &amp; MultiStyle UI</h3>
+        <p>Client-side <code>/routes</code> router, 13 visual styles, 10 color themes, and full-featured <code>CrudView</code> tables.</p>
+      </div>
+    </section>
   {:else}
     <div class="welcome-banner">
       <div>
         <h2>Welcome back, <span class="highlight">{session.user?.email}</span></h2>
         <p class="tenant-info">
-          Active Workspace: <strong>{session.user?.tenant_id}</strong> &bull; Role: <strong>{session.user?.roles.map((r) => r.name).join(', ')}</strong>
+          Active Workspace: <strong>{activeWorkspaceName || 'Workspace'}</strong> &bull; Role: <strong>{session.user?.roles.map((r) => r.name).join(', ')}</strong>
         </p>
       </div>
     </div>
 
     <!-- Quick Navigation Hub -->
     <div class="cards-grid">
-      <a href="/items" class="dashboard-card">
-        <div class="card-icon">📦</div>
+      <a href="/jobs" class="dashboard-card">
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">work_history</i></div>
         <div class="card-body">
-          <h3>Scoped Items CRUD</h3>
-          <p>Tenant-isolated task items with optimistic locking (ETag), version conflict protection, and soft deletion.</p>
+          <h3>Background Jobs &amp; Cron</h3>
+          <p>Durable async job queue with checkpointing, retry backoff, dead-letter recovery, and cron schedules.</p>
         </div>
-        <div class="card-action">Go to Items &rarr;</div>
+        <div class="card-action">Go to Jobs &rarr;</div>
       </a>
 
       <a href="/audit" class="dashboard-card">
-        <div class="card-icon">📜</div>
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">history</i></div>
         <div class="card-body">
           <h3>Audit Trail</h3>
           <p>Immutable GxP and ALCOA+ audit logs recording all data mutations, user identity, and timestamped actions.</p>
@@ -45,7 +102,7 @@
       </a>
 
       <a href="/tenants" class="dashboard-card">
-        <div class="card-icon">🏢</div>
+        <div class="card-icon"><i class={iconClass} aria-hidden="true">apartment</i></div>
         <div class="card-body">
           <h3>Tenants & Workspaces</h3>
           <p>Switch between multi-tenant environments dynamically and provision new workspace organizations.</p>
@@ -56,7 +113,7 @@
 
     <!-- Architecture & Features Callout -->
     <div class="features-section">
-      <h3>🚀 Architecture Capabilities</h3>
+      <h3><i class={iconClass} aria-hidden="true">rocket_launch</i> Architecture Capabilities</h3>
       <div class="features-list">
         <div class="feature-item">
           <strong>Client-Side <code>/routes</code> Architecture:</strong>
@@ -86,24 +143,112 @@
     gap: 2rem;
   }
 
-  .welcome-hero {
+  .landing-hero {
     text-align: center;
-    padding: 3rem 1rem 1rem 1rem;
-    max-width: 700px;
+    padding: 3.5rem 1.5rem 2rem;
+    max-width: 760px;
     margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
   }
 
-  .welcome-hero h1 {
-    font-size: 2.25rem;
+  .hero-badge {
+    display: inline-block;
+    padding: 0.3rem 0.85rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--t-primary) 10%, transparent);
+    color: var(--t-primary);
+    border: 1px solid color-mix(in srgb, var(--t-primary) 22%, transparent);
+  }
+
+  .landing-hero h1 {
+    margin: 0;
+    font-size: 2.5rem;
     font-weight: 800;
     letter-spacing: -0.025em;
-    margin-bottom: 0.75rem;
   }
 
   .hero-subtitle {
-    font-size: 1.1rem;
-    color: var(--t-foreground-muted, #64748b);
-    line-height: 1.6;
+    margin: 0;
+    font-size: 1.08rem;
+    color: var(--t-text-hint);
+    line-height: 1.65;
+  }
+
+  .hero-actions {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 0.5rem;
+  }
+
+  .cta-primary,
+  .cta-secondary,
+  .cta-ghost {
+    padding: 0.65rem 1.35rem;
+    border-radius: var(--t-btn-radius, 8px);
+    font-weight: 600;
+    font-size: 0.95rem;
+    text-decoration: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .cta-primary {
+    background: var(--t-primary);
+    color: var(--t-text-on-primary, #ffffff);
+    box-shadow: var(--t-shadow-sm);
+  }
+
+  .cta-secondary {
+    background: var(--t-surface);
+    color: var(--t-primary);
+    border: 1px solid color-mix(in srgb, var(--t-primary) 35%, transparent);
+  }
+
+  .cta-ghost {
+    background: transparent;
+    color: var(--t-text-hint);
+    border: 1px solid var(--t-border);
+  }
+
+  .cta-primary:hover,
+  .cta-secondary:hover,
+  .cta-ghost:hover {
+    transform: translateY(-1px);
+  }
+
+  .landing-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1.25rem;
+  }
+
+  .landing-card {
+    background: var(--t-surface);
+    border: 1px solid var(--t-border);
+    border-radius: var(--t-card-radius, 12px);
+    padding: 1.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    box-shadow: var(--t-shadow-xs);
+  }
+
+  .landing-card h3 {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+
+  .landing-card p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--t-text-hint);
+    line-height: 1.5;
   }
 
   .welcome-banner {
@@ -128,7 +273,7 @@
 
   .tenant-info {
     font-size: 0.9rem;
-    color: var(--t-foreground-muted, #64748b);
+    color: var(--t-text-hint, #64748b);
   }
 
   .cards-grid {
@@ -168,7 +313,7 @@
 
   .card-body p {
     font-size: 0.9rem;
-    color: var(--t-foreground-muted, #64748b);
+    color: var(--t-text-hint, #64748b);
     line-height: 1.5;
   }
 
@@ -199,12 +344,12 @@
 
   .feature-item {
     font-size: 0.85rem;
-    color: var(--t-foreground-muted, #64748b);
+    color: var(--t-text-hint, #64748b);
     line-height: 1.5;
   }
 
   .feature-item strong {
-    color: var(--t-foreground, #0f172a);
+    color: var(--t-text, #0f172a);
     display: block;
     margin-bottom: 0.25rem;
   }

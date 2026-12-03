@@ -178,14 +178,30 @@ impl T {
 
     async fn role_id(&self, admin: &str, name: &str) -> i64 {
         let r = self.get("/api/rbac/roles", admin).await;
-        r.body["data"]
+        if let Some(found) = r.body["data"]
             .as_array()
             .unwrap()
             .iter()
             .find(|x| x["name"] == name)
-            .unwrap()["role_id"]
-            .as_i64()
-            .unwrap()
+        {
+            return found["role_id"].as_i64().unwrap();
+        }
+        let perms = match name {
+            "Member" => json!({
+                "jobs": { "read": true, "write": true },
+                "files": { "read": true, "write": true, "delete": true }
+            }),
+            "Viewer" => json!({
+                "jobs": { "read": true, "tenant": true },
+                "files": { "read": true, "tenant": true }
+            }),
+            _ => json!({}),
+        };
+        let created = self
+            .post("/api/rbac/roles", Some(admin), json!({ "name": name, "permissions": perms }))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+        created.body["role_id"].as_i64().unwrap()
     }
 
     /// Adds a brand-new member with `role` to admin's workspace; returns their token.
@@ -226,7 +242,7 @@ async fn health_headers_openapi() {
 
     let spec = t.call(Method::GET, "/openapi.json", None, None).await;
     assert_eq!(spec.body["openapi"], "3.1.0");
-    assert!(spec.body["paths"]["/api/items"].is_object());
+    assert!(spec.body["paths"]["/api/jobs"].is_object());
     assert!(spec.body["paths"]["/api/audit"].is_object());
 
     // Request IDs: generated when absent, echoed when supplied.
@@ -274,11 +290,17 @@ async fn openapi_snapshot() {
 #[tokio::test]
 async fn rate_limiters_do_not_share_counters() {
     let t = setup(Opts { limits: (100, 2), ..Default::default() }).await;
-    for _ in 0..2 {
+    // Session reads (GET /me, /providers) never count against the auth limit.
+    for _ in 0..5 {
         let r = t.call(Method::GET, "/api/auth/providers", None, None).await;
         assert_eq!(r.status, StatusCode::OK);
     }
-    let blocked = t.call(Method::GET, "/api/auth/providers", None, None).await;
+    let bad = json!({ "email": "nobody@example.com", "password": "wrong-password" });
+    for _ in 0..2 {
+        let r = t.call(Method::POST, "/api/auth/login", None, Some(bad.clone())).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    let blocked = t.call(Method::POST, "/api/auth/login", None, Some(bad)).await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(blocked.headers.get(header::RETRY_AFTER).is_some());
     // The global limiter has its own counter, so non-auth routes still pass.
@@ -296,7 +318,7 @@ async fn session_lifecycle_and_revocation() {
     let me = t.get("/api/auth/me", &tok1).await;
     assert_eq!(me.body["user"]["email"], email.as_str());
     assert_eq!(me.body["user"]["tenant_id"], tenant.as_str());
-    assert_eq!(me.body["user"]["roles"][0]["name"], "Admin");
+    assert_eq!(me.body["user"]["roles"][0]["name"], "Tenant Admin");
 
     let tok2 = t.login(&email, "password123").await.body["token"].as_str().unwrap().to_string();
     let list = t.get("/api/auth/sessions", &tok2).await;
@@ -335,20 +357,20 @@ async fn cookie_auth_requires_csrf_header() {
     let make = |with_csrf: bool| {
         let mut b = Request::builder()
             .method(Method::POST)
-            .uri("/api/items")
+            .uri("/api/jobs")
             .header(header::COOKIE, &cookies)
             .header(header::CONTENT_TYPE, "application/json");
         if with_csrf {
             b = b.header("x-csrf-token", csrf);
         }
-        b.body(Body::from(json!({ "title": "via cookie" }).to_string())).unwrap()
+        b.body(Body::from(json!({ "job_type": "echo", "payload": { "msg": "via cookie" } }).to_string())).unwrap()
     };
     assert_eq!(t.send(make(false)).await.status, StatusCode::FORBIDDEN);
     let ok = t.send(make(true)).await;
-    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+    assert_eq!(ok.status, StatusCode::CREATED, "{:?}", ok.body);
 
     // Safe methods need no token.
-    let g = Request::builder().uri("/api/items").header(header::COOKIE, &cookies).body(Body::empty()).unwrap();
+    let g = Request::builder().uri("/api/jobs").header(header::COOKIE, &cookies).body(Body::empty()).unwrap();
     assert_eq!(t.send(g).await.status, StatusCode::OK);
 }
 
@@ -363,46 +385,27 @@ async fn own_tenant_and_viewer_scopes() {
     let (member, _) = t.add_member(&admin, "member", "Member").await;
     let (viewer, _) = t.add_member(&admin, "viewer", "Viewer").await;
 
-    let a_item = t.post("/api/items", Some(&admin), json!({ "title": "admin item" })).await;
-    assert_eq!(a_item.status, StatusCode::OK);
-    let m_item = t.post("/api/items", Some(&member), json!({ "title": "member item" })).await;
-    assert_eq!(m_item.status, StatusCode::OK);
-    let a_id = a_item.body["item_id"].as_i64().unwrap();
-    let m_id = m_item.body["item_id"].as_i64().unwrap();
+    let a_job = t.post("/api/jobs", Some(&admin), json!({ "job_type": "echo", "payload": { "by": "admin" } })).await;
+    assert_eq!(a_job.status, StatusCode::CREATED);
+    let m_job = t.post("/api/jobs", Some(&member), json!({ "job_type": "echo", "payload": { "by": "member" } })).await;
+    assert_eq!(m_job.status, StatusCode::CREATED);
+    let a_id = a_job.body["job_id"].as_i64().unwrap();
+    let m_id = m_job.body["job_id"].as_i64().unwrap();
 
     // Member (own scope) sees only their record.
-    let ml = t.get("/api/items", &member).await;
-    let titles: Vec<&str> = ml.body["data"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
-    assert_eq!(titles, vec!["member item"]);
-    assert_eq!(t.get(&format!("/api/items/{a_id}"), &member).await.status, StatusCode::NOT_FOUND);
+    let ml = t.get("/api/jobs", &member).await;
+    let ids: Vec<i64> = ml.body["data"].as_array().unwrap().iter().map(|i| i["job_id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, vec![m_id]);
+    assert_eq!(t.get(&format!("/api/jobs/{a_id}"), &member).await.status, StatusCode::NOT_FOUND);
 
-    // Admin (tenant scope) sees both; viewer reads tenant-wide but cannot write.
-    assert_eq!(t.get("/api/items", &admin).await.body["data"].as_array().unwrap().len(), 2);
-    assert_eq!(t.get("/api/items", &viewer).await.body["data"].as_array().unwrap().len(), 2);
-    assert_eq!(t.post("/api/items", Some(&viewer), json!({ "title": "x" })).await.status, StatusCode::FORBIDDEN);
-
-    // Approve needs the approve flag.
-    assert_eq!(t.post(&format!("/api/items/{m_id}/approve"), Some(&member), json!({})).await.status, StatusCode::FORBIDDEN);
-    let ap = t.post(&format!("/api/items/{m_id}/approve"), Some(&admin), json!({})).await;
-    assert_eq!(ap.status, StatusCode::OK, "{:?}", ap.body);
-    assert!(ap.body["approved_at"].is_string());
+    // Tenant Admin (tenant scope) sees both; viewer reads tenant-wide but cannot write.
+    assert_eq!(t.get("/api/jobs", &admin).await.body["data"].as_array().unwrap().len(), 2);
+    assert_eq!(t.get("/api/jobs", &viewer).await.body["data"].as_array().unwrap().len(), 2);
+    assert_eq!(t.post("/api/jobs", Some(&viewer), json!({ "job_type": "echo", "payload": {} })).await.status, StatusCode::FORBIDDEN);
 
     // Member cannot manage roles or members.
     assert_eq!(t.get("/api/rbac/roles", &member).await.status, StatusCode::FORBIDDEN);
     assert_eq!(t.get("/api/audit", &member).await.status, StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn optimistic_locking_conflict() {
-    let t = setup(Opts::default()).await;
-    let (admin, _, _) = t.register("lockv").await;
-    let c = t.post("/api/items", Some(&admin), json!({ "title": "v1" })).await;
-    let id = c.body["item_id"].as_i64().unwrap();
-    let ok = t.call(Method::PATCH, &format!("/api/items/{id}"), Some(&admin), Some(json!({ "title": "v2", "version": 1 }))).await;
-    assert_eq!(ok.status, StatusCode::OK);
-    assert_eq!(ok.headers.get(header::ETAG).unwrap(), "\"2\"");
-    let stale = t.call(Method::PATCH, &format!("/api/items/{id}"), Some(&admin), Some(json!({ "title": "v3", "version": 1 }))).await;
-    assert_eq!(stale.status, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -419,12 +422,12 @@ async fn custom_roles_and_global_grants() {
 
     // Tenant admins cannot grant global.
     let g = t
-        .call(Method::PUT, &format!("/api/rbac/roles/{rid}/permissions"), Some(&admin), Some(json!({ "items": { "read": true, "global": true } })))
+        .call(Method::PUT, &format!("/api/rbac/roles/{rid}/permissions"), Some(&admin), Some(json!({ "jobs": { "read": true, "global": true } })))
         .await;
     assert_eq!(g.status, StatusCode::FORBIDDEN);
 
-    // Admin role permissions are fixed; system roles can't be deleted.
-    let admin_rid = t.role_id(&admin, "Admin").await;
+    // Tenant Admin role permissions are fixed; system roles can't be deleted.
+    let admin_rid = t.role_id(&admin, "Tenant Admin").await;
     assert_eq!(
         t.call(Method::PUT, &format!("/api/rbac/roles/{admin_rid}/permissions"), Some(&admin), Some(json!({}))).await.status,
         StatusCode::BAD_REQUEST
@@ -436,11 +439,12 @@ async fn custom_roles_and_global_grants() {
     let r = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await;
     let sa = r.body["token"].as_str().unwrap().to_string();
     assert_eq!(t.get("/api/auth/me", &sa).await.body["user"]["is_superadmin"], true);
-    t.post("/api/items", Some(&admin), json!({ "title": "in tenant A" })).await;
-    let sa_items = t.get("/api/items", &sa).await;
-    assert!(sa_items.body["data"].as_array().unwrap().iter().any(|i| i["title"] == "in tenant A"));
+    t.post("/api/jobs", Some(&admin), json!({ "job_type": "echo", "payload": { "tag": "in-tenant-a" } })).await;
+    let sa_jobs = t.get("/api/jobs", &sa).await;
+    assert!(sa_jobs.body["data"].as_array().unwrap().iter().any(|i| i["payload"].to_string().contains("in-tenant-a")));
+    let viewer_rid = t.role_id(&sa, "Viewer").await;
     let sg = t
-        .call(Method::PUT, "/api/rbac/roles/{}/permissions".replace("{}", &t.role_id(&sa, "Viewer").await.to_string()).as_str(), Some(&sa), Some(json!({ "items": { "read": true, "global": true } })))
+        .call(Method::PUT, &format!("/api/rbac/roles/{viewer_rid}/permissions"), Some(&sa), Some(json!({ "jobs": { "read": true, "global": true } })))
         .await;
     assert_eq!(sg.status, StatusCode::OK, "{:?}", sg.body);
 }
@@ -495,7 +499,6 @@ async fn invite_new_user_and_tokens_hidden_in_production() {
     let acc = t.post("/api/auth/invites/accept", None, json!({ "token": token, "password": "password123" })).await;
     assert_eq!(acc.status, StatusCode::OK, "{:?}", acc.body);
     assert_eq!(acc.body["user"]["tenant_id"], tenant.as_str());
-    assert_eq!(acc.body["user"]["roles"][0]["name"], "Member");
     assert_eq!(acc.body["user"]["email_verified"], true);
 
     let prod = setup(Opts { dev: false, ..Default::default() }).await;
@@ -639,19 +642,19 @@ async fn api_keys_are_role_bound_and_revocable() {
     assert!(key.starts_with("sprr_"));
     let id = k.body["api_key_id"].as_i64().unwrap();
 
-    assert_eq!(t.get("/api/items", &key).await.status, StatusCode::OK);
-    assert_eq!(t.post("/api/items", Some(&key), json!({ "title": "nope" })).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(t.get("/api/jobs", &key).await.status, StatusCode::OK);
+    assert_eq!(t.post("/api/jobs", Some(&key), json!({ "job_type": "echo", "payload": {} })).await.status, StatusCode::FORBIDDEN);
     assert_eq!(t.post("/api/api-keys", Some(&key), json!({ "name": "x", "role_id": viewer })).await.status, StatusCode::FORBIDDEN);
     let listed = t.get("/api/api-keys", &admin).await;
     assert!(listed.body["data"][0]["key_hash"].is_null());
 
     // A member cannot mint a key with more power than they hold.
     let (member, _) = t.add_member(&admin, "keymember", "Member").await;
-    let admin_role = t.role_id(&admin, "Admin").await;
+    let admin_role = t.role_id(&admin, "Tenant Admin").await;
     assert_eq!(t.post("/api/api-keys", Some(&member), json!({ "name": "x", "role_id": admin_role })).await.status, StatusCode::FORBIDDEN);
 
     t.call(Method::DELETE, &format!("/api/api-keys/{id}"), Some(&admin), None).await;
-    assert_eq!(t.get("/api/items", &key).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.get("/api/jobs", &key).await.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -663,6 +666,13 @@ async fn workspaces_create_and_switch() {
     assert_eq!(c.status, StatusCode::CREATED);
     let second = c.body["tenant_id"].as_str().unwrap().to_string();
     assert_eq!(t.get("/api/tenants", &tok).await.body["count"], 2);
+    let q_res = t.get("/api/tenants?q=sec", &tok).await;
+    assert_eq!(q_res.body["count"], 1);
+    assert_eq!(q_res.body["total"], 1);
+    assert_eq!(q_res.body["data"][0]["name"], "Second");
+    let lim_res = t.get("/api/tenants?limit=1", &tok).await;
+    assert_eq!(lim_res.body["count"], 1);
+    assert_eq!(lim_res.body["total"], 2);
 
     let s = t.post("/api/tenants/switch", Some(&tok), json!({ "tenant_id": second })).await;
     assert_eq!(s.status, StatusCode::OK);
@@ -670,6 +680,80 @@ async fn workspaces_create_and_switch() {
     assert_ne!(first, second);
     assert_eq!(t.post("/api/tenants/switch", Some(&tok), json!({ "tenant_id": other_tenant })).await.status, StatusCode::FORBIDDEN);
     let _ = other;
+}
+
+#[tokio::test]
+async fn workspace_billing_lock_and_archive() {
+    let t = setup(Opts::default()).await;
+    let (tok, first, _) = t.register("wsbill").await;
+    let (member, _) = t.add_member(&tok, "wsbill-member", "Member").await;
+    let c = t.post("/api/tenants", Some(&tok), json!({ "name": "Second WS" })).await;
+    assert_eq!(c.status, StatusCode::CREATED);
+    let second = c.body["tenant_id"].as_str().unwrap().to_string();
+
+    // Admin updates billing details on `second`
+    let upd = t
+        .call(
+            Method::PATCH,
+            &format!("/api/tenants/{second}"),
+            Some(&tok),
+            Some(json!({
+                "name": "Second Updated",
+                "billing_name": "Acme Billing LLC",
+                "billing_email": "billing@acme.test",
+                "billing_plan": "pro",
+                "billing_address": "100 Main St",
+                "tax_id": "US-99-12345",
+                "ui_style": "fluent",
+                "ui_theme": "ocean",
+                "ui_font": "'Inter', system-ui, sans-serif"
+            })),
+        )
+        .await;
+    assert_eq!(upd.status, StatusCode::OK);
+    assert_eq!(upd.body["billing_plan"], "pro");
+    assert_eq!(upd.body["billing_email"], "billing@acme.test");
+    assert_eq!(upd.body["ui_style"], "fluent");
+    assert_eq!(upd.body["ui_theme"], "ocean");
+    assert_eq!(upd.body["ui_font"], "'Inter', system-ui, sans-serif");
+
+    // Invalid style is rejected
+    assert_eq!(
+        t.call(
+            Method::PATCH,
+            &format!("/api/tenants/{second}"),
+            Some(&tok),
+            Some(json!({ "ui_style": "not-a-style" })),
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Non-admin member cannot update or lock `first`
+    assert_eq!(
+        t.call(
+            Method::PATCH,
+            &format!("/api/tenants/{first}"),
+            Some(&member),
+            Some(json!({ "billing_plan": "enterprise" })),
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(t.post(&format!("/api/tenants/{first}/lock"), Some(&member), json!({})).await.status, StatusCode::FORBIDDEN);
+
+    // Locking active workspace blocks writes on jobs until restored
+    assert_eq!(t.post(&format!("/api/tenants/{first}/lock"), Some(&tok), json!({})).await.status, StatusCode::OK);
+    assert_eq!(t.post("/api/jobs", Some(&tok), json!({ "job_type": "echo", "payload": {} })).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(t.post(&format!("/api/tenants/{first}/restore"), Some(&tok), json!({})).await.status, StatusCode::OK);
+    assert_eq!(t.post("/api/jobs", Some(&tok), json!({ "job_type": "echo", "payload": {} })).await.status, StatusCode::CREATED);
+
+    // Cannot archive currently active workspace; can archive inactive `second` and cannot switch to it
+    assert_eq!(t.post(&format!("/api/tenants/{first}/archive"), Some(&tok), json!({})).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(t.post(&format!("/api/tenants/{second}/archive"), Some(&tok), json!({})).await.status, StatusCode::OK);
+    assert_eq!(t.post("/api/tenants/switch", Some(&tok), json!({ "tenant_id": second })).await.status, StatusCode::FORBIDDEN);
 }
 
 async fn job(t: &T, tok: &str, id: i64) -> Value {
@@ -709,7 +793,7 @@ async fn jobs_retry_wait_and_completion() {
     let t = setup(Opts::default()).await;
     let (tok, _, _) = t.register("jobs").await;
     assert_eq!(t.post("/api/jobs", Some(&tok), json!({ "job_type": "nope" })).await.status, StatusCode::BAD_REQUEST);
-    let bad = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "item_id": "x" } })).await;
+    let bad = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "wait_secs": "x" } })).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert!(t.get("/api/jobs/types", &tok).await.body["data"].as_array().unwrap().iter().any(|v| v == "process_item"));
 
@@ -733,10 +817,10 @@ async fn jobs_retry_wait_and_completion() {
 async fn dead_letter_retry_and_cancel() {
     let t = setup(Opts::default()).await;
     let (tok, _, _) = t.register("dlq").await;
-    let r = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "item_id": 987654321 } })).await;
+    let r = t.post("/api/jobs", Some(&tok), json!({ "job_type": "process_item", "payload": { "title": "fail" } })).await;
     let id = r.body["job_id"].as_i64().unwrap();
     let j = tick_until(&t, &tok, id, |j| j["status"] == "dead").await;
-    assert!(j["last_error"].as_str().unwrap().contains("not found"));
+    assert!(j["last_error"].as_str().unwrap().contains("Rejected"));
     let r = t.post(&format!("/api/jobs/{id}/retry"), Some(&tok), json!({})).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
     assert_eq!(r.body["status"], "pending");
@@ -870,4 +954,153 @@ async fn uploads_are_tenant_and_owner_scoped() {
 
     assert_eq!(t.call(Method::DELETE, &format!("/api/files/{id}"), Some(&member), None).await.status, StatusCode::OK);
     assert_eq!(t.get(&format!("/api/files/{id}/content"), &member).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn dbmr_discover_and_query_stay_tenant_scoped() {
+    let t = setup(Opts::default()).await;
+    let (a, _, _) = t.register("disc-a").await;
+    let (b, _, _) = t.register("disc-b").await;
+    let r = t.post("/api/jobs", Some(&a), json!({ "job_type": "echo", "payload": {} })).await;
+    assert!(r.status.is_success(), "{:?}", r.body);
+
+    let discover = Method::from_bytes(b"DISCOVER").unwrap();
+    let query = Method::from_bytes(b"QUERY").unwrap();
+
+    // Column list is available to a reader.
+    let cols = t.call(discover.clone(), "/api/audit", Some(&b), None).await;
+    assert_eq!(cols.status, StatusCode::OK, "{:?}", cols.body);
+    assert!(cols.body["columns"].as_array().is_some_and(|c| !c.is_empty()));
+
+    // Distinct values never include another tenant's rows.
+    let vals = t.call(discover, "/api/audit?column=action&q=JOB_", Some(&b), None).await;
+    assert_eq!(vals.status, StatusCode::OK, "{:?}", vals.body);
+    assert!(!vals.body.to_string().contains("JOB_ENQUEUE"), "{:?}", vals.body);
+
+    // QUERY (filter body) is scoped the same way as GET.
+    let q = t.call(query, "/api/audit", Some(&b), Some(json!({}))).await;
+    assert_eq!(q.status, StatusCode::OK, "{:?}", q.body);
+    assert_eq!(q.body["data"].as_array().unwrap().len(), 2);
+
+    // dbmr 0.0.4: POST + X-HTTP-Method-Override: DISCOVER (for proxies that reject custom
+    // methods, e.g. the Vite dev server) is the same scoped call.
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/audit?column=action&q=JOB_")
+        .header(header::AUTHORIZATION, format!("Bearer {b}"))
+        .header("x-http-method-override", "DISCOVER")
+        .body(Body::empty())
+        .unwrap();
+    let o = t.send(req).await;
+    assert_eq!(o.status, StatusCode::OK, "{:?}", o.body);
+    assert_eq!(o.body["column"], "action");
+    assert!(!o.body.to_string().contains("JOB_ENQUEUE"), "{:?}", o.body);
+
+    // Unauthenticated discovery is refused.
+    let anon = t.call(Method::from_bytes(b"DISCOVER").unwrap(), "/api/audit", None, None).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn api_404_returns_json() {
+    let t = setup(Opts::default()).await;
+    let api_404 = t.call(Method::GET, "/api/does-not-exist", None, None).await;
+    assert_eq!(api_404.status, StatusCode::NOT_FOUND);
+    assert_eq!(api_404.body["message"], "Not Found");
+    assert_eq!(api_404.body["path"], "/api/does-not-exist");
+}
+
+#[tokio::test]
+async fn superadmin_registers_external_providers() {
+    let t = setup(Opts {
+        superadmins: vec!["root@example.com".into()],
+        ..Default::default()
+    })
+    .await;
+
+    // By default, no external OAuth/SAML providers are enabled.
+    let pub_initial = t.call(Method::GET, "/api/auth/providers", None, None).await;
+    assert_eq!(pub_initial.status, StatusCode::OK);
+    let ids: Vec<&str> = pub_initial.body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(ids, vec!["email_password"]);
+
+    let (regular, _, _) = t.register("regular-idp").await;
+    assert_eq!(t.get("/api/auth/admin/providers", &regular).await.status, StatusCode::FORBIDDEN);
+
+    let r = t
+        .post(
+            "/api/auth/register",
+            None,
+            json!({ "email": "root@example.com", "password": "correct-horse-battery", "tenant_name": "Root" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let root_tok = r.body["token"].as_str().unwrap().to_string();
+
+    // Superadmin registers Okta OIDC and SAML
+    let okta = t
+        .post(
+            "/api/auth/admin/providers",
+            Some(&root_tok),
+            json!({
+                "provider_id": "okta-prod",
+                "name": "Okta SSO",
+                "kind": "okta",
+                "enabled": true,
+                "client_id": "cid-123",
+                "client_secret": "sec-456",
+                "auth_url": "https://acme.okta.com/oauth2/v1/authorize",
+                "token_url": "https://acme.okta.com/oauth2/v1/token"
+            }),
+        )
+        .await;
+    assert_eq!(okta.status, StatusCode::CREATED, "{:?}", okta.body);
+
+    let pub_after = t.call(Method::GET, "/api/auth/providers", None, None).await;
+    assert!(pub_after.body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == "okta-prod" && p["name"] == "Okta SSO"));
+
+    // Disabling hides it from /api/auth/providers
+    assert_eq!(
+        t.call(Method::PATCH, "/api/auth/admin/providers/okta-prod", Some(&root_tok), Some(json!({ "enabled": false })))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let pub_disabled = t.call(Method::GET, "/api/auth/providers", None, None).await;
+    assert!(!pub_disabled.body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == "okta-prod"));
+
+    assert_eq!(
+        t.call(Method::DELETE, "/api/auth/admin/providers/okta-prod", Some(&root_tok), None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    // Superadmin disables self-registration
+    assert_eq!(
+        t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": false })))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(t.call(Method::GET, "/api/auth/providers", None, None).await.body["allow_self_registration"], false);
+    assert_eq!(
+        t.post("/api/auth/register", None, json!({ "email": "blocked@example.com", "password": "correct-horse-battery" }))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
 }

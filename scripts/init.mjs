@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-import { existsSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { existsSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 const root = process.cwd();
 const rawName = process.argv[2] || basename(root);
 const slug = rawName
@@ -64,7 +67,30 @@ if (existsSync(resolve(root, '.git')) && existsSync(resolve(root, '.githooks')))
   }
 }
 
-// 4. Install JS dependencies (prefer pnpm if available, fallback to npm)
+// 4. Generate initial migration if migrations/up has no .sql files yet
+const upDir = resolve(root, 'migrations/up');
+const downDir = resolve(root, 'migrations/down');
+const hasMigrations =
+  existsSync(upDir) && readdirSync(upDir).some((f) => f.endsWith('.sql'));
+
+if (!hasMigrations) {
+  const upTemplatePath = resolve(__dirname, 'templates/initial_up.sql');
+  const downTemplatePath = resolve(__dirname, 'templates/initial_down.sql');
+  if (existsSync(upTemplatePath) && existsSync(downTemplatePath)) {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const timestamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+    const filename = `${timestamp}_create_initial_schema.sql`;
+
+    mkdirSync(upDir, { recursive: true });
+    mkdirSync(downDir, { recursive: true });
+    copyFileSync(upTemplatePath, resolve(upDir, filename));
+    copyFileSync(downTemplatePath, resolve(downDir, filename));
+    console.log(`Created initial migration: migrations/up/${filename} & migrations/down/${filename}`);
+  }
+}
+
+// 5. Install JS dependencies (prefer pnpm if available, fallback to npm)
 const pm = hasCommand('pnpm') ? 'pnpm' : 'npm';
 run(`${pm} install`, root);
 run(`${pm} install`, resolve(root, 'frontend'));

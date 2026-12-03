@@ -23,18 +23,20 @@ This repository adopts the official **Antigravity Custom Agents** specification 
 Specialized personas configured with YAML frontmatter supporting **Execution Symmetry** (`mainAgent: true` and `subagent: true`):
 
 - [`fullstack-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), persistence dual-mode, and deployment.
-- [`grill-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/grill-agent.md): Requirements discovery and interrogation specialist. Produces `.spec/brd.md` and user stories following Good/Bad/Default criteria.
-- [`plan-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/plan-agent.md): Architecture, RFC, data modeling, and DAG task breakdown specialist. Establishes dependencies and seals `.spec/plan-lock.json`.
-- [`build-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/build-agent.md): Test-driven implementation specialist. Enforces >95% test coverage, in-memory tmpfs Postgres integration tests, and pre-push hook validation.
 
 ### B. Agent Skills ([`.agents/skills/`](file:///C:/Workspace/eForge/sprr/.agents/skills))
 On-demand procedural workflows and reference manuals progressively disclosed to agents:
 
 - [`dbmr`](file:///C:/Workspace/eForge/sprr/.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
 - [`svelte-multistyle-ui`](file:///C:/Workspace/eForge/sprr/.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 13 visual styles, 10 color themes, component props, and YAML generator CLI.
+- [`ux-design`](file:///C:/Workspace/eForge/sprr/.agents/skills/ux-design/SKILL.md): SaaS UX/UI principles — single-outcome pages, Material Symbols icons (no emojis), minimal required inputs, and multi-step `<Stepper>` workflows.
 - [`grill`](file:///C:/Workspace/eForge/sprr/.agents/skills/grill/SKILL.md): Runbook for interrogating requirements, uncovering implicit assumptions, and probing edge cases.
 - [`plan`](file:///C:/Workspace/eForge/sprr/.agents/skills/plan/SKILL.md): Runbook for architectural decomposition, RFCs, and dependency-ordered task breakdown.
 - [`build`](file:///C:/Workspace/eForge/sprr/.agents/skills/build/SKILL.md): Runbook for test-driven code synthesis, error handling, and verification.
+- [`adversarial-review`](file:///C:/Workspace/eForge/sprr/.agents/skills/adversarial-review/SKILL.md): Independent adversarial review checklist runnable via Claude, Codex, AGY, OpenCode, Pi, etc.
+- [`devops`](file:///C:/Workspace/eForge/sprr/.agents/skills/devops/SKILL.md): Runbook for Docker Compose, CI/CD, production config, backups/migrations, health probes, and observability.
+- [`gh-cli`](file:///C:/Workspace/eForge/sprr/.agents/skills/gh-cli/SKILL.md): GitHub CLI (`gh`) guide for issues, PRs, CI workflow logs, releases, and secrets.
+- [`token-efficiency`](file:///C:/Workspace/eForge/sprr/.agents/skills/token-efficiency/SKILL.md): Token-saving practices using RTK (`rtk`), CodeGraph/targeted search, and Ponytail (YAGNI/minimal diffs).
 
 ---
 
@@ -48,36 +50,34 @@ sprr/
 │   ├── agents/                    # Antigravity Custom Agents (fullstack, grill, plan, build)
 │   └── skills/                    # Antigravity On-Demand Skills (dbmr, svelte-multistyle-ui, etc.)
 ├── backend/
-│   ├── Cargo.toml                 # Backend dependencies (dbmr, axum, sqlx, redis)
+│   ├── Cargo.toml                 # Backend dependencies (dbmr, axum, sqlx, redis, p256, totp-rs)
 │   ├── src/
-│   │   ├── main.rs                # Axum server, routing & OpenAPI
+│   │   ├── main.rs                # Server entrypoint & graceful shutdown
+│   │   ├── lib.rs                 # App builder, middleware, OpenAPI & worker spawn
 │   │   ├── config.rs              # Env parsing + startup validation (fails fast in production)
+│   │   ├── authz.rs               # DB-backed sessions, API keys, CSRF & RBAC Guard/Scope
+│   │   ├── openapi.rs             # Hand-written OpenAPI paths/schemas merged with dbmr
 │   │   ├── db/                    # DB adapters (SQLite & Postgres) & DDL migrations
-│   │   ├── session/               # Pluggable SessionStore (Memory & Redis) & middleware
-│   │   ├── models/                # dbmr Model declarations (User, Tenant, Item)
-│   │   └── auth/                  # Login, register, me, logout handlers
-│   └── tests/                     # Integration tests (ServiceExt::oneshot)
+│   │   └── modules/               # Feature modules (auth/mfa/passkey/idp, rbac, tenants, items, jobs, outbox, files, audit, api_keys, health)
+│   └── tests/                     # Integration tests (tower::ServiceExt::oneshot)
 ├── frontend/
-│   ├── package.json               # Svelte 5, svelte-multistyle-ui, vite
+│   ├── package.json               # Svelte 5, svelte-multistyle-ui, vite, qrcode
 │   ├── src/
 │   │   ├── main.ts                # App entry
 │   │   ├── App.svelte             # Root shell mounting <Router />
 │   │   ├── routes/                # Client-Side File-Based Routing (SvelteKit convention)
-│   │   │   ├── +layout.svelte     # Root shell layout with navigation, style/theme pickers
-│   │   │   ├── +page.svelte       # Dashboard overview (/)
-│   │   │   ├── items/
-│   │   │   │   └── +page.svelte   # Scoped items CRUD (/items)
-│   │   │   ├── jobs/
-│   │   │   │   └── +page.svelte   # Durable async jobs queue (/jobs)
-│   │   │   ├── audit/
-│   │   │   │   └── +page.svelte   # GxP / ALCOA+ Audit Trail (/audit)
-│   │   │   ├── tenants/
-│   │   │   │   └── +page.svelte   # Multi-tenant workspace switcher (/tenants)
-│   │   │   ├── profile/
-│   │   │   │   └── +page.svelte   # Profile, password change & team invites (/profile)
+│   │   │   ├── +layout.svelte     # Root shell layout, sidebar, auth gate
+│   │   │   ├── +page.svelte       # Public landing page / authenticated dashboard (/)
+│   │   │   ├── login/+page.svelte # Password login, registration, MFA (TOTP / Passkey), SSO (/login)
+│   │   │   ├── items/+page.svelte # Scoped items CRUD via CrudView (/items)
+│   │   │   ├── jobs/+page.svelte  # Durable async jobs queue & cron schedules (/jobs)
+│   │   │   ├── audit/+page.svelte # GxP / ALCOA+ Audit Trail via CrudView (/audit)
+│   │   │   ├── tenants/+page.svelte # Workspaces CrudView: switch, billing, lock/archive (/tenants)
+│   │   │   ├── api-keys/+page.svelte # Role-bound API keys (/api-keys)
+│   │   │   ├── admin/             # Tabbed Members, Invites, Roles (/admin), Role Editor (/admin/roles/[id]), Superadmin SSO (/admin/providers)
+│   │   │   ├── profile/+page.svelte # Password, QR 2FA, Passkey MFA & active sessions (/profile)
 │   │   │   └── +error.svelte      # 404 Not Found error view
-│   │   └── lib/                   # Generated API client (api/), session, i18n, EditStore, router + guards
-│   └── pages/                     # Sample YAML templates for CLI generator
+│   │   └── lib/                   # Typed OpenAPI client (api/), passkey.ts, session, i18n, router + guards
 ├── docker-compose.yml             # Full stack (Postgres + Redis + App)
 └── README.md                      # Human-facing documentation
 ```
@@ -88,7 +88,7 @@ sprr/
 
 ### Unified NPM / PNPM Workspace Commands (Root)
 ```bash
-# Start both backend and frontend concurrently for local dev
+# Start both backend (auto-restarts on .rs/.toml/.sql changes) and frontend concurrently for local dev
 npm run dev
 
 # Start scalable production stack via Docker Compose
@@ -210,3 +210,35 @@ The migration runner ([`backend/src/db/migrations.rs`](file:///C:/Workspace/eFor
 5. **Optimistic Locking**: When updating versioned models, pass the version in the body or via `If-Match` header. Re-fetch on `409 Conflict`.
 6. **New resources go through `npm run gen:crud`** (or copy its output): every tenant table needs a `modules` row, role permissions, and the RBAC `Guard`. Don't delete the `gen:crud` marker comments.
 7. **Styling with `svelte-multistyle-ui`**: Never hardcode colors; use `--t-*` CSS tokens so components respond to user-selected styles and themes.
+
+---
+
+## 7. Background Jobs & Checkpointing (`backend/src/modules/jobs/`)
+
+### How to Add a New Job
+1. Open [`backend/src/modules/jobs/handlers.rs`](file:///C:/Workspace/eForge/sprr/backend/src/modules/jobs/handlers.rs).
+2. Define a `#[derive(Deserialize)]` payload struct (or use `serde_json::Value`).
+3. Write an `async fn my_job(payload: MyPayload, ctx: JobCtx) -> JobOutcome`.
+4. Register it in `registry()`:
+   ```rust
+   JobRegistry::default()
+       .register("my_job", my_job)
+   ```
+   Nothing else needs editing — the enqueue API (`POST /api/jobs`) automatically validates payloads against `JobRegistry::check` and exposes the new type via `GET /api/jobs/types`.
+
+### Stop, Continue, and Crash Recovery (`step_state` Checkpoints)
+Each job row stores a JSON `step_state` column (initialized to `{}` on enqueue), passed into the handler via `ctx.step_state`:
+- **Explicit Pause / Retry (`Wait` / `Retry`) — Resumes from last checkpoint:**
+  - Returning `JobOutcome::Wait { reason, step_state, wait_secs }` sets `status = 'waiting'`, persists `step_state`, and schedules `run_at` without consuming an attempt (can also be resumed early via `POST /api/jobs/{id}/resume`).
+  - Returning `JobOutcome::Retry { error, step_state, delay_secs }` increments `attempts`, persists `step_state`, and schedules exponential backoff (up to `max_attempts`, after which it moves to `'dead'`).
+  - On the next run, the handler reads `ctx.step_state` and skips steps already marked done (see `process_item` in `handlers.rs`).
+- **Mid-Execution Crash (`SIGKILL` / Panic / Power Loss) — Resumes from last *committed* `step_state` (or `0` if none):**
+  - If a worker dies while `status = 'processing'`, `step_state` is only persisted when a `Wait` or `Retry` outcome is written back to the DB.
+  - Once `locked_at` exceeds the worker lease (`120s`), `JobRunner::recover_orphans` resets `status = 'pending'`, `locked_at = NULL`, `locked_by = NULL`.
+  - Another worker claims the job and runs it starting from the **last committed `step_state`** (which is `{}` / step 0 if the crash happened before any `Wait`/`Retry` checkpoint was saved).
+  - **Best practice:** Make each step idempotent and return `JobOutcome::Wait` / `Retry` (or persist progress in your own table) between expensive external side effects.
+
+### Recurring Cron Schedules & Worker Loops
+- **Cron schedules (`job_schedules` table):** Manage per-workspace 5-field cron schedules via `POST /api/jobs/schedules`, `GET /api/jobs/schedules`, `PATCH /api/jobs/schedules/{schedule_id}`, and `DELETE /api/jobs/schedules/{schedule_id}`. Expressions are validated with `croner` and fired once per due slot by `JobRunner::fire_schedules`.
+- **Worker loops (`JobRunner::spawn`):** `build_app` spawns `JOB_WORKERS` (default `2`) Tokio loops polling every `1s` (recovering expired `processing` leases, firing cron schedules, claiming due jobs with `SKIP LOCKED`, and draining the email outbox) until graceful shutdown.
+- **Custom loops:** Use `JobOutcome::Wait` for self-rescheduling job loops, or spawn a `tokio::time::interval` + `shutdown_rx.changed()` loop in `build_app` for non-job system tasks.

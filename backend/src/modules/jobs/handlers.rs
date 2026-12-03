@@ -1,6 +1,5 @@
 //! Job types. To add one: define a payload struct, write an `async fn(Payload, JobCtx)
 //! -> JobOutcome`, and `.register("name", f)` it below. Nothing else needs editing.
-use dbmr::DbValue;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -16,7 +15,6 @@ pub fn registry() -> JobRegistry {
 /// demo (and test) the wait and retry paths.
 #[derive(Deserialize)]
 pub struct ProcessItem {
-    pub item_id: Option<i64>,
     pub title: Option<String>,
     pub wait_secs: Option<i64>,
     pub fail_until_attempt: Option<i64>,
@@ -29,18 +27,9 @@ fn done(state: &Value, step: &str) -> bool {
 async fn process_item(p: ProcessItem, ctx: JobCtx) -> JobOutcome {
     let mut state = ctx.step_state;
     if !done(&state, "validated") {
-        if let Some(id) = p.item_id {
-            let found = ctx
-                .db
-                .query(
-                    "SELECT item_id FROM items WHERE item_id = ? AND tenant_id = ?",
-                    &[DbValue::from(id), DbValue::from(ctx.tenant_id.as_str())],
-                )
-                .await;
-            match found {
-                Ok(rows) if rows.is_empty() => return JobOutcome::Fail(format!("Item {id} not found")),
-                Err(e) => return JobOutcome::Retry { error: e.message().to_string(), step_state: state, delay_secs: None },
-                Ok(_) => {}
+        if let Some(ref title) = p.title {
+            if title.trim().eq_ignore_ascii_case("fail") {
+                return JobOutcome::Fail("Rejected invalid task title".into());
             }
         }
         state["validated"] = json!(true);
@@ -61,5 +50,5 @@ async fn process_item(p: ProcessItem, ctx: JobCtx) -> JobOutcome {
         }
         state["enriched"] = json!(true);
     }
-    JobOutcome::Completed(json!({ "status": "processed", "item_id": p.item_id, "title": p.title, "steps": state }))
+    JobOutcome::Completed(json!({ "status": "processed", "title": p.title, "steps": state }))
 }

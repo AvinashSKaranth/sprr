@@ -1,12 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type AuthProviderInfo } from '../api';
+  import { isPasskeySupported, verifyPasskeyMfa } from '../passkey';
   import { t } from '../i18n.svelte';
   import { session } from '../session.svelte';
-  import { Card, Alert } from 'svelte-multistyle-ui';
+  import { Card, Alert, iconClass } from 'svelte-multistyle-ui';
+
+  let { initialMode = 'login' }: { initialMode?: 'login' | 'register' } = $props();
 
   let mode = $state<'login' | 'register' | 'magic' | 'mfa' | 'forgot'>('login');
+  $effect(() => {
+    mode = initialMode;
+  });
   let mfaToken = $state('');
+  let mfaMethods = $state<string[]>(['totp']);
   let mfaCode = $state('');
   let email = $state('');
   let password = $state('');
@@ -17,6 +24,7 @@
   let infoMsg = $state('');
   let isSubmitting = $state(false);
   let providers = $state<AuthProviderInfo[]>([]);
+  let allowSelfRegistration = $state(true);
 
   const oauthProviders = $derived(providers.filter((p) => p.kind === 'oauth'));
   const magicEnabled = $derived(providers.some((p) => p.id === 'email_magic'));
@@ -25,6 +33,10 @@
     try {
       const res = await api.getAuthProviders();
       providers = res.providers;
+      allowSelfRegistration = res.allow_self_registration ?? true;
+      if (!allowSelfRegistration && mode === 'register') {
+        mode = 'login';
+      }
     } catch {
       providers = [{ id: 'email_password', name: 'Email & Password', kind: 'password' }];
     }
@@ -41,6 +53,7 @@
         const res = await api.login(email, password);
         if (res.mfa_required && res.mfa_token) {
           mfaToken = res.mfa_token;
+          mfaMethods = res.mfa_methods ?? ['totp'];
           mode = 'mfa';
         } else if (res.user) {
           session.setUser(res.user);
@@ -66,6 +79,20 @@
       isSubmitting = false;
     }
   }
+
+  async function handlePasskeyMfa() {
+    errorMsg = '';
+    infoMsg = '';
+    isSubmitting = true;
+    try {
+      const res = await verifyPasskeyMfa(mfaToken);
+      session.setUser(res.user);
+    } catch (err: any) {
+      errorMsg = err.message || 'Passkey verification failed.';
+    } finally {
+      isSubmitting = false;
+    }
+  }
 </script>
 
 <div class="auth-container">
@@ -80,14 +107,16 @@
         >
           {t('auth.signIn')}
         </button>
-        <button
-          type="button"
-          class="tab-btn"
-          class:active={mode === 'register'}
-          onclick={() => { mode = 'register'; errorMsg = ''; infoMsg = ''; }}
-        >
-          {t('auth.register')}
-        </button>
+        {#if allowSelfRegistration}
+          <button
+            type="button"
+            class="tab-btn"
+            class:active={mode === 'register'}
+            onclick={() => { mode = 'register'; errorMsg = ''; infoMsg = ''; }}
+          >
+            {t('auth.register')}
+          </button>
+        {/if}
         {#if magicEnabled}
           <button
             type="button"
@@ -118,10 +147,14 @@
 
       <form onsubmit={handleSubmit} class="auth-form">
         {#if mode === 'mfa'}
-          <div class="form-group">
-            <label for="auth-mfa">{t('auth.mfaCode')}</label>
-            <input id="auth-mfa" type="text" inputmode="numeric" autocomplete="one-time-code" required class="native-input" bind:value={mfaCode} />
-          </div>
+          {#if mfaMethods.includes('totp')}
+            <div class="form-group">
+              <label for="auth-mfa">{t('auth.mfaCode')}</label>
+              <input id="auth-mfa" type="text" inputmode="numeric" autocomplete="one-time-code" required class="native-input" bind:value={mfaCode} />
+            </div>
+          {:else}
+            <p class="mfa-hint">Verify your identity with your registered passkey to complete sign-in.</p>
+          {/if}
         {:else}
         <div class="form-group">
           <label for="auth-email">Email Address</label>
@@ -176,24 +209,32 @@
           </div>
         {/if}
 
-        <div style="margin-top: 1.5rem;">
-          <button type="submit" class="submit-btn" disabled={isSubmitting}>
-            {#if isSubmitting}
-              Processing...
-            {:else if mode === 'login' || mode === 'mfa'}
-              {t('auth.signIn')}
-            {:else if mode === 'forgot'}
-              {t('auth.sendReset')}
-            {:else if mode === 'register'}
-              Register Workspace
-            {:else if magicSent}
-              Verify Code &amp; Sign In
-            {:else}
-              Send Sign-In Code
-            {/if}
-          </button>
-        </div>
+        {#if !(mode === 'mfa' && !mfaMethods.includes('totp'))}
+          <div style="margin-top: 1.5rem;">
+            <button type="submit" class="submit-btn" disabled={isSubmitting}>
+              {#if isSubmitting}
+                Processing...
+              {:else if mode === 'login' || mode === 'mfa'}
+                {t('auth.signIn')}
+              {:else if mode === 'forgot'}
+                {t('auth.sendReset')}
+              {:else if mode === 'register'}
+                Register Workspace
+              {:else if magicSent}
+                Verify Code &amp; Sign In
+              {:else}
+                Send Sign-In Code
+              {/if}
+            </button>
+          </div>
+        {/if}
       </form>
+      {#if mode === 'mfa' && mfaMethods.includes('passkey') && isPasskeySupported()}
+        <button type="button" class="passkey-btn" disabled={isSubmitting} onclick={handlePasskeyMfa}>
+          <i class={iconClass} aria-hidden="true">passkey</i>
+          <span>Verify with Passkey</span>
+        </button>
+      {/if}
       {#if mode === 'login'}
         <button type="button" class="link-btn" onclick={() => { mode = 'forgot'; errorMsg = ''; infoMsg = ''; }}>{t('auth.forgot')}</button>
       {/if}
@@ -213,6 +254,21 @@
 </div>
 
 <style>
+  .passkey-btn {
+    width: 100%;
+    margin-top: 0.65rem;
+    padding: 0.65rem 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--t-border);
+    background: var(--t-card-surface);
+    color: var(--t-text);
+    font-weight: 600;
+    font-size: 0.92rem;
+    cursor: pointer;
+  }
+  .passkey-btn:hover {
+    border-color: var(--t-primary);
+  }
   .link-btn {
     background: none;
     border: none;
@@ -278,7 +334,7 @@
     border-radius: var(--t-btn-radius, 6px);
     border: none;
     background: var(--t-primary, #0066cc);
-    color: #fff;
+    color: var(--t-text-on-primary, #ffffff);
     font-size: 1rem;
     font-weight: 600;
     cursor: pointer;
@@ -292,7 +348,7 @@
     align-items: center;
     text-align: center;
     margin: 1.25rem 0 0.85rem;
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
     font-size: 0.8rem;
   }
   .oauth-divider::before,
@@ -316,8 +372,8 @@
     padding: 0.55rem 0.75rem;
     border-radius: var(--t-btn-radius, 6px);
     border: 1px solid var(--t-border, #cbd5e1);
-    background: var(--t-background, #f8fafc);
-    color: var(--t-foreground, #0f172a);
+    background: var(--t-surface-bg, #f8fafc);
+    color: var(--t-text, #0f172a);
     text-decoration: none;
     font-size: 0.875rem;
     font-weight: 600;

@@ -40,7 +40,7 @@
     padding: 0.75rem 1rem;
     border-radius: var(--t-radius, 8px);
     background-color: var(--t-surface, #ffffff);
-    color: var(--t-foreground, #0f172a);
+    color: var(--t-text, #0f172a);
     border: 1px solid var(--t-border, #e2e8f0);
     border-left: 4px solid var(--t-primary, #2563eb);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
@@ -52,7 +52,7 @@
   }
 
   .toast-danger {
-    border-left-color: var(--t-danger, #dc2626);
+    border-left-color: var(--t-error, #dc2626);
   }
 
   .toast-warning {
@@ -67,7 +67,7 @@
   .toast-close {
     background: transparent;
     border: none;
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
     font-size: 1.15rem;
     cursor: pointer;
     padding: 0 0.2rem;

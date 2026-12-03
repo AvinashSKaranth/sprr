@@ -84,9 +84,9 @@ CREATE INDEX IF NOT EXISTS idx_${name}_tenant ON ${name}(tenant_id);
 INSERT INTO modules (module_key, name, description, owner_column, sort_order, business)
 VALUES ('${name}', '${title}', '${title} records', 'created_by', 100, true);
 
--- Existing roles get the same access to ${name} as they have to items.
+-- Existing roles get the same access to ${name} as they have to jobs.
 INSERT INTO role_permissions (role_id, module_key, ${perms})
-SELECT role_id, '${name}', ${perms} FROM role_permissions WHERE module_key = 'items';
+SELECT role_id, '${name}', ${perms} FROM role_permissions WHERE module_key = 'jobs';
 `,
 );
 write(
@@ -179,8 +179,8 @@ write(
 insertAt('frontend/src/lib/router/index.svelte.ts', '  // gen:crud access', `  '/${name}': ['${name}', 'read'],`);
 insertAt(
   'frontend/src/routes/+layout.svelte',
-  '        <!-- gen:crud nav -->',
-  `        {#if session.can('${name}')}<a href="/${name}" class:active={page.path.startsWith('/${name}')}>${title}</a>{/if}`,
+  '    // gen:crud nav',
+  `    { href: '/${name}', icon: 'table_rows', label: '${title}', show: session.can('${name}') },`,
 );
 
 console.log(`\n✔ Generated '${name}'. Next:\n  npm run gen:api     # refresh OpenAPI snapshot + typed client\n  npm run dev         # migrations apply on startup; open /${name}`);

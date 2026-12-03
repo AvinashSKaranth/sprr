@@ -2,7 +2,7 @@
 
 Source: `src/lib/components/CommandPalette.svelte` · styles: `commandpalette-styles.css`
 
-Cmd/Ctrl+K command palette. Uses the `portal` action internally; auto-listens for the global Cmd/Ctrl+K shortcut.
+Cmd/Ctrl+K command palette. Uses the `portal` and `dialog` actions internally (focus trap, scroll lock); auto-listens for the global Cmd/Ctrl+K shortcut. Escape clears the search first, then closes.
 
 ## Props
 

@@ -62,6 +62,26 @@ pub async fn recent_count(db: &Db, purpose: &str, email: &str) -> ApiResult<i64>
     Ok(rows.first().and_then(|r| get_i64(r, "n")).unwrap_or(0))
 }
 
+/// Reads a live, unused token without consuming it.
+pub async fn peek(db: &Db, purpose: &str, raw: &str) -> ApiResult<Option<RowMap>> {
+    let rows = db
+        .query(
+            &format!(
+                "SELECT auth_token_id, user_id, email, data FROM auth_tokens \
+                 WHERE purpose = ? AND token_hash = ? AND used_at IS NULL AND expires_at > {} AND attempts < ?",
+                db.ts()
+            ),
+            &[
+                DbValue::from(purpose),
+                DbValue::from(sha256_hex(raw)),
+                DbValue::from(ts(now())),
+                DbValue::from(MAX_ATTEMPTS),
+            ],
+        )
+        .await?;
+    Ok(rows.into_iter().next())
+}
+
 /// Atomically marks the token used; returns its row once, never twice.
 pub async fn consume(db: &Db, purpose: &str, raw: &str) -> ApiResult<Option<RowMap>> {
     let t = ts(now());

@@ -15,7 +15,7 @@ initMultistyleUI({ style, theme, mode });
 | `theme` | string | `"default"` | global default color theme |
 | `mode` | string | `"system"` | color mode: `"system"` (follow OS), `"light"`, or `"dark"` |
 
-Call once near the root of the app (e.g. `+layout.svelte`, root `App.svelte`). It mutates a shared reactive `defaults = $state({ style, theme, mode, systemDark })` object. **Mutate properties, don't reassign** — components react to property changes.
+Call once near the root of the app (e.g. `+layout.svelte`, root `App.svelte`). In the browser it updates the shared reactive `defaults = $state({ style, theme, mode, systemDark })` object, which every component reads — so a later call, or `defaults.theme = "ocean"`, restyles the whole app. During SSR each request gets its own config object, so requests never share state. **Mutate properties, don't reassign.**
 
 Per-component `style` / `theme` props always override the global default.
 
@@ -27,6 +27,8 @@ The reactive `$state` object backing the globals. Importable for advanced use:
 import { defaults } from 'svelte-multistyle-ui';
 // defaults.style, defaults.theme, defaults.mode, defaults.systemDark
 ```
+
+`getMultistyleDefaults()` is also exported: call it during component init to get the config object the library components use (handy for your own style-aware components).
 
 `systemDark` reads `matchMedia('(prefers-color-scheme: dark)')` live and updates when the OS preference changes, so `"system"` mode can resolve at runtime.
 
@@ -40,7 +42,7 @@ The icon font class used by `Button`, `IconButton`, `Input` (`iconStart`/`iconEn
 
 ## Dark/light mode
 
-`mode` only sets `defaults.mode`; the actual `dark`/`light` class on `<html>` is what flips colors. Two common patterns:
+`initMultistyleUI` applies the `dark`/`light` class to `<html>` for you and, in `mode: "system"`, re-applies it when the OS preference changes. Calling it again later (event handler, effect) switches style, theme and mode at runtime. If you never call `initMultistyleUI`, set the class yourself; two common patterns:
 
 **Follow OS (mode: "system"):**
 ```svelte

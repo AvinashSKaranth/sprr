@@ -91,7 +91,7 @@
   }
   .not-found-container h2 {
     font-size: 2rem;
-    color: var(--t-danger, #ef4444);
+    color: var(--t-error, #ef4444);
     margin-bottom: 1rem;
   }
   .not-found-container p {
@@ -102,7 +102,7 @@
     background: rgba(0, 0, 0, 0.3);
     padding: 0.2rem 0.5rem;
     border-radius: 4px;
-    color: var(--t-accent, #38bdf8);
+    color: var(--t-secondary, #38bdf8);
   }
   .return-link {
     display: inline-block;

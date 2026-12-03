@@ -6,7 +6,7 @@ use axum::{
     extract::{Extension, Path, Query as AxumQuery, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Form, Json, Router,
 };
 use chrono::Duration;
@@ -15,7 +15,9 @@ use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub mod idp;
 pub mod mfa;
+pub mod passkey;
 pub mod password;
 pub mod providers;
 pub mod tokens;
@@ -60,6 +62,9 @@ pub struct AuthState {
 pub fn auth_router(state: AuthState) -> Router {
     Router::new()
         .route("/providers", get(providers_handler))
+        .route("/admin/providers", get(idp::admin_list_providers).post(idp::admin_upsert_provider))
+        .route("/admin/providers/{provider_id}", patch(idp::admin_toggle_provider).delete(idp::admin_delete_provider))
+        .route("/admin/settings", get(idp::admin_get_settings).patch(idp::admin_update_settings))
         .route("/register", post(register))
         .route("/login", post(login))
         .route("/mfa/verify", post(mfa_verify))
@@ -77,6 +82,12 @@ pub fn auth_router(state: AuthState) -> Router {
         .route("/mfa/enable", post(mfa_enable))
         .route("/mfa/disable", post(mfa_disable))
         .route("/mfa/recovery-codes", post(mfa_regenerate))
+        .route("/passkeys", get(passkey::list_passkeys))
+        .route("/passkeys/{passkey_id}", delete(passkey::delete_passkey))
+        .route("/passkeys/register/start", post(passkey::register_start))
+        .route("/passkeys/register/finish", post(passkey::register_finish))
+        .route("/mfa/passkey/start", post(passkey::mfa_start))
+        .route("/mfa/passkey/finish", post(passkey::mfa_finish))
         .route("/invites/accept", post(accept_invite))
         .route("/email/magic-link", post(request_magic))
         .route("/email/verify", post(verify_magic_code).get(verify_magic_link))
@@ -267,10 +278,10 @@ fn session_response(st: &AuthState, status: StatusCode, s: Started) -> Response 
 
 enum LoginOutcome {
     Session(Started),
-    Mfa(String),
+    Mfa { token: String, methods: Vec<&'static str> },
 }
 
-/// Either opens a session or, when TOTP is on, issues a 5-minute MFA challenge.
+/// Either opens a session or, when TOTP or Passkey MFA is on, issues a 5-minute MFA challenge.
 async fn complete_login(
     st: &AuthState,
     user: &RowMap,
@@ -279,7 +290,20 @@ async fn complete_login(
     method: &str,
 ) -> ApiResult<LoginOutcome> {
     let user_id = get_i64(user, "user_id").unwrap_or_default();
-    if get_str(user, "totp_enabled_at").is_some() {
+    let totp_on = get_str(user, "totp_enabled_at").is_some();
+    let has_passkeys = !st
+        .db
+        .query("SELECT 1 AS x FROM passkeys WHERE user_id = ? LIMIT 1", &[DbValue::from(user_id)])
+        .await?
+        .is_empty();
+    if totp_on || has_passkeys {
+        let mut methods = Vec::new();
+        if totp_on {
+            methods.push("totp");
+        }
+        if has_passkeys {
+            methods.push("passkey");
+        }
         let raw = random_token(32);
         tokens::issue(
             &st.db,
@@ -291,7 +315,7 @@ async fn complete_login(
             &raw,
         )
         .await?;
-        return Ok(LoginOutcome::Mfa(raw));
+        return Ok(LoginOutcome::Mfa { token: raw, methods });
     }
     Ok(LoginOutcome::Session(
         open_session(st, user_id, preferred_tenant, headers, method).await?,
@@ -301,7 +325,9 @@ async fn complete_login(
 fn login_json(st: &AuthState, o: LoginOutcome) -> Response {
     match o {
         LoginOutcome::Session(s) => session_response(st, StatusCode::OK, s),
-        LoginOutcome::Mfa(t) => Json(json!({ "mfa_required": true, "mfa_token": t })).into_response(),
+        LoginOutcome::Mfa { token, methods } => {
+            Json(json!({ "mfa_required": true, "mfa_token": token, "mfa_methods": methods })).into_response()
+        }
     }
 }
 
@@ -310,7 +336,7 @@ fn login_redirect(st: &AuthState, o: LoginOutcome) -> Response {
         LoginOutcome::Session(s) => {
             (cookie_headers(st.is_development, Some(&s)), Redirect::to("/")).into_response()
         }
-        LoginOutcome::Mfa(t) => Redirect::to(&format!("/login?mfa_token={t}")).into_response(),
+        LoginOutcome::Mfa { token, .. } => Redirect::to(&format!("/login?mfa_token={token}")).into_response(),
     }
 }
 
@@ -336,8 +362,18 @@ async fn revoke_sessions(db: &Db, user_id: i64, except: Option<&str>) -> ApiResu
 // Password login, registration, me, logout
 // ---------------------------------------------------------------------------
 
-async fn providers_handler(State(st): State<AuthState>) -> impl IntoResponse {
-    Json(json!({ "providers": st.providers.enabled_providers() }))
+async fn providers_handler(State(st): State<AuthState>) -> ApiResult<impl IntoResponse> {
+    let mut providers = st.providers.enabled_providers();
+    for p in idp::list_public_providers(&st).await? {
+        if !providers.iter().any(|existing| existing.id == p.id) {
+            providers.push(p);
+        }
+    }
+    let allow_self_registration = idp::is_self_registration_allowed(&st.db).await?;
+    Ok(Json(json!({
+        "providers": providers,
+        "allow_self_registration": allow_self_registration,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -354,6 +390,9 @@ async fn register(
 ) -> ApiResult<Response> {
     if !st.providers.email_password_enabled {
         return Err(forbidden("Email/password sign-up is disabled."));
+    }
+    if !idp::is_self_registration_allowed(&st.db).await? {
+        return Err(forbidden("Workspace self-registration is disabled by the administrator."));
     }
     let email = normalize_email(&body.email);
     if !valid_email(&email) {
@@ -808,22 +847,40 @@ async fn issue_recovery_codes(st: &AuthState, user_id: i64, enable: bool) -> Api
     Ok(codes)
 }
 
+#[derive(Deserialize)]
+struct MfaEnablePayload {
+    code: String,
+    name: Option<String>,
+}
+
 async fn mfa_enable(
     State(st): State<AuthState>,
     p: Option<Extension<Principal>>,
-    Json(body): Json<CodePayload>,
+    Json(body): Json<MfaEnablePayload>,
 ) -> ApiResult<impl IntoResponse> {
     let p = session_principal(p)?;
     if p.mfa_enabled {
         return Err(conflict("Two-factor authentication is already enabled."));
     }
+    let name = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Authenticator App")
+        .chars()
+        .take(80)
+        .collect::<String>();
     let user = user_by_id(&st.db, p.user_id).await?;
     let sealed = get_str(&user, "totp_secret").ok_or_else(|| bad_request("Call /mfa/setup first."))?;
     if !mfa::check(&st.secrets.open(&sealed)?, &p.email, &body.code) {
         return Err(bad_request("Invalid authentication code."));
     }
+    st.db
+        .query("UPDATE users SET totp_name = ? WHERE user_id = ?", &[DbValue::from(name.as_str()), DbValue::from(p.user_id)])
+        .await?;
     let codes = issue_recovery_codes(&st, p.user_id, true).await?;
-    audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_ENABLE", json!({})).await;
+    audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_ENABLE", json!({ "name": name })).await;
     Ok(Json(json!({ "message": "Two-factor authentication enabled.", "recovery_codes": codes })))
 }
 
@@ -847,7 +904,7 @@ async fn mfa_disable(
     }
     st.db
         .query(
-            "UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_recovery_codes = NULL WHERE user_id = ?",
+            "UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_name = NULL, totp_recovery_codes = NULL WHERE user_id = ?",
             &[DbValue::from(p.user_id)],
         )
         .await?;
@@ -1110,14 +1167,22 @@ async fn oauth_start(
     AxumQuery(q): AxumQuery<OAuthStartQuery>,
 ) -> ApiResult<Response> {
     let provider = provider.to_lowercase();
-    let cfg = st
-        .providers
-        .oauth
-        .get(&provider)
-        .ok_or_else(|| not_found(format!("OAuth provider '{provider}' is not enabled.")))?;
     let state = random_token(24);
+    let url = if let Some(cfg) = st.providers.oauth.get(&provider) {
+        build_oauth_authorize_url(cfg, &state)
+    } else if let Some(dbp) = idp::find_db_provider(&st, &provider).await? {
+        if let Some(sso_url) = dbp.saml_sso_url {
+            let sep = if sso_url.contains('?') { '&' } else { '?' };
+            format!("{sso_url}{sep}RelayState={}", urlencoding::encode(&state))
+        } else if let Some(ref cfg) = dbp.oauth {
+            build_oauth_authorize_url(cfg, &state)
+        } else {
+            return Err(not_found(format!("OAuth provider '{provider}' is not enabled.")));
+        }
+    } else {
+        return Err(not_found(format!("OAuth provider '{provider}' is not enabled.")));
+    };
     tokens::issue(&st.db, tokens::OAUTH_STATE, None, None, Some(json!({ "provider": provider })), Duration::minutes(10), &state).await?;
-    let url = build_oauth_authorize_url(cfg, &state);
     Ok(if q.mode.as_deref() == Some("json") {
         Json(json!({ "url": url })).into_response()
     } else {
@@ -1162,12 +1227,14 @@ async fn finish_oauth(
     if tokens::data(&t)["provider"].as_str() != Some(provider.as_str()) {
         return Err(unauthorized("Invalid or expired OAuth state."));
     }
-    let cfg = st
-        .providers
-        .oauth
-        .get(&provider)
-        .ok_or_else(|| not_found("OAuth provider is not enabled."))?;
-    let (email, _) = exchange_oauth_code_for_email(cfg, &code)
+    let cfg = match st.providers.oauth.get(&provider).cloned() {
+        Some(c) => c,
+        None => idp::find_db_provider(st, &provider)
+            .await?
+            .and_then(|d| d.oauth)
+            .ok_or_else(|| not_found("OAuth provider is not enabled."))?,
+    };
+    let (email, _) = exchange_oauth_code_for_email(&cfg, &code)
         .await
         .map_err(|e| err(StatusCode::BAD_GATEWAY, e))?;
     let user = find_or_provision(st, &normalize_email(&email)).await?;

@@ -107,6 +107,9 @@ impl Default for RateLimiter {
 pub struct RateLimitConfig {
     pub limiter: RateLimiter,
     pub trusted_proxy: bool,
+    /// Only count non-GET requests (credential attempts), so session reads like
+    /// `/api/auth/me` on every page load never lock a user out.
+    pub writes_only: bool,
 }
 
 fn extract_client_ip(req: &Request, trusted_proxy: bool) -> String {
@@ -136,6 +139,9 @@ pub async fn rate_limit_middleware(
     req: Request,
     next: Next,
 ) -> Response {
+    if cfg.writes_only && req.method() == axum::http::Method::GET {
+        return next.run(req).await;
+    }
     let client_key = extract_client_ip(&req, cfg.trusted_proxy);
 
     if !cfg.limiter.check_and_record(&client_key).await {

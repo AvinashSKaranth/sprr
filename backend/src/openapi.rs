@@ -70,7 +70,7 @@ fn path_params(path: &str) -> Value {
         .split('/')
         .filter_map(|seg| seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
         .map(|name| {
-            let schema = if name.ends_with("_id") && name != "session_id" && name != "tenant_id" { i() } else { s() };
+            let schema = if name.ends_with("_id") && !matches!(name, "session_id" | "tenant_id" | "provider_id") { i() } else { s() };
             json!({ "name": name, "in": "path", "required": true, "schema": schema })
         })
         .collect();
@@ -94,6 +94,7 @@ fn schemas() -> Map<String, Value> {
         ("tenant_id", ns()),
         ("is_superadmin", b()),
         ("mfa_enabled", b()),
+        ("totp_name", ns()),
         ("email_verified", b()),
         ("roles", arr(r("RoleRef"))),
         ("permissions", map(r("Perm"))),
@@ -109,9 +110,32 @@ fn schemas() -> Map<String, Value> {
         ("Session", obj(&[("token", s()), ("csrf_token", s()), ("user", r("User"))])),
         (
             "LoginResult",
-            obj2(&[], &[("token", s()), ("csrf_token", s()), ("user", r("User")), ("mfa_required", b()), ("mfa_token", s())]),
+            obj2(&[], &[("token", s()), ("csrf_token", s()), ("user", r("User")), ("mfa_required", b()), ("mfa_token", s()), ("mfa_methods", arr(s()))]),
         ),
         ("Provider", obj(&[("id", s()), ("name", s()), ("kind", s())])),
+        (
+            "AuthProviderRecord",
+            obj(&[
+                ("provider_id", s()),
+                ("name", s()),
+                ("kind", s()),
+                ("enabled", b()),
+                ("client_id", ns()),
+                ("has_secret", b()),
+                ("auth_url", ns()),
+                ("token_url", ns()),
+                ("userinfo_url", ns()),
+                ("scopes", ns()),
+                ("saml_sso_url", ns()),
+                ("saml_entity_id", ns()),
+                ("created_at", ns()),
+                ("updated_at", ns()),
+            ]),
+        ),
+        (
+            "PasskeyInfo",
+            obj(&[("passkey_id", i()), ("name", s()), ("last_used_at", ns()), ("created_at", ns())]),
+        ),
         (
             "SessionInfo",
             obj(&[
@@ -166,7 +190,23 @@ fn schemas() -> Map<String, Value> {
         ),
         (
             "Workspace",
-            obj(&[("tenant_id", s()), ("name", s()), ("status", ns()), ("created_at", ns()), ("current", b()), ("roles", arr(s()))]),
+            obj(&[
+                ("tenant_id", s()),
+                ("name", s()),
+                ("status", ns()),
+                ("billing_name", ns()),
+                ("billing_email", ns()),
+                ("billing_plan", ns()),
+                ("billing_address", ns()),
+                ("tax_id", ns()),
+                ("ui_style", s()),
+                ("ui_theme", s()),
+                ("ui_font", s()),
+                ("created_at", ns()),
+                ("current", b()),
+                ("can_admin", b()),
+                ("roles", arr(s())),
+            ]),
         ),
         (
             "ApiKey",
@@ -210,7 +250,13 @@ type Route = (&'static str, &'static str, &'static str, &'static str, Option<Val
 fn paths() -> Vec<Route> {
     vec![
         // --- auth
-        ("get", "/api/auth/providers", "auth", "Enabled sign-in providers", None, 200, obj(&[("providers", arr(r("Provider")))])),
+        ("get", "/api/auth/providers", "auth", "Enabled sign-in providers & registration setting", None, 200, obj2(&[("providers", arr(r("Provider")))], &[("allow_self_registration", b())])),
+        ("get", "/api/auth/admin/settings", "auth", "Get platform auth settings (superadmin)", None, 200, obj(&[("allow_self_registration", b())])),
+        ("patch", "/api/auth/admin/settings", "auth", "Update platform auth settings (superadmin)", Some(obj(&[("allow_self_registration", b())])), 200, obj(&[("allow_self_registration", b())])),
+        ("get", "/api/auth/admin/providers", "auth", "List configured external identity providers (superadmin)", None, 200, list(r("AuthProviderRecord"))),
+        ("post", "/api/auth/admin/providers", "auth", "Register or update an external identity provider (superadmin)", Some(obj2(&[("provider_id", s()), ("name", s()), ("kind", s())], &[("enabled", b()), ("client_id", s()), ("client_secret", s()), ("auth_url", s()), ("token_url", s()), ("userinfo_url", s()), ("scopes", s()), ("saml_sso_url", s()), ("saml_entity_id", s()), ("saml_cert_pem", s())])), 201, obj(&[("provider_id", s()), ("name", s()), ("kind", s()), ("enabled", b())])),
+        ("patch", "/api/auth/admin/providers/{provider_id}", "auth", "Enable or disable an external identity provider (superadmin)", Some(obj(&[("enabled", b())])), 200, obj(&[("provider_id", s()), ("enabled", b())])),
+        ("delete", "/api/auth/admin/providers/{provider_id}", "auth", "Delete an external identity provider (superadmin)", None, 200, r("Message")),
         ("post", "/api/auth/register", "auth", "Create an account and workspace", Some(obj2(&[("email", s()), ("password", s())], &[("tenant_name", s())])), 201, r("Session")),
         ("post", "/api/auth/login", "auth", "Sign in (may return an MFA challenge)", Some(obj2(&[("email", s()), ("password", s())], &[("tenant_id", s())])), 200, r("LoginResult")),
         ("post", "/api/auth/mfa/verify", "auth", "Complete an MFA challenge", Some(obj(&[("mfa_token", s()), ("code", s())])), 200, r("Session")),
@@ -225,18 +271,28 @@ fn paths() -> Vec<Route> {
         ("post", "/api/auth/sessions/revoke-others", "auth", "Sign out everywhere else", None, 200, r("Message")),
         ("delete", "/api/auth/sessions/{session_id}", "auth", "Revoke one session", None, 200, r("Message")),
         ("post", "/api/auth/mfa/setup", "auth", "Start TOTP enrolment", None, 200, obj(&[("secret", s()), ("otpauth_url", s())])),
-        ("post", "/api/auth/mfa/enable", "auth", "Confirm TOTP enrolment", Some(obj(&[("code", s())])), 200, obj(&[("message", s()), ("recovery_codes", arr(s()))])),
+        ("post", "/api/auth/mfa/enable", "auth", "Confirm TOTP enrolment", Some(obj2(&[("code", s())], &[("name", s())])), 200, obj(&[("message", s()), ("recovery_codes", arr(s()))])),
         ("post", "/api/auth/mfa/disable", "auth", "Turn off TOTP", Some(obj(&[("password", s()), ("code", s())])), 200, r("Message")),
         ("post", "/api/auth/mfa/recovery-codes", "auth", "Regenerate recovery codes", Some(obj(&[("code", s())])), 200, obj(&[("recovery_codes", arr(s()))])),
+        ("get", "/api/auth/passkeys", "auth", "List my passkeys", None, 200, list(r("PasskeyInfo"))),
+        ("delete", "/api/auth/passkeys/{passkey_id}", "auth", "Remove a passkey", None, 200, r("Message")),
+        ("post", "/api/auth/passkeys/register/start", "auth", "Start WebAuthn passkey registration", None, 200, obj(&[("challenge_token", s()), ("publicKey", any())])),
+        ("post", "/api/auth/passkeys/register/finish", "auth", "Finish WebAuthn passkey registration", Some(obj2(&[("challenge_token", s()), ("credential", any())], &[("name", s())])), 201, obj(&[("passkey_id", i()), ("name", s()), ("created_at", ns())])),
+        ("post", "/api/auth/mfa/passkey/start", "auth", "Start Passkey MFA verification", Some(obj(&[("mfa_token", s())])), 200, obj(&[("challenge_token", s()), ("publicKey", any())])),
+        ("post", "/api/auth/mfa/passkey/finish", "auth", "Finish Passkey MFA verification", Some(obj(&[("mfa_token", s()), ("challenge_token", s()), ("credential", any())])), 200, r("Session")),
         ("post", "/api/auth/invites/accept", "auth", "Accept a workspace invite", Some(obj2(&[("token", s())], &[("password", s())])), 200, r("Session")),
         ("post", "/api/auth/email/magic-link", "auth", "Email a sign-in code", Some(obj(&[("email", s())])), 200, obj2(&[("message", s())], &[("dev_code", ns())])),
         ("post", "/api/auth/email/verify", "auth", "Sign in with an emailed code", Some(obj(&[("email", s()), ("code", s())])), 200, r("Session")),
         // --- workspaces
-        ("get", "/api/tenants", "tenants", "Workspaces I belong to", None, 200, list(r("Workspace"))),
+        ("get", "/api/tenants", "tenants", "Workspaces I belong to", None, 200, obj2(&[("data", arr(r("Workspace"))), ("count", i())], &[("total", i())])),
         ("post", "/api/tenants", "tenants", "Create a workspace", Some(obj(&[("name", s())])), 201, obj(&[("tenant_id", s()), ("name", s())])),
         ("post", "/api/tenants/switch", "tenants", "Switch this session's workspace", Some(obj(&[("tenant_id", s())])), 200, obj2(&[("message", s()), ("tenant_id", s())], &[])),
-        ("get", "/api/tenants/current", "tenants", "Current workspace", None, 200, obj(&[("tenant_id", s()), ("name", s()), ("status", ns()), ("created_at", ns())])),
+        ("get", "/api/tenants/current", "tenants", "Current workspace", None, 200, obj(&[("tenant_id", s()), ("name", s()), ("status", ns()), ("billing_name", ns()), ("billing_email", ns()), ("billing_plan", ns()), ("billing_address", ns()), ("tax_id", ns()), ("ui_style", s()), ("ui_theme", s()), ("ui_font", s()), ("created_at", ns())])),
         ("patch", "/api/tenants/current", "tenants", "Rename current workspace", Some(obj(&[("name", s())])), 200, obj(&[("tenant_id", s()), ("name", s())])),
+        ("patch", "/api/tenants/{tenant_id}", "tenants", "Update workspace name, billing & appearance", Some(obj2(&[], &[("name", s()), ("billing_name", s()), ("billing_email", s()), ("billing_plan", s()), ("billing_address", s()), ("tax_id", s()), ("ui_style", s()), ("ui_theme", s()), ("ui_font", s())])), 200, obj(&[("tenant_id", s()), ("name", s()), ("status", ns()), ("billing_name", ns()), ("billing_email", ns()), ("billing_plan", ns()), ("billing_address", ns()), ("tax_id", ns()), ("ui_style", s()), ("ui_theme", s()), ("ui_font", s()), ("created_at", ns())])),
+        ("post", "/api/tenants/{tenant_id}/archive", "tenants", "Archive a workspace", None, 200, obj(&[("tenant_id", s()), ("status", s()), ("message", s())])),
+        ("post", "/api/tenants/{tenant_id}/lock", "tenants", "Lock a workspace", None, 200, obj(&[("tenant_id", s()), ("status", s()), ("message", s())])),
+        ("post", "/api/tenants/{tenant_id}/restore", "tenants", "Restore a workspace to active", None, 200, obj(&[("tenant_id", s()), ("status", s()), ("message", s())])),
         // --- rbac
         ("get", "/api/rbac/modules", "rbac", "Permission modules", None, 200, obj(&[("data", arr(r("Module")))])),
         ("get", "/api/rbac/roles", "rbac", "Roles in this workspace", None, 200, list(r("Role"))),
@@ -256,8 +312,7 @@ fn paths() -> Vec<Route> {
         ("get", "/api/api-keys", "api-keys", "API keys", None, 200, list(r("ApiKey"))),
         ("post", "/api/api-keys", "api-keys", "Create an API key (shown once)", Some(obj2(&[("name", s()), ("role_id", i())], &[("expires_in_days", i())])), 201, obj(&[("api_key_id", i()), ("name", s()), ("key_prefix", s()), ("role_id", i()), ("expires_at", ns()), ("key", s()), ("message", s())])),
         ("delete", "/api/api-keys/{api_key_id}", "api-keys", "Revoke an API key", None, 200, r("Message")),
-        // --- items / jobs / files extras
-        ("post", "/api/items/{id}/approve", "items", "Approve an item", None, 200, r("items")),
+        // --- jobs / files extras
         ("post", "/api/jobs", "jobs", "Enqueue a job", Some(obj2(&[("job_type", s())], &[("payload", any()), ("max_attempts", i()), ("delay_secs", i())])), 201, r("jobs")),
         ("get", "/api/jobs/types", "jobs", "Registered job types", None, 200, obj(&[("data", arr(s()))])),
         ("post", "/api/jobs/{id}/retry", "jobs", "Retry a dead/cancelled/waiting job", None, 200, r("jobs")),
@@ -283,6 +338,13 @@ pub fn extend(spec: &mut Value) {
         if params.as_array().is_some_and(|a| !a.is_empty()) {
             entry[method]["parameters"] = params;
         }
+    }
+    if let Some(get_tenants) = paths.get_mut("/api/tenants").and_then(|v| v.get_mut("get")) {
+        get_tenants["parameters"] = json!([
+            { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
+            { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer" } },
+            { "name": "offset", "in": "query", "required": false, "schema": { "type": "integer" } },
+        ]);
     }
     // Multipart upload and binary download don't fit the JSON helper.
     paths.entry("/api/files").or_insert_with(|| json!({}))["post"] = json!({

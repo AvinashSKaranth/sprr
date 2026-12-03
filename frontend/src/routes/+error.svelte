@@ -1,60 +1,87 @@
 <script lang="ts">
+  import { iconClass } from 'svelte-multistyle-ui';
   import { page } from '$lib/router/index.svelte';
 </script>
 
 <div class="error-page">
-  <div class="error-code">404</div>
-  <h2>Route Not Found</h2>
-  <p class="error-msg">
-    The path <code>{page.path}</code> could not be located in this application.
-  </p>
-  <a href="/" class="home-btn">&larr; Return to Dashboard</a>
+  <div class="error-card">
+    <i class="{iconClass} error-icon" aria-hidden="true">search_off</i>
+    <div class="error-code">404</div>
+    <h2>Page Not Found</h2>
+    <p class="error-msg">
+      The path <code>{page.path}</code> does not exist in this workspace.
+    </p>
+    <a href="/" class="home-btn">
+      <i class={iconClass} aria-hidden="true">arrow_back</i>
+      <span>Return to Home</span>
+    </a>
+  </div>
 </div>
 
 <style>
   .error-page {
+    display: flex;
+    justify-content: center;
+    padding: 4rem 1rem;
+  }
+
+  .error-card {
     text-align: center;
-    padding: 5rem 1rem;
-    max-width: 500px;
-    margin: 0 auto;
+    max-width: 460px;
+    width: 100%;
+    padding: 2.5rem 2rem;
+    background: var(--t-surface);
+    border: 1px solid var(--t-border);
+    border-radius: var(--t-card-radius, 12px);
+    box-shadow: var(--t-shadow-xs);
   }
 
-  .error-code {
-    font-size: 5rem;
-    font-weight: 900;
-    line-height: 1;
-    color: var(--t-primary, #0284c7);
-    margin-bottom: 1rem;
-  }
-
-  h2 {
-    font-size: 1.75rem;
+  .error-icon {
+    font-size: 2.75rem;
+    color: var(--t-primary);
     margin-bottom: 0.5rem;
   }
 
+  .error-code {
+    font-size: 4.5rem;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--t-primary);
+    margin-bottom: 0.75rem;
+  }
+
+  h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.5rem;
+  }
+
   .error-msg {
-    color: var(--t-foreground-muted, #64748b);
-    margin-bottom: 2rem;
+    color: var(--t-text-hint);
+    margin: 0 0 1.75rem;
+    line-height: 1.5;
   }
 
   code {
-    background: rgba(0, 0, 0, 0.05);
-    padding: 0.2rem 0.4rem;
+    background: var(--t-card-surface);
+    border: 1px solid var(--t-border);
+    padding: 0.15rem 0.4rem;
     border-radius: 4px;
     font-family: monospace;
   }
 
   .home-btn {
-    display: inline-block;
-    background: var(--t-primary, #0284c7);
-    color: #fff;
-    padding: 0.75rem 1.5rem;
-    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: var(--t-primary);
+    color: var(--t-text-on-primary, #ffffff);
+    padding: 0.65rem 1.25rem;
+    border-radius: var(--t-btn-radius, 8px);
     text-decoration: none;
     font-weight: 600;
   }
 
   .home-btn:hover {
-    opacity: 0.9;
+    opacity: 0.92;
   }
 </style>

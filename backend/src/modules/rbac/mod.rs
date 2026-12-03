@@ -73,17 +73,9 @@ fn full(tenant: bool, approve: bool) -> Perm {
     }
 }
 
-fn read_tenant() -> Perm {
-    Perm {
-        read: true,
-        tenant: true,
-        ..Default::default()
-    }
-}
-
-/// Mirrors the backfill in migration `20261129120000_rbac_auth_platform`.
-/// `business`: modules flagged `modules.business` (Manager/Member/Viewer defaults).
-pub fn system_roles(modules: &[String], business: &[String]) -> Vec<(&'static str, &'static str, BTreeMap<String, Perm>)> {
+/// Out-of-the-box workspace system role: `Tenant Admin` (full tenant-scoped control, never global).
+/// Superadmin is platform-wide via `users.is_superadmin`.
+pub fn system_roles(modules: &[String], _business: &[String]) -> Vec<(&'static str, &'static str, BTreeMap<String, Perm>)> {
     let pick = |keys: &[&str], p: Perm| -> BTreeMap<String, Perm> {
         modules
             .iter()
@@ -92,17 +84,10 @@ pub fn system_roles(modules: &[String], business: &[String]) -> Vec<(&'static st
             .collect()
     };
     let all: Vec<&str> = modules.iter().map(String::as_str).collect();
-    let business: Vec<&str> = business.iter().map(String::as_str).collect();
-    let mut manager = pick(&business, full(true, true));
-    manager.extend(pick(&["audit", "users", "roles"], read_tenant()));
-    vec![
-        ("Admin", "Full control of the workspace", pick(&all, full(true, true))),
-        ("Manager", "Manage and approve workspace data", manager),
-        ("Member", "Create and manage own records", pick(&business, full(false, false))),
-        ("Viewer", "Read-only access", pick(&business, read_tenant())),
-    ]
+    vec![("Tenant Admin", "Full control of the workspace", pick(&all, full(true, true)))]
 }
 
+#[allow(dead_code)]
 async fn business_module_keys(db: &Db) -> ApiResult<Vec<String>> {
     Ok(db
         .query("SELECT module_key FROM modules WHERE business = ? ORDER BY sort_order", &[DbValue::Bool(true)])
@@ -207,7 +192,7 @@ pub async fn add_membership(db: &Db, user_id: i64, tenant_id: &str, role_ids: &[
     Ok(membership_id)
 }
 
-/// New workspace with the four system roles; `owner` becomes its Admin.
+/// New workspace with the `Tenant Admin` system role; `owner` becomes its Tenant Admin.
 pub async fn provision_tenant(db: &Db, name: &str, owner: i64) -> ApiResult<String> {
     let tenant_id = format!("tenant-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let (tx, txdb) = db.begin().await?;
@@ -217,12 +202,11 @@ pub async fn provision_tenant(db: &Db, name: &str, owner: i64) -> ApiResult<Stri
     )
     .await?;
     let modules = module_keys(&txdb).await?;
-    let business = business_module_keys(&txdb).await?;
     let mut admin_role = 0;
-    for (role, desc, perms) in system_roles(&modules, &business) {
+    for (role, desc, perms) in system_roles(&modules, &[]) {
         let id = insert_role(&txdb, &tenant_id, role, Some(desc), true).await?;
         write_permissions(&txdb, id, &perms).await?;
-        if role == "Admin" {
+        if role == "Tenant Admin" {
             admin_role = id;
         }
     }
@@ -295,18 +279,18 @@ async fn ensure_roles_grantable(db: &Db, p: &Principal, role_ids: &[i64]) -> Api
     Ok(())
 }
 
-/// At least one member must keep the Admin role.
+/// At least one member must keep the Tenant Admin role.
 async fn ensure_admin_remains(db: &Db, tenant_id: &str) -> ApiResult<()> {
     let rows = db
         .query(
             "SELECT COUNT(*) AS n FROM membership_roles mr \
              JOIN roles r ON r.role_id = mr.role_id \
-             WHERE r.tenant_id = ? AND r.name = 'Admin' AND r.is_system = ?",
+             WHERE r.tenant_id = ? AND r.name = 'Tenant Admin' AND r.is_system = ?",
             &[DbValue::from(tenant_id), DbValue::Bool(true)],
         )
         .await?;
     if rows.first().and_then(|r| get_i64(r, "n")).unwrap_or(0) == 0 {
-        return Err(conflict("A workspace must keep at least one Admin."));
+        return Err(conflict("A workspace must keep at least one Tenant Admin."));
     }
     Ok(())
 }
@@ -526,8 +510,8 @@ async fn apply_permissions(
     perms: BTreeMap<String, Perm>,
 ) -> ApiResult<()> {
     let role_id = get_i64(role, "role_id").unwrap_or_default();
-    if get_bool(role, "is_system") && get_str(role, "name").as_deref() == Some("Admin") {
-        return Err(bad_request("The Admin role's permissions are fixed."));
+    if get_bool(role, "is_system") && get_str(role, "name").as_deref() == Some("Tenant Admin") {
+        return Err(bad_request("The Tenant Admin role's permissions are fixed."));
     }
     validate_modules(&st.db, &perms).await?;
     ensure_grantable(p, &perms)?;
@@ -745,10 +729,7 @@ async fn create_member(
 
 async fn default_roles(db: &Db, tenant: &str, ids: &[i64]) -> ApiResult<Vec<i64>> {
     if ids.is_empty() {
-        let member = role_id_by_name(db, tenant, "Member")
-            .await?
-            .ok_or_else(|| bad_request("Specify role_ids."))?;
-        return Ok(vec![member]);
+        return Ok(vec![]);
     }
     check_role_ids(db, tenant, ids).await
 }
@@ -871,16 +852,15 @@ mod tests {
 
     #[test]
     fn system_roles_shape() {
-        let mods: Vec<String> = ["items", "files", "jobs", "audit", "users", "roles"]
+        let mods: Vec<String> = ["files", "jobs", "audit", "users", "roles"]
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let roles = system_roles(&mods, &mods[..3]);
+        let roles = system_roles(&mods, &[]);
+        assert_eq!(roles.len(), 1);
+        assert_eq!(roles[0].0, "Tenant Admin");
         let admin = &roles[0].2;
-        assert_eq!(admin.len(), 6);
+        assert_eq!(admin.len(), 5);
         assert!(admin.values().all(|p| p.tenant && !p.global));
-        let member = &roles[2].2;
-        assert!(member["items"].write && !member["items"].tenant);
-        assert!(!member.contains_key("users"));
     }
 }

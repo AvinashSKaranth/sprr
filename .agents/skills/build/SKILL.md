@@ -1,6 +1,6 @@
 ---
 name: build
-description: Lightweight implementation and release gate engine for SPRR. Executes feature-gated tickets, enforces TDD (>95% coverage), respects ALCOA+ audit trails, runs pre-push security gates, and creates pull requests.
+description: Lightweight implementation and release gate engine for SPRR. Executes feature-gated tickets with OQ + defensive default tests during build, runs full coverage (>95%) and adversarial review post-tickets, enforces security gates, and creates pull requests.
 user-invocable: true
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read, Glob, Grep, Bash, Write, Edit, Task, Agent
@@ -25,9 +25,10 @@ For each ready ticket in the active feature:
    ```bash
    node .agents/skills/build/scripts/build-orchestrator.mjs start --ticket <TCK-ID>
    ```
-2. **Implement Code & Tests:**
+2. **Implement Code & OQ Tests:**
    - Touch only declared files (`filesToCreate` / `filesToModify`).
-   - Write tests covering all Good Cases, Bad Cases (401, 403, 404, 409, 429), and Default Behaviors.
+   - Write **OQ tests** covering what the user is allowed or not allowed to do: all Good Cases (`G-AC-*`), known Bad Cases (`B-AC-*`: 400/422, 401, 403, 404, 409, 429), and Defensive Default Behaviors (`D-AC-*`).
+   - Do **not** block individual tickets on full line/branch coverage — full coverage runs after all tickets are finished.
 3. **Verify Ticket:**
    ```bash
    node .agents/skills/build/scripts/verify-ticket.mjs --ticket <TCK-ID>
@@ -46,14 +47,17 @@ node .agents/skills/build/scripts/verify-feature.mjs --feature <FEAT-ID>
 ```
 Starts the running server, probes `/health`, runs regression tests, and records evidence in `.spec/evidence/<FEAT-ID>/`.
 
-### Phase 3: Pre-Push Security Gate & Pull Request
-1. **Run Local Pre-Push Security Audit:**
+### Phase 3: Post-All-Tickets Coverage, Adversarial Review & Pull Request
+1. **Run Local Pre-Push Security Audit & Post-Ticket Coverage Gate:**
    ```bash
    ./.githooks/pre-push
-   ```
-2. **Verify Release & Raise PR:**
-   ```bash
    node .agents/skills/build/scripts/verify-release.mjs
+   ```
+   Full line/branch coverage (>95%) is verified here once all tickets are complete.
+2. **Run Adversarial Review:**
+   Execute an independent adversarial review using [`adversarial-review`](file:///C:/Workspace/eForge/sprr/.agents/skills/adversarial-review/SKILL.md) (via **Claude, Codex, AGY, OpenCode, Pi**, or an isolated review agent) and resolve any `CRITICAL` / `HIGH` findings.
+3. **Raise Pull Request:**
+   ```bash
    node .agents/skills/build/scripts/raise-pr.mjs
    ```
-The PR will only open after all quality gates, security headers, and >95% coverage thresholds are verified.
+   The PR opens only after OQ tests, >95% post-ticket coverage, security headers, and adversarial review are green.

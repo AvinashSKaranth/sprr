@@ -40,7 +40,6 @@ use modules::{
     files::{build_file_model, build_store, files_router, FileApi},
     auth::{auth_router, mfa::SecretBox, providers::AuthProvidersConfig, AuthState},
     health::{health_api_router, metrics_middleware, prometheus_metrics_handler, HealthState, MetricsRegistry},
-    items::{build_item_model, items_router},
     jobs::{build_job_model, handlers, jobs_router, runner::{JobRegistry, JobRunner}, JobApi},
     rbac::{rbac_router, RbacState},
     tenants::{tenants_router, TenantModuleState},
@@ -97,18 +96,15 @@ pub async fn build_app(
     let adapter = db.adapter.clone();
     let audit = build_audit_model(adapter.clone())?;
     let jobs = build_job_model(adapter.clone())?;
-    let items = build_item_model(adapter.clone(), Some(db.clone()))?;
     let files = build_file_model(adapter.clone())?;
     let store = build_store(config)?;
     // gen:crud model
 
-    let router_opts = RouterOptions::default();
     let read_opts = RouterOptions::read_only();
     let mut spec = dbmr_openapi(
         "SPRR API",
         "1.0.0",
         &[
-            ("/api/items", &items, &router_opts),
             ("/api/files", &files, &read_opts),
             ("/api/jobs", &jobs, &read_opts),
             ("/api/audit", &audit, &read_opts),
@@ -186,6 +182,7 @@ pub async fn build_app(
         RateLimitConfig {
             limiter: auth_limiter,
             trusted_proxy: config.trusted_proxy,
+            writes_only: true,
         },
         rate_limit_middleware,
     ));
@@ -199,7 +196,6 @@ pub async fn build_app(
         .nest("/openapi.json", openapi_route(spec))
         .route("/docs", get(api_docs_handler))
         .nest("/api/auth", auth_rt)
-        .nest("/api/items", items_router(items.clone(), db.clone()))
         .nest(
             "/api/files",
             files_router(FileApi { files, db: db.clone(), audit: audit.clone(), store, max_bytes: config.max_upload_mb * 1024 * 1024 }),
@@ -213,11 +209,13 @@ pub async fn build_app(
         )
         .nest("/api/audit", audit_router(audit.clone(), db.clone()))
         // gen:crud route
+        .fallback(not_found_handler)
         .layer(from_fn_with_state(AuthzState { db: db.clone() }, principal_middleware))
         .layer(from_fn_with_state(
             RateLimitConfig {
                 limiter: global_limiter,
                 trusted_proxy: config.trusted_proxy,
+                writes_only: false,
             },
             rate_limit_middleware,
         ))
@@ -281,5 +279,16 @@ async fn api_docs_handler() -> Html<&'static str> {
     <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.25.0"></script>
   </body>
 </html>"#,
+    )
+}
+
+async fn not_found_handler(uri: axum::http::Uri) -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "message": "Not Found",
+            "type": "danger",
+            "path": uri.path(),
+        })),
     )
 }

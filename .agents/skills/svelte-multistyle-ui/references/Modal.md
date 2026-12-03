@@ -13,7 +13,9 @@ Dialog overlay. Uses the `portal` action internally (escapes transformed ancesto
 | `size` | string | `"medium"` | — | size variant |
 | `onclose` | fn | — | — | callback when closed |
 
-Plus `style`, `theme` (optional). `...rest` spreads onto the root.
+Plus `style`, `theme` (optional). `...rest` spreads onto the dialog panel (`role="dialog"`, labelled by `title`); `class` stays on the overlay.
+
+Escape and Tab are handled only by the topmost open dialog, so nested overlays close one at a time.
 
 ## Snippet
 

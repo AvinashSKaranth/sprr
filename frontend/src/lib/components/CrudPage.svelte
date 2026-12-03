@@ -177,20 +177,20 @@
     padding: 0.45rem 0.6rem;
     border: 1px solid var(--t-border);
     border-radius: 6px;
-    background: var(--t-background);
-    color: var(--t-foreground);
+    background: var(--t-surface);
+    color: var(--t-text);
   }
   button {
     padding: 0.4rem 0.8rem;
     border: 1px solid var(--t-border);
     border-radius: 6px;
     background: var(--t-surface);
-    color: var(--t-foreground);
+    color: var(--t-text);
     cursor: pointer;
   }
-  button.primary { background: var(--t-primary); color: var(--t-primary-foreground); border-color: var(--t-primary); }
-  button.danger { color: var(--t-danger); border-color: var(--t-danger); }
-  .warn { color: var(--t-danger); }
+  button.primary { background: var(--t-primary); color: var(--t-card-bg); border-color: var(--t-primary); }
+  button.danger { color: var(--t-error); border-color: var(--t-error); }
+  .warn { color: var(--t-error); }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: 0.45rem; border-bottom: 1px solid var(--t-border); text-align: left; font-size: 0.9rem; }
   .actions { white-space: nowrap; text-align: right; }

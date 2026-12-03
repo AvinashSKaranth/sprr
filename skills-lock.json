@@ -1,19 +1,40 @@
 {
-  "version": 2,
   "skills": {
+    "codegraph": {
+      "commit": "c7b061c9e3ddfdd1e86dca29cb8d6bcbc23e5dc0",
+      "computedHash": "56952689e783060dc4d26a5fb98a16771dc12fee2849ba00ca7deb185b4cef26",
+      "skillPath": "skills/codegraph/SKILL.md",
+      "source": "onsager-ai/dev-skills",
+      "sourceType": "github"
+    },
     "dbmr": {
-      "source": "AvinashSKaranth/db-model-router-rs",
-      "commit": "9677e0a96d23851ad2c9236f99cf67094561f58e",
-      "sourceType": "github",
+      "commit": "b53a1f471eaf46a8f7a3208d6cb5a126074dbba9",
+      "computedHash": "afabef83eca8aa14af89857543dd98fb356e1221aecc8d7d33fd154b7f531855",
       "skillPath": "skills/dbmr/SKILL.md",
-      "computedHash": "cd741bfd66909629309383ada4764b937080c9cea2c14a645d8e70d1cb31e646"
+      "source": "AvinashSKaranth/db-model-router-rs",
+      "sourceType": "github"
+    },
+    "ponytail": {
+      "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "computedHash": "56d72677aca02689ac89bd48734e8c19b40ab86716d1257eaf5f1238b43cda6b",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "source": "DietrichGebert/ponytail",
+      "sourceType": "github"
+    },
+    "rtk": {
+      "commit": "66c016e46841c9b991bd9d66488c5654b161b0cb",
+      "computedHash": "9fe98b93c955cd63889ed455498b56161439db8471fbf52a5b48ae9c41eaa9e8",
+      "skillPath": ".agent-skills/rtk/SKILL.md",
+      "source": "akillness/jeo-skills",
+      "sourceType": "github"
     },
     "svelte-multistyle-ui": {
-      "source": "AvinashSKaranth/svelte-multistyle-ui",
-      "commit": "3dda5f4074e08d353946fb576e9946782d6f2b30",
-      "sourceType": "github",
+      "commit": "b7b466aa5a0de72ba2eb563ce2671d224f94a2d0",
+      "computedHash": "6e45bd0d646ea2a90786193544b859ca70b03b77df3d2818a0417222da195479",
       "skillPath": "skill/SKILL.md",
-      "computedHash": "88582120ab32056c8fe7502b6cc21031908e803ff1b240260a974632669625c3"
+      "source": "AvinashSKaranth/svelte-multistyle-ui",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

@@ -16,6 +16,8 @@ Single-select dropdown. Options are `{value, label}` objects.
 
 Plus `style`, `theme` (optional). `...rest` spreads onto the root.
 
+Keyboard: Arrow Up/Down move the highlight (also from the search box), Enter picks, Escape closes. The control is a `role="combobox"` with `aria-activedescendant` pointing at the highlighted option.
+
 ## Example
 
 ```svelte

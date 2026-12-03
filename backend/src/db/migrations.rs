@@ -233,11 +233,17 @@ pub async fn run_migrations(
                     adapt_sql_for_sqlite(&raw_sql)
                 };
 
+                let stmts = split_sql_statements(&sql);
+                if stmts.is_empty() {
+                    tracing::warn!("Skipping empty migration: {}", filename);
+                    continue;
+                }
+
                 // One transaction per file: a failing statement leaves no partial schema.
                 let tx = Transaction::begin(db).await?;
                 {
                     let txdb = tx.adapter();
-                    for stmt in split_sql_statements(&sql) {
+                    for stmt in stmts {
                         txdb.query(&stmt, &[]).await.map_err(|e| {
                             format!("Migration {filename} failed: {} -- statement: {stmt}", e.message())
                         })?;

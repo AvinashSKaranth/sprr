@@ -12,7 +12,9 @@ Slide-in panel overlay. Uses the `portal` action internally.
 | `open` | boolean | `false` | **yes** | `bind:open` |
 | `onclose` | fn | — | — | callback when closed |
 
-Plus `style`, `theme` (optional). `...rest` spreads onto the root.
+Plus `style`, `theme` (optional). `class` and `...rest` land on the panel (the `role="dialog"` element), not the backdrop.
+
+Escape and Tab are handled only by the topmost open dialog, so a Drawer under a Modal stays open when the Modal closes.
 
 ## Snippet
 

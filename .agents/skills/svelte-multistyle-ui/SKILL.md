@@ -122,9 +122,9 @@ Each exported component has a reference page under `references/`. Open the relev
 
 **Feedback** — [Alert](references/Alert.md) · [Rating](references/Rating.md) · [Popover](references/Popover.md) · [Toast](references/Toast.md)
 
-**Charts** (shared Chart.js props in [charts-base](references/charts-base.md)) — [BarChart](references/BarChart.md) · [LineChart](references/LineChart.md) · [PieChart](references/PieChart.md) · [DoughnutChart](references/DoughnutChart.md) · [RadarChart](references/RadarChart.md) · [PolarAreaChart](references/PolarAreaChart.md) · [ScatterChart](references/ScatterChart.md) · [BubbleChart](references/BubbleChart.md) · [StackedBarChart](references/StackedBarChart.md) · [StackedLineChart](references/StackedLineChart.md) · [ComboChart](references/ComboChart.md) · [MermaidChart for text-defined diagrams](references/MermaidChart.md)
+**Charts** (imported from `svelte-multistyle-ui/charts`; shared Chart.js props in [charts-base](references/charts-base.md)) — [BarChart](references/BarChart.md) · [LineChart](references/LineChart.md) · [PieChart](references/PieChart.md) · [DoughnutChart](references/DoughnutChart.md) · [RadarChart](references/RadarChart.md) · [PolarAreaChart](references/PolarAreaChart.md) · [ScatterChart](references/ScatterChart.md) · [BubbleChart](references/BubbleChart.md) · [StackedBarChart](references/StackedBarChart.md) · [StackedLineChart](references/StackedLineChart.md) · [ComboChart](references/ComboChart.md) · [MermaidChart for text-defined diagrams](references/MermaidChart.md)
 
-**Advanced** — [GraphEditor for flowcharts, blueprints, and subgraphs](references/GraphEditor.md) · [FAB](references/FAB.md)
+**Advanced** — [GraphEditor for flowcharts, blueprints, and subgraphs](references/GraphEditor.md) · [FAB](references/FAB.md) · [FilterBar](references/FilterBar.md) · [CrudView (with dbmr / custom discovery)](references/CrudView.md)
 
 **Config & actions** — [config (initMultistyleUI)](references/config.md) · [theme-system](references/theme-system.md) · [portal](references/portal.md) · [generator CLI](references/generator-cli.md)
 

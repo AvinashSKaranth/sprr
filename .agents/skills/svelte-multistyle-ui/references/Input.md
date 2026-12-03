@@ -24,7 +24,7 @@ Text input with optional label, icons, and floating-label form styles (for suppo
 | `accept` | string | — | — | for `type="file"` |
 | `min`/`max`/`minlength`/`maxlength`/`step`/`pattern`/`autocomplete`/`list`/`size`/`tabindex`/`title`/`form`/`inputmode`/`spellcheck` | various | `undefined` | — | forwarded to the native input |
 
-Plus `style`, `theme` (optional, fall back to globals). `...rest` spreads onto the input.
+Plus `style`, `theme` (optional, fall back to globals). `...rest` spreads onto the input. Error/helper text is linked through `aria-describedby`, merged with any value you pass.
 
 Floating-label style is enabled only for `style` in `material`, `material3`, `fluent`, `carbon`, `bootstrap`.
 

@@ -196,7 +196,7 @@
   }
 
   .subtitle {
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
     margin: 0.25rem 0 0;
   }
 
@@ -219,7 +219,7 @@
     border-radius: var(--t-radius, 6px);
     border: 1px solid var(--t-border, #cbd5e1);
     background: transparent;
-    color: var(--t-foreground, #0f172a);
+    color: var(--t-text, #0f172a);
     font-weight: 600;
     cursor: pointer;
   }
@@ -255,8 +255,8 @@
   }
 
   .error-banner {
-    border-color: var(--t-danger, #dc2626);
-    color: var(--t-danger, #b91c1c);
+    border-color: var(--t-error, #dc2626);
+    color: var(--t-error, #b91c1c);
   }
 
   .summary-banner {
@@ -274,7 +274,7 @@
 
   .summary-item .label {
     font-size: 0.75rem;
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
     text-transform: uppercase;
   }
 
@@ -306,7 +306,7 @@
   }
 
   .stat-box {
-    background: var(--t-background, #f8fafc);
+    background: var(--t-surface-bg, #f8fafc);
     border: 1px solid var(--t-border, #e2e8f0);
     border-radius: var(--t-radius, 8px);
     padding: 0.7rem;
@@ -322,7 +322,7 @@
 
   .stat-lbl {
     font-size: 0.75rem;
-    color: var(--t-muted-foreground, #64748b);
+    color: var(--t-text-hint, #64748b);
   }
 
   .pill {
@@ -341,15 +341,15 @@
 
   .pill-bad {
     background: rgba(220, 38, 38, 0.15);
-    color: var(--t-danger, #b91c1c);
+    color: var(--t-error, #b91c1c);
   }
 
   .prom-raw {
     margin: 0;
     padding: 0.85rem;
     border-radius: var(--t-radius, 8px);
-    background: var(--t-background, #0f172a);
-    color: var(--t-foreground, #e2e8f0);
+    background: var(--t-surface-bg, #0f172a);
+    color: var(--t-text, #e2e8f0);
     font-size: 0.78rem;
     overflow-x: auto;
     line-height: 1.45;

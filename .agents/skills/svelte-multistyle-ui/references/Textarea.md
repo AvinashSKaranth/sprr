@@ -16,7 +16,7 @@ Source: `src/lib/components/Textarea.svelte` · styles: `textarea-styles.css`
 | `required` | boolean | `false` | — | |
 | `autoresize` | boolean | `false` | — | grows to fit content |
 
-Plus `style`, `theme` (optional). `...rest` spreads onto the `<textarea>`.
+Plus `style`, `theme` (optional). `...rest` spreads onto the `<textarea>`. Error/helper text is linked through `aria-describedby`, merged with any value you pass.
 
 Floating-label style is enabled only for `style` in `material`, `material3`, `fluent`, `carbon`, `bootstrap`.
 

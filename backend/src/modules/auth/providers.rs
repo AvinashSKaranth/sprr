@@ -32,14 +32,14 @@ pub enum EmailTransportConfig {
 
 #[derive(Clone, Debug)]
 pub struct OAuthProviderConfig {
-    pub id: &'static str,
-    pub display_name: &'static str,
+    pub id: String,
+    pub display_name: String,
     pub client_id: String,
     pub client_secret: String,
     pub auth_url: String,
     pub token_url: String,
     pub userinfo_url: String,
-    pub scopes: &'static str,
+    pub scopes: String,
     pub redirect_uri: String,
     pub response_mode_form_post: bool,
 }
@@ -209,14 +209,14 @@ impl AuthProvidersConfig {
                 oauth.insert(
                     spec.id.to_string(),
                     OAuthProviderConfig {
-                        id: spec.id,
-                        display_name: spec.display_name,
+                        id: spec.id.to_string(),
+                        display_name: spec.display_name.to_string(),
                         client_id: client_id.trim().to_string(),
                         client_secret: client_secret.trim().to_string(),
                         auth_url: spec.auth_url,
                         token_url: spec.token_url,
                         userinfo_url: spec.userinfo_url,
-                        scopes: spec.scopes,
+                        scopes: spec.scopes.to_string(),
                         redirect_uri,
                         response_mode_form_post: spec.form_post,
                     },
@@ -274,7 +274,7 @@ pub fn build_oauth_authorize_url(cfg: &OAuthProviderConfig, state: &str) -> Stri
         cfg.auth_url,
         urlencoding::encode(&cfg.client_id),
         urlencoding::encode(&cfg.redirect_uri),
-        urlencoding::encode(cfg.scopes),
+        urlencoding::encode(&cfg.scopes),
         urlencoding::encode(state),
     );
     if cfg.response_mode_form_post {

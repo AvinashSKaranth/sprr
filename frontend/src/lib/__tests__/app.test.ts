@@ -36,7 +36,7 @@ describe('API client', () => {
 
   it('throws ApiError with server message and status', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ message: 'Version conflict', type: 'danger' }, 409)));
-    await expect(api.updateItem(1, { title: 'x' })).rejects.toMatchObject({ status: 409, message: 'Version conflict' });
+    await expect(api.updateTenant('t-1', { name: 'x' })).rejects.toMatchObject({ status: 409, message: 'Version conflict' });
   });
 
   it('echoes the CSRF cookie on unsafe methods only', async () => {
@@ -85,8 +85,11 @@ describe('i18n and guards', () => {
 
   it('maps paths to access rules', () => {
     expect(accessFor('/')).toBe('public');
-    expect(accessFor('/items')).toEqual(['items', 'read']);
-    expect(accessFor('/admin/roles')).toEqual(['users', 'read']);
+    expect(accessFor('/login')).toBe('public');
+    expect(accessFor('/jobs')).toEqual(['jobs', 'read']);
+    expect(accessFor('/api-keys')).toEqual(['api_keys', 'read']);
+    expect(accessFor('/admin')).toEqual(['users', 'read']);
+    expect(accessFor('/admin/roles')).toEqual(['roles', 'read']);
     expect(accessFor('/unknown')).toBe('auth');
   });
 });

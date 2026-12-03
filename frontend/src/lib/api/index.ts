@@ -9,7 +9,6 @@ type S = components['schemas'];
 export type User = S['User'];
 export type Perm = S['Perm'];
 export type Session = S['Session'];
-export type Item = Required<S['items']>;
 export type Job = Required<S['jobs']>;
 export type AuditLog = Required<S['audit_logs']>;
 export type FileRow = Required<S['files']>;
@@ -20,6 +19,8 @@ export type Workspace = S['Workspace'];
 export type ApiKey = S['ApiKey'];
 export type Schedule = S['Schedule'];
 export type SessionInfo = S['SessionInfo'];
+export type PasskeyInfo = S['PasskeyInfo'];
+export type AuthProviderRecord = S['AuthProviderRecord'];
 export type Module = S['Module'];
 export type AuthProviderInfo = S['Provider'];
 export interface PageResult<T> {
@@ -139,36 +140,73 @@ export const api = {
   revokeSession: (session_id: string) => unwrap(client.DELETE('/api/auth/sessions/{session_id}', { params: { path: { session_id } } })),
   revokeOtherSessions: () => unwrap(client.POST('/api/auth/sessions/revoke-others')),
   mfaSetup: () => unwrap(client.POST('/api/auth/mfa/setup')),
-  mfaEnable: (code: string) => unwrap(client.POST('/api/auth/mfa/enable', { body: { code } })),
+  mfaEnable: (code: string, name?: string) => unwrap(client.POST('/api/auth/mfa/enable', { body: { code, name } })),
   mfaDisable: (password: string, code: string) => unwrap(client.POST('/api/auth/mfa/disable', { body: { password, code } })),
-
-  // --- items (dbmr CRUD + approve)
-  listItems: (search?: string, status?: string) =>
-    unwrap(
-      client.GET('/api/items', {
-        // dbmr accepts any column as an equality filter; the spec only lists the common params.
-        params: { query: { sort: '-item_id', search: search?.trim() || undefined, ...(status && status !== 'all' ? { status } : {}) } as any },
-      }),
-    ) as Promise<PageResult<Item>>,
-  getItem: (n: number) => unwrap(client.GET('/api/items/{id}', id(n))) as Promise<Item>,
-  createItem: (item: { title: string; description?: string; status?: string }) =>
-    unwrap(client.POST('/api/items', { body: item as any })) as Promise<Item>,
-  /** Send `version` (optimistic lock); a stale one rejects with ApiError 409. */
-  updateItem: (n: number, patch: Partial<Item>) => unwrap(client.PATCH('/api/items/{id}', { ...id(n), body: patch as any })) as Promise<Item>,
-  deleteItem: (n: number) => unwrap(client.DELETE('/api/items/{id}', id(n))),
-  approveItem: (n: number) => unwrap(client.POST('/api/items/{id}/approve', id(n))),
+  listPasskeys: () => unwrap(client.GET('/api/auth/passkeys')),
+  deletePasskey: (passkey_id: number) => unwrap(client.DELETE('/api/auth/passkeys/{passkey_id}', { params: { path: { passkey_id } } })),
+  passkeyRegisterStart: () => unwrap(client.POST('/api/auth/passkeys/register/start')),
+  passkeyRegisterFinish: (body: { challenge_token: string; name?: string; credential: unknown }) =>
+    unwrap(client.POST('/api/auth/passkeys/register/finish', { body })),
+  mfaPasskeyStart: (mfa_token: string) => unwrap(client.POST('/api/auth/mfa/passkey/start', { body: { mfa_token } })),
+  mfaPasskeyFinish: (body: { mfa_token: string; challenge_token: string; credential: unknown }) =>
+    unwrap(client.POST('/api/auth/mfa/passkey/finish', { body })),
+  adminListProviders: () => unwrap(client.GET('/api/auth/admin/providers')),
+  adminUpsertProvider: (body: {
+    provider_id: string;
+    name: string;
+    kind: string;
+    enabled?: boolean;
+    client_id?: string;
+    client_secret?: string;
+    auth_url?: string;
+    token_url?: string;
+    userinfo_url?: string;
+    scopes?: string;
+    saml_sso_url?: string;
+    saml_entity_id?: string;
+    saml_cert_pem?: string;
+  }) => unwrap(client.POST('/api/auth/admin/providers', { body })),
+  adminToggleProvider: (provider_id: string, enabled: boolean) =>
+    unwrap(client.PATCH('/api/auth/admin/providers/{provider_id}', { params: { path: { provider_id } }, body: { enabled } })),
+  adminDeleteProvider: (provider_id: string) =>
+    unwrap(client.DELETE('/api/auth/admin/providers/{provider_id}', { params: { path: { provider_id } } })),
+  adminGetSettings: () => unwrap(client.GET('/api/auth/admin/settings')),
+  adminUpdateSettings: (allow_self_registration: boolean) =>
+    unwrap(client.PATCH('/api/auth/admin/settings', { body: { allow_self_registration } })),
 
   listAuditLogs: () => unwrap(client.GET('/api/audit', { params: { query: { sort: '-audit_log_id' } } })) as Promise<PageResult<AuditLog>>,
 
   // --- workspaces
-  listTenants: () => unwrap(client.GET('/api/tenants')),
+  listTenants: (query?: { q?: string; limit?: number; offset?: number }) =>
+    unwrap(client.GET('/api/tenants', query ? { params: { query } } : {})),
+  currentTenant: () => unwrap(client.GET('/api/tenants/current')),
   createTenant: (name: string) => unwrap(client.POST('/api/tenants', { body: { name } })),
   switchTenant: (tenant_id: string) => unwrap(client.POST('/api/tenants/switch', { body: { tenant_id } })),
+  updateTenant: (
+    tenant_id: string,
+    body: {
+      name?: string;
+      billing_name?: string;
+      billing_email?: string;
+      billing_plan?: string;
+      billing_address?: string;
+      tax_id?: string;
+      ui_style?: string;
+      ui_theme?: string;
+      ui_font?: string;
+    },
+  ) => unwrap(client.PATCH('/api/tenants/{tenant_id}', { params: { path: { tenant_id } }, body })),
+  archiveTenant: (tenant_id: string) => unwrap(client.POST('/api/tenants/{tenant_id}/archive', { params: { path: { tenant_id } } })),
+  lockTenant: (tenant_id: string) => unwrap(client.POST('/api/tenants/{tenant_id}/lock', { params: { path: { tenant_id } } })),
+  restoreTenant: (tenant_id: string) => unwrap(client.POST('/api/tenants/{tenant_id}/restore', { params: { path: { tenant_id } } })),
 
   // --- rbac
   listModules: () => unwrap(client.GET('/api/rbac/modules')),
   listRoles: () => unwrap(client.GET('/api/rbac/roles')),
+  getRole: (role_id: number) => unwrap(client.GET('/api/rbac/roles/{role_id}', { params: { path: { role_id } } })),
   createRole: (name: string, description?: string) => unwrap(client.POST('/api/rbac/roles', { body: { name, description } })),
+  updateRole: (role_id: number, body: { name?: string; description?: string }) =>
+    unwrap(client.PATCH('/api/rbac/roles/{role_id}', { params: { path: { role_id } }, body })),
   deleteRole: (role_id: number) => unwrap(client.DELETE('/api/rbac/roles/{role_id}', { params: { path: { role_id } } })),
   setRolePermissions: (role_id: number, perms: Record<string, Perm>) =>
     unwrap(client.PUT('/api/rbac/roles/{role_id}/permissions', { params: { path: { role_id } }, body: perms })),

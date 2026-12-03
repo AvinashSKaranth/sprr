@@ -7,9 +7,17 @@ subagent: true
 skills:
   - .agents/skills/dbmr
   - .agents/skills/svelte-multistyle-ui
+  - .agents/skills/ux-design
   - .agents/skills/grill
   - .agents/skills/plan
   - .agents/skills/build
+  - .agents/skills/adversarial-review
+  - .agents/skills/devops
+  - .agents/skills/gh-cli
+  - .agents/skills/token-efficiency
+  - .agents/skills/ponytail
+  - .agents/skills/codegraph
+  - .agents/skills/rtk
 ---
 
 # SPRR Full-Stack Specialist Agent

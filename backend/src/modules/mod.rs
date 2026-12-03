@@ -3,7 +3,6 @@ pub mod audit;
 pub mod auth;
 pub mod files;
 pub mod health;
-pub mod items;
 pub mod jobs;
 pub mod outbox;
 pub mod rbac;
