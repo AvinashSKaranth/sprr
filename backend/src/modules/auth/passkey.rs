@@ -10,7 +10,7 @@ use chrono::Duration;
 use ciborium::value::Value as Cbor;
 use dbmr::DbValue;
 use p256::ecdsa::{signature::Verifier, DerSignature, VerifyingKey};
-use p256::EncodedPoint;
+use p256::Sec1Point;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -265,8 +265,8 @@ pub async fn register_finish(
     sec1.push(0x04);
     sec1.extend_from_slice(&x);
     sec1.extend_from_slice(&y);
-    let point = EncodedPoint::from_bytes(&sec1).map_err(|_| bad_request("Invalid P-256 point."))?;
-    VerifyingKey::from_encoded_point(&point).map_err(|_| bad_request("Invalid P-256 verifying key."))?;
+    let point = Sec1Point::from_bytes(&sec1).map_err(|_| bad_request("Invalid P-256 point."))?;
+    VerifyingKey::from_sec1_point(&point).map_err(|_| bad_request("Invalid P-256 verifying key."))?;
 
     let stored = StoredPasskey {
         cred_id: cred_id.clone(),
@@ -471,8 +471,8 @@ pub async fn mfa_finish(
     sec1.push(0x04);
     sec1.extend_from_slice(&x);
     sec1.extend_from_slice(&y);
-    let point = EncodedPoint::from_bytes(&sec1).map_err(|_| bad_request("Invalid stored key."))?;
-    let vk = VerifyingKey::from_encoded_point(&point).map_err(|_| bad_request("Invalid verifying key."))?;
+    let point = Sec1Point::from_bytes(&sec1).map_err(|_| bad_request("Invalid stored key."))?;
+    let vk = VerifyingKey::from_sec1_point(&point).map_err(|_| bad_request("Invalid verifying key."))?;
 
     let sig_bytes = b64url_decode(&body.credential.response.signature, "signature")?;
     let sig = DerSignature::from_bytes(&sig_bytes).map_err(|_| bad_request("Invalid DER signature."))?;
