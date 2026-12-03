@@ -34,10 +34,9 @@ jobs:
           node scripts/test-with-postgres-tmpfs.mjs
 
       - name: Run Cargo Audit
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          manifest-path: backend/Cargo.toml
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file backend/Cargo.lock
 
   frontend-gate:
     name: Svelte 5 Frontend Gate (Check, Vitest, Build)
