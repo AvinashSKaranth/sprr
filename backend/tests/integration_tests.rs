@@ -634,7 +634,7 @@ async fn totp_mfa_flow() {
 #[tokio::test]
 async fn api_keys_are_role_bound_and_revocable() {
     let t = setup(Opts::default()).await;
-    let (admin, _, _) = t.register("keys").await;
+    let (admin, tenant_id, _) = t.register("keys").await;
     let viewer = t.role_id(&admin, "Viewer").await;
     let k = t.post("/api/api-keys", Some(&admin), json!({ "name": "ci", "role_id": viewer })).await;
     assert_eq!(k.status, StatusCode::CREATED, "{:?}", k.body);
@@ -643,6 +643,14 @@ async fn api_keys_are_role_bound_and_revocable() {
     let id = k.body["api_key_id"].as_i64().unwrap();
 
     assert_eq!(t.get("/api/jobs", &key).await.status, StatusCode::OK);
+    assert_eq!(t.get("/api/tenants", &key).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(t.get("/api/auth/passkeys", &key).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        t.call(Method::PATCH, &format!("/api/tenants/{tenant_id}"), Some(&key), Some(json!({ "name": "Denied" })))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(t.post("/api/jobs", Some(&key), json!({ "job_type": "echo", "payload": {} })).await.status, StatusCode::FORBIDDEN);
     assert_eq!(t.post("/api/api-keys", Some(&key), json!({ "name": "x", "role_id": viewer })).await.status, StatusCode::FORBIDDEN);
     let listed = t.get("/api/api-keys", &admin).await;

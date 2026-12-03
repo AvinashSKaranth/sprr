@@ -1075,6 +1075,9 @@ async fn find_or_provision(st: &AuthState, email: &str) -> ApiResult<RowMap> {
         }
         return Ok(u);
     }
+    if !idp::is_self_registration_allowed(&st.db).await? {
+        return Err(forbidden("Workspace self-registration is disabled by the administrator."));
+    }
     let user_id = insert_user(st, &st.db, email, &random_token(32), true).await?;
     let name = format!("{}'s Workspace", email.split('@').next().unwrap_or("My"));
     let tenant = provision_tenant(&st.db, &name, user_id).await?;

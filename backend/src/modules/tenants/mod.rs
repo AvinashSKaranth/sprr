@@ -58,6 +58,9 @@ pub fn tenants_router(state: TenantModuleState) -> Router {
 }
 
 async fn require_tenant_admin(db: &Db, p: &Principal, tenant_id: &str) -> ApiResult<String> {
+    if p.api_key_id.is_some() {
+        return Err(forbidden("Workspace management requires a user session."));
+    }
     let rows = db
         .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant_id)])
         .await?;
@@ -90,6 +93,9 @@ async fn list_mine(
     AxumQuery(query): AxumQuery<ListTenantsQuery>,
 ) -> ApiResult<impl IntoResponse> {
     let p = principal(p)?;
+    if p.api_key_id.is_some() {
+        return Err(forbidden("Listing workspace memberships requires a user session."));
+    }
     let search = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let offset = query.offset.unwrap_or(0).max(0);

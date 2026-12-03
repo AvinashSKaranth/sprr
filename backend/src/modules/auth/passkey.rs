@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::{open_session, session_response, tokens, AuthState};
-use crate::authz::{principal, Principal};
+use super::{open_session, session_principal, session_response, tokens, AuthState};
+use crate::authz::Principal;
 use crate::util::{
     bad_request, ct_eq, get_i64, get_str, not_found, now, random_token, ts, unauthorized,
     ApiResult,
@@ -89,7 +89,7 @@ pub async fn list_passkeys(
     State(st): State<AuthState>,
     p: Option<Extension<Principal>>,
 ) -> ApiResult<impl IntoResponse> {
-    let p = principal(p)?;
+    let p = session_principal(p)?;
     let rows = st
         .db
         .query(
@@ -115,7 +115,7 @@ pub async fn register_start(
     State(st): State<AuthState>,
     p: Option<Extension<Principal>>,
 ) -> ApiResult<impl IntoResponse> {
-    let p = principal(p)?;
+    let p = session_principal(p)?;
     let (rp_id, _) = rp_info(&st.providers.public_base_url)?;
     let rows = st
         .db
@@ -193,7 +193,7 @@ pub async fn register_finish(
     p: Option<Extension<Principal>>,
     Json(body): Json<RegisterFinishPayload>,
 ) -> ApiResult<impl IntoResponse> {
-    let p = principal(p)?;
+    let p = session_principal(p)?;
     let (rp_id, expected_origin) = rp_info(&st.providers.public_base_url)?;
     let tok_row = tokens::consume(&st.db, PURPOSE_REG, &body.challenge_token)
         .await?
@@ -318,7 +318,7 @@ pub async fn delete_passkey(
     p: Option<Extension<Principal>>,
     Path(passkey_id): Path<i64>,
 ) -> ApiResult<impl IntoResponse> {
-    let p = principal(p)?;
+    let p = session_principal(p)?;
     let rows = st
         .db
         .query(
