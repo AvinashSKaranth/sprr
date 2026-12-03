@@ -338,9 +338,9 @@
       {#if kind === 'saml'}
         <div class="form-grid">
           <Input label="SAML SSO URL *" placeholder="https://idp.example.com/sso/saml" required bind:value={samlSsoUrl} />
-          <Input label="IdP Entity ID" placeholder="urn:example:idp" bind:value={samlEntityId} />
+          <Input label="IdP Entity ID *" placeholder="urn:example:idp" required bind:value={samlEntityId} />
           <div class="full-row">
-            <Textarea label="IdP X.509 Certificate (PEM)" rows={3} placeholder="-----BEGIN CERTIFICATE-----" bind:value={samlCertPem} />
+            <Textarea label="IdP signing certificate (PEM)" rows={3} placeholder="-----BEGIN CERTIFICATE-----" bind:value={samlCertPem} />
           </div>
         </div>
       {:else}

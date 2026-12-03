@@ -26,7 +26,7 @@
   let providers = $state<AuthProviderInfo[]>([]);
   let allowSelfRegistration = $state(true);
 
-  const oauthProviders = $derived(providers.filter((p) => p.kind === 'oauth'));
+  const externalProviders = $derived(providers.filter((p) => p.kind === 'oauth' || p.kind === 'saml'));
   const magicEnabled = $derived(providers.some((p) => p.id === 'email_magic'));
 
   onMount(async () => {
@@ -239,10 +239,10 @@
         <button type="button" class="link-btn" onclick={() => { mode = 'forgot'; errorMsg = ''; infoMsg = ''; }}>{t('auth.forgot')}</button>
       {/if}
 
-      {#if oauthProviders.length > 0}
+      {#if externalProviders.length > 0}
         <div class="oauth-divider"><span>or continue with</span></div>
         <div class="oauth-grid">
-          {#each oauthProviders as provider (provider.id)}
+          {#each externalProviders as provider (provider.id)}
             <a href={`/api/auth/oauth/${provider.id}`} class="oauth-btn">
               {provider.name}
             </a>

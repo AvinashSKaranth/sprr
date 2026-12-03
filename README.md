@@ -189,6 +189,14 @@ frontend/src/routes/
 - **i18n**: `t('key')` from `$lib/i18n.svelte`; dictionaries in `$lib/locales/{en,es,hi,zh,de}.json` (English fallback).
 - **Tests**: `npm run test:frontend` (svelte-check + vitest), `npm run test:e2e` (Playwright: boots a throwaway SQLite backend + Vite; first run `pnpm exec playwright install chromium` in `frontend/`).
 
+### External sign-in
+
+Superadmins configure providers under **Administration → Identity Providers**. Use an HTTPS `PUBLIC_BASE_URL` for SAML and OAuth providers that return form posts. GitHub uses the verified primary email from its email API. When an OAuth provider such as Microsoft returns an email without proof of verification, SPRR sends its own sign-in link to that address before granting a session. Configure email delivery for those providers.
+
+For SAML, give the IdP the callback URL shown in the provider form as both the SP entity ID and the assertion consumer URL. Configure HTTP-Redirect for the sign-in request and HTTP-POST for the signed response. Use an email address NameID and paste the IdP's signing certificate into the provider form.
+
+Provider changes and registration settings are recorded in the append-only `platform_auth_audit` table.
+
 ### Visual Styling with `svelte-multistyle-ui`
 The template features live visual switching across **13 visual styles** and **10 color themes**:
 

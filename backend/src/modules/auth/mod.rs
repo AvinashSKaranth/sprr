@@ -20,20 +20,21 @@ pub mod mfa;
 pub mod passkey;
 pub mod password;
 pub mod providers;
+mod saml;
 pub mod tokens;
 
 use self::mfa::SecretBox;
 use self::password::{hash_password, verify_password};
 use self::providers::{
-    build_oauth_authorize_url, exchange_oauth_code_for_email, AuthProvidersConfig,
+    build_oauth_authorize_url, exchange_oauth_code_for_email, AuthProvidersConfig, OAuthEmail,
 };
-use crate::authz::{resolve_session, Principal, CSRF_COOKIE, SESSION_COOKIE};
+use crate::authz::{cookie, resolve_session, Principal, CSRF_COOKIE, SESSION_COOKIE};
 use crate::db::Db;
 use crate::modules::audit::log_audit_event;
 use crate::modules::outbox;
 use crate::modules::rbac::{add_membership, placeholders, provision_tenant, role_id_by_name};
 use crate::util::{
-    bad_request, check_password_policy, conflict, err, forbidden, get_i64, get_str, get_ts,
+    bad_request, check_password_policy, conflict, ct_eq, err, forbidden, get_i64, get_str, get_ts,
     normalize_email, not_found, now, random_token, sha256_hex, ts, unauthorized, valid_email,
     ApiResult,
 };
@@ -1093,23 +1094,28 @@ async fn request_magic(
     if !valid_email(&email) {
         return Err(bad_request("Valid email address is required."));
     }
-    if tokens::recent_count(&st.db, tokens::MAGIC_CODE, &email).await? >= tokens::MAX_LIVE_PER_EMAIL {
-        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Too many sign-in codes requested. Try again in a few minutes."));
-    }
-    tokens::revoke_all(&st.db, tokens::MAGIC_CODE, &email).await?;
-    tokens::revoke_all(&st.db, tokens::MAGIC_LINK, &email).await?;
-    let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
-    let link_token = random_token(32);
-    let ttl = Duration::minutes(15);
-    tokens::issue(&st.db, tokens::MAGIC_CODE, None, Some(&email), None, ttl, &code).await?;
-    tokens::issue(&st.db, tokens::MAGIC_LINK, None, Some(&email), None, ttl, &link_token).await?;
-    let link = format!("{}/api/auth/email/verify?token={link_token}", st.providers.public_base_url);
-    outbox::queue(&st.db, None, &email, "magic_code", &[("code", &code), ("link", &link)]).await?;
+    let code = queue_magic_sign_in(&st, &email).await?;
     Ok(Json(json!({
         "message": "Sign-in code and magic link sent to your email.",
         "type": "success",
         "dev_code": st.is_development.then_some(code),
     })))
+}
+
+async fn queue_magic_sign_in(st: &AuthState, email: &str) -> ApiResult<String> {
+    if tokens::recent_count(&st.db, tokens::MAGIC_CODE, email).await? >= tokens::MAX_LIVE_PER_EMAIL {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "Too many sign-in codes requested. Try again in a few minutes."));
+    }
+    tokens::revoke_all(&st.db, tokens::MAGIC_CODE, email).await?;
+    tokens::revoke_all(&st.db, tokens::MAGIC_LINK, email).await?;
+    let code = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000));
+    let link_token = random_token(32);
+    let ttl = Duration::minutes(15);
+    tokens::issue(&st.db, tokens::MAGIC_CODE, None, Some(email), None, ttl, &code).await?;
+    tokens::issue(&st.db, tokens::MAGIC_LINK, None, Some(email), None, ttl, &link_token).await?;
+    let link = format!("{}/api/auth/email/verify?token={link_token}", st.providers.public_base_url);
+    outbox::queue(&st.db, None, email, "magic_code", &[("code", &code), ("link", &link)]).await?;
+    Ok(code)
 }
 
 #[derive(Deserialize)]
@@ -1162,6 +1168,14 @@ struct OAuthCallbackParams {
     code: Option<String>,
     state: Option<String>,
     error: Option<String>,
+    #[serde(rename = "SAMLResponse")]
+    saml_response: Option<String>,
+    #[serde(rename = "RelayState")]
+    relay_state: Option<String>,
+}
+
+fn sso_cookie_name(st: &AuthState) -> &str {
+    if st.providers.public_base_url.starts_with("https://") { "__Host-sprr_sso" } else { "sprr_sso" }
 }
 
 async fn oauth_start(
@@ -1171,26 +1185,50 @@ async fn oauth_start(
 ) -> ApiResult<Response> {
     let provider = provider.to_lowercase();
     let state = random_token(24);
-    let url = if let Some(cfg) = st.providers.oauth.get(&provider) {
-        build_oauth_authorize_url(cfg, &state)
-    } else if let Some(dbp) = idp::find_db_provider(&st, &provider).await? {
-        if let Some(sso_url) = dbp.saml_sso_url {
-            let sep = if sso_url.contains('?') { '&' } else { '?' };
-            format!("{sso_url}{sep}RelayState={}", urlencoding::encode(&state))
-        } else if let Some(ref cfg) = dbp.oauth {
-            build_oauth_authorize_url(cfg, &state)
-        } else {
-            return Err(not_found(format!("OAuth provider '{provider}' is not enabled.")));
+    let browser_proof = random_token(32);
+    let mut data = json!({ "provider": provider, "browser": sha256_hex(&browser_proof) });
+    let secure = st.providers.public_base_url.starts_with("https://");
+    let url = match sso_provider(&st, &provider).await? {
+        idp::DbProvider::OAuth(cfg) => {
+            if cfg.response_mode_form_post && !secure {
+                return Err(bad_request("This sign-in provider requires an HTTPS public URL."));
+            }
+            build_oauth_authorize_url(&cfg, &state)
         }
-    } else {
-        return Err(not_found(format!("OAuth provider '{provider}' is not enabled.")));
+        idp::DbProvider::Saml(cfg) => {
+            if !secure {
+                return Err(bad_request("SAML sign-in requires an HTTPS public URL."));
+            }
+            let callback = sso_callback_url(&st, &provider);
+            let (url, request_id) = saml::start(&cfg, &callback, &state)
+                .map_err(|_| bad_request("The SAML provider configuration is invalid."))?;
+            data["saml_request"] = json!(request_id);
+            url
+        }
     };
-    tokens::issue(&st.db, tokens::OAUTH_STATE, None, None, Some(json!({ "provider": provider })), Duration::minutes(10), &state).await?;
-    Ok(if q.mode.as_deref() == Some("json") {
+    tokens::issue(&st.db, tokens::OAUTH_STATE, None, None, Some(data), Duration::minutes(10), &state).await?;
+    let mut response = if q.mode.as_deref() == Some("json") {
         Json(json!({ "url": url })).into_response()
     } else {
         Redirect::temporary(&url).into_response()
-    })
+    };
+    let policy = if secure { "Path=/; SameSite=None; Secure" } else { "Path=/api/auth/oauth/; SameSite=Lax" };
+    let browser_cookie = format!("{}={browser_proof}; Max-Age=600; HttpOnly; {policy}", sso_cookie_name(&st));
+    response.headers_mut().append(header::SET_COOKIE, HeaderValue::from_str(&browser_cookie)
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Could not start sign-in."))?);
+    Ok(response)
+}
+
+fn sso_callback_url(st: &AuthState, provider: &str) -> String {
+    format!("{}/api/auth/oauth/{provider}/callback", st.providers.public_base_url)
+}
+
+async fn sso_provider(st: &AuthState, provider: &str) -> ApiResult<idp::DbProvider> {
+    if let Some(cfg) = st.providers.oauth.get(provider) {
+        return Ok(idp::DbProvider::OAuth(cfg.clone()));
+    }
+    idp::find_db_provider(st, provider).await?
+        .ok_or_else(|| not_found("Sign-in provider is not enabled."))
 }
 
 async fn oauth_callback_get(
@@ -1199,6 +1237,9 @@ async fn oauth_callback_get(
     headers: HeaderMap,
     AxumQuery(params): AxumQuery<OAuthCallbackParams>,
 ) -> ApiResult<Response> {
+    if params.saml_response.is_some() || params.relay_state.is_some() {
+        return Err(bad_request("SAML responses require HTTP POST."));
+    }
     finish_oauth(&st, &provider, &headers, params).await
 }
 
@@ -1217,30 +1258,49 @@ async fn finish_oauth(
     headers: &HeaderMap,
     params: OAuthCallbackParams,
 ) -> ApiResult<Response> {
-    if let Some(e) = params.error {
-        return Err(bad_request(format!("OAuth error: {e}")));
-    }
-    let (Some(state), Some(code)) = (params.state, params.code) else {
-        return Err(bad_request("Missing OAuth code or state."));
-    };
     let provider = provider.to_lowercase();
+    let cfg = sso_provider(st, &provider).await?;
+    let state = match &cfg {
+        idp::DbProvider::OAuth(_) => params.state,
+        idp::DbProvider::Saml(_) => params.relay_state,
+    }.ok_or_else(|| bad_request("Missing sign-in state."))?;
+    let browser = cookie(headers, sso_cookie_name(st))
+        .ok_or_else(|| unauthorized("Sign-in must finish in the browser that started it."))?;
     let t = tokens::consume(&st.db, tokens::OAUTH_STATE, &state)
         .await?
-        .ok_or_else(|| unauthorized("Invalid or expired OAuth state."))?;
-    if tokens::data(&t)["provider"].as_str() != Some(provider.as_str()) {
-        return Err(unauthorized("Invalid or expired OAuth state."));
+        .ok_or_else(|| unauthorized("Invalid or expired sign-in state."))?;
+    let data = tokens::data(&t);
+    if data["provider"].as_str() != Some(provider.as_str())
+        || !data["browser"].as_str().is_some_and(|hash| ct_eq(hash, &sha256_hex(&browser))) {
+        return Err(unauthorized("Invalid or expired sign-in state."));
     }
-    let cfg = match st.providers.oauth.get(&provider).cloned() {
-        Some(c) => c,
-        None => idp::find_db_provider(st, &provider)
-            .await?
-            .and_then(|d| d.oauth)
-            .ok_or_else(|| not_found("OAuth provider is not enabled."))?,
+    let (email, method) = match cfg {
+        idp::DbProvider::OAuth(cfg) => {
+            if params.error.is_some() || data["saml_request"].is_string() {
+                return Err(bad_request("OAuth sign-in did not complete."));
+            }
+            let code = params.code.ok_or_else(|| bad_request("Missing OAuth code."))?;
+            let email = exchange_oauth_code_for_email(&cfg, &code).await
+                .map_err(|e| err(StatusCode::BAD_GATEWAY, e))?;
+            match email {
+                OAuthEmail::Verified(email) => (email, format!("oauth_{provider}")),
+                OAuthEmail::RequiresEmailProof(email) => {
+                    queue_magic_sign_in(st, &normalize_email(&email)).await?;
+                    return Ok(Redirect::to("/login?verify_email=1").into_response());
+                }
+            }
+        }
+        idp::DbProvider::Saml(cfg) => {
+            let request_id = data["saml_request"].as_str()
+                .ok_or_else(|| unauthorized("Invalid SAML sign-in state."))?;
+            let response = params.saml_response.ok_or_else(|| bad_request("Missing SAML response."))?;
+            let email = saml::verify(&cfg, &sso_callback_url(st, &provider), &state, request_id, response)
+                .map_err(|_| unauthorized("SAML response could not be verified."))?
+                .ok_or_else(|| unauthorized("The SAML response must contain an email address NameID."))?;
+            (email, format!("saml_{provider}"))
+        }
     };
-    let (email, _) = exchange_oauth_code_for_email(&cfg, &code)
-        .await
-        .map_err(|e| err(StatusCode::BAD_GATEWAY, e))?;
     let user = find_or_provision(st, &normalize_email(&email)).await?;
-    let o = complete_login(st, &user, None, headers, &format!("oauth_{provider}")).await?;
+    let o = complete_login(st, &user, None, headers, &method).await?;
     Ok(login_redirect(st, o))
 }

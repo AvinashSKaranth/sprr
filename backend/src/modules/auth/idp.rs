@@ -8,27 +8,36 @@ use axum::{
 };
 use dbmr::DbValue;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::providers::{OAuthProviderConfig, PublicProviderInfo};
-use super::AuthState;
-use crate::authz::{principal, Principal};
+use super::saml::SamlProvider;
+use super::{session_principal, AuthState};
+use crate::authz::Principal;
+use crate::db::Db;
 use crate::util::{bad_request, forbidden, get_bool, get_str, not_found, now, ts, ApiResult};
 
 const ALLOWED_KINDS: [&str; 7] = ["google", "microsoft", "apple", "okta", "oidc", "oauth", "saml"];
 
-pub struct DbProvider {
-    pub kind: String,
-    pub oauth: Option<OAuthProviderConfig>,
-    pub saml_sso_url: Option<String>,
+pub(super) enum DbProvider {
+    OAuth(OAuthProviderConfig),
+    Saml(SamlProvider),
 }
 
 fn require_superadmin(p: Option<Extension<Principal>>) -> ApiResult<Principal> {
-    let p = principal(p)?;
+    let p = session_principal(p)?;
     if !p.is_superadmin {
         return Err(forbidden("Superadmin access required."));
     }
     Ok(p)
+}
+
+async fn platform_audit(db: &Db, actor: &Principal, action: &str, id: &str, details: Value) -> ApiResult<()> {
+    db.query(
+        "INSERT INTO platform_auth_audit (actor_user_id, action, resource_id, details) VALUES (?, ?, ?, ?)",
+        &[DbValue::from(actor.user_id), DbValue::from(action), DbValue::from(id), DbValue::from(details.to_string())],
+    ).await?;
+    Ok(())
 }
 
 fn valid_provider_id(id: &str) -> ApiResult<String> {
@@ -72,7 +81,7 @@ pub async fn list_public_providers(st: &AuthState) -> ApiResult<Vec<PublicProvid
     let rows = st
         .db
         .query(
-            "SELECT provider_id, name FROM auth_providers WHERE enabled = ? ORDER BY name, provider_id",
+            "SELECT provider_id, name, kind FROM auth_providers WHERE enabled = ? ORDER BY name, provider_id",
             &[DbValue::Bool(true)],
         )
         .await?;
@@ -82,17 +91,17 @@ pub async fn list_public_providers(st: &AuthState) -> ApiResult<Vec<PublicProvid
             Some(PublicProviderInfo {
                 id: get_str(r, "provider_id")?,
                 name: get_str(r, "name")?,
-                kind: "oauth".to_string(),
+                kind: if get_str(r, "kind").as_deref() == Some("saml") { "saml" } else { "oauth" }.to_string(),
             })
         })
         .collect())
 }
 
-pub async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Option<DbProvider>> {
+pub(super) async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Option<DbProvider>> {
     let rows = st
         .db
         .query(
-            "SELECT provider_id, name, kind, client_id, client_secret_enc, auth_url, token_url, userinfo_url, scopes, saml_sso_url \
+            "SELECT provider_id, name, kind, client_id, client_secret_enc, auth_url, token_url, userinfo_url, scopes, saml_sso_url, saml_entity_id, saml_cert_pem \
              FROM auth_providers WHERE provider_id = ? AND enabled = ?",
             &[DbValue::from(id), DbValue::Bool(true)],
         )
@@ -102,11 +111,11 @@ pub async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Option<DbPr
     };
     let kind = get_str(r, "kind").unwrap_or_else(|| "oauth".into());
     if kind == "saml" {
-        return Ok(Some(DbProvider {
-            kind,
-            oauth: None,
-            saml_sso_url: get_str(r, "saml_sso_url"),
-        }));
+        return Ok(Some(DbProvider::Saml(SamlProvider {
+            sso_url: get_str(r, "saml_sso_url").unwrap_or_default(),
+            entity_id: get_str(r, "saml_entity_id").unwrap_or_default(),
+            certificate: get_str(r, "saml_cert_pem").unwrap_or_default(),
+        })));
     }
     let client_id = get_str(r, "client_id").unwrap_or_default();
     let secret_enc = get_str(r, "client_secret_enc").unwrap_or_default();
@@ -117,9 +126,7 @@ pub async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Option<DbPr
     };
     let pid = get_str(r, "provider_id").unwrap_or_default();
     let redirect_uri = format!("{}/api/auth/oauth/{}/callback", st.providers.public_base_url, pid);
-    Ok(Some(DbProvider {
-        kind: kind.clone(),
-        oauth: Some(OAuthProviderConfig {
+    Ok(Some(DbProvider::OAuth(OAuthProviderConfig {
             id: pid,
             display_name: get_str(r, "name").unwrap_or_default(),
             client_id,
@@ -130,9 +137,7 @@ pub async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Option<DbPr
             scopes: get_str(r, "scopes").unwrap_or_else(|| "openid email profile".into()),
             redirect_uri,
             response_mode_form_post: kind == "apple",
-        }),
-        saml_sso_url: None,
-    }))
+    })))
 }
 
 pub async fn admin_list_providers(
@@ -201,7 +206,7 @@ pub async fn admin_upsert_provider(
     p: Option<Extension<Principal>>,
     Json(body): Json<UpsertProviderPayload>,
 ) -> ApiResult<impl IntoResponse> {
-    require_superadmin(p)?;
+    let actor = require_superadmin(p)?;
     let pid = valid_provider_id(&body.provider_id)?;
     let name = body.name.trim();
     if name.is_empty() || name.len() > 80 {
@@ -231,20 +236,28 @@ pub async fn admin_upsert_provider(
     let scopes = opt(body.scopes, def_scopes);
     let saml_sso_url = opt(body.saml_sso_url, "");
     let saml_entity_id = opt(body.saml_entity_id, "");
-    let saml_cert_pem = opt(body.saml_cert_pem, "");
+    let (tx, db) = st.db.begin().await?;
+    let existing = db
+        .query("SELECT client_secret_enc, saml_cert_pem FROM auth_providers WHERE provider_id = ?", &[DbValue::from(pid.as_str())])
+        .await?;
+    let saml_cert_pem = opt(body.saml_cert_pem, "").or_else(|| {
+        existing.first().and_then(|r| get_str(r, "saml_cert_pem"))
+    });
 
     if kind == "saml" {
-        if saml_sso_url.is_none() {
-            return Err(bad_request("SAML SSO URL is required for SAML providers."));
-        }
+        let (Some(url), Some(id), Some(cert)) = (&saml_sso_url, &saml_entity_id, &saml_cert_pem) else {
+            return Err(bad_request("SAML SSO URL, IdP entity ID, and signing certificate are required."));
+        };
+        require_https(url)?;
+        SamlProvider { sso_url: url.clone(), entity_id: id.clone(), certificate: cert.clone() }
+            .descriptor().map_err(|_| bad_request("The SAML provider configuration is invalid."))?;
     } else if client_id.is_none() || auth_url.is_none() || token_url.is_none() {
         return Err(bad_request("client_id, auth_url, and token_url are required."));
+    } else {
+        for url in [&auth_url, &token_url, &userinfo_url].into_iter().flatten() {
+            require_https(url)?;
+        }
     }
-
-    let existing = st
-        .db
-        .query("SELECT client_secret_enc FROM auth_providers WHERE provider_id = ?", &[DbValue::from(pid.as_str())])
-        .await?;
     let secret_enc = match body.client_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => Some(st.secrets.seal(raw)?),
         None => existing.first().and_then(|r| get_str(r, "client_secret_enc")),
@@ -252,7 +265,7 @@ pub async fn admin_upsert_provider(
 
     let now_ts = ts(now());
     if existing.is_empty() {
-        st.db
+        db
             .query(
                 &format!(
                     "INSERT INTO auth_providers \
@@ -280,12 +293,12 @@ pub async fn admin_upsert_provider(
             )
             .await?;
     } else {
-        st.db
+        let updated = db
             .query(
                 &format!(
                     "UPDATE auth_providers SET name = ?, kind = ?, enabled = ?, client_id = ?, client_secret_enc = ?, \
                      auth_url = ?, token_url = ?, userinfo_url = ?, scopes = ?, saml_sso_url = ?, saml_entity_id = ?, saml_cert_pem = ?, updated_at = {} \
-                     WHERE provider_id = ?",
+                     WHERE provider_id = ? RETURNING provider_id",
                     st.db.ts()
                 ),
                 &[
@@ -306,12 +319,26 @@ pub async fn admin_upsert_provider(
                 ],
             )
             .await?;
+        if updated.is_empty() {
+            return Err(not_found("Identity provider not found."));
+        }
     }
 
+    let action = if existing.is_empty() { "AUTH_PROVIDER_CREATE" } else { "AUTH_PROVIDER_UPDATE" };
+    platform_audit(&db, &actor, action, &pid, json!({ "kind": kind, "enabled": body.enabled })).await?;
+    tx.commit().await?;
     Ok((
         if existing.is_empty() { StatusCode::CREATED } else { StatusCode::OK },
         Json(json!({ "provider_id": pid, "name": name, "kind": kind, "enabled": body.enabled })),
     ))
+}
+
+fn require_https(value: &str) -> ApiResult<()> {
+    let url = reqwest::Url::parse(value).map_err(|_| bad_request("Invalid provider URL."))?;
+    if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err(bad_request("Provider endpoints must be HTTPS URLs without credentials or fragments."));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -325,9 +352,9 @@ pub async fn admin_toggle_provider(
     Path(provider_id): Path<String>,
     Json(body): Json<ToggleProviderPayload>,
 ) -> ApiResult<impl IntoResponse> {
-    require_superadmin(p)?;
-    let rows = st
-        .db
+    let actor = require_superadmin(p)?;
+    let (tx, db) = st.db.begin().await?;
+    let rows = db
         .query(
             &format!("UPDATE auth_providers SET enabled = ?, updated_at = {} WHERE provider_id = ? RETURNING provider_id", st.db.ts()),
             &[DbValue::Bool(body.enabled), DbValue::from(ts(now())), DbValue::from(provider_id.trim())],
@@ -336,6 +363,8 @@ pub async fn admin_toggle_provider(
     if rows.is_empty() {
         return Err(not_found("Identity provider not found."));
     }
+    platform_audit(&db, &actor, "AUTH_PROVIDER_TOGGLE", provider_id.trim(), json!({ "enabled": body.enabled })).await?;
+    tx.commit().await?;
     Ok(Json(json!({ "provider_id": provider_id, "enabled": body.enabled })))
 }
 
@@ -344,9 +373,9 @@ pub async fn admin_delete_provider(
     p: Option<Extension<Principal>>,
     Path(provider_id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    require_superadmin(p)?;
-    let rows = st
-        .db
+    let actor = require_superadmin(p)?;
+    let (tx, db) = st.db.begin().await?;
+    let rows = db
         .query(
             "DELETE FROM auth_providers WHERE provider_id = ? RETURNING provider_id",
             &[DbValue::from(provider_id.trim())],
@@ -355,6 +384,8 @@ pub async fn admin_delete_provider(
     if rows.is_empty() {
         return Err(not_found("Identity provider not found."));
     }
+    platform_audit(&db, &actor, "AUTH_PROVIDER_DELETE", provider_id.trim(), json!({})).await?;
+    tx.commit().await?;
     Ok(Json(json!({ "message": "Identity provider deleted", "type": "success" })))
 }
 
@@ -368,7 +399,7 @@ pub async fn is_self_registration_allowed(db: &crate::db::Db) -> ApiResult<bool>
     Ok(rows
         .first()
         .and_then(|r| get_str(r, "setting_value"))
-        .map(|v| v != "false" && v != "0")
+        .map(|v| matches!(v.as_str(), "true" | "1"))
         .unwrap_or(true))
 }
 
@@ -391,33 +422,19 @@ pub async fn admin_update_settings(
     p: Option<Extension<Principal>>,
     Json(body): Json<UpdateSettingsPayload>,
 ) -> ApiResult<impl IntoResponse> {
-    require_superadmin(p)?;
+    let actor = require_superadmin(p)?;
     let val = if body.allow_self_registration { "true" } else { "false" };
     let now_ts = ts(now());
-    let existing = st
-        .db
-        .query("SELECT 1 AS x FROM app_settings WHERE setting_key = 'allow_self_registration'", &[])
-        .await?;
-    if existing.is_empty() {
-        st.db
-            .query(
-                &format!(
-                    "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES ('allow_self_registration', ?, {})",
-                    st.db.ts()
-                ),
-                &[DbValue::from(val), DbValue::from(now_ts.as_str())],
-            )
-            .await?;
-    } else {
-        st.db
-            .query(
-                &format!(
-                    "UPDATE app_settings SET setting_value = ?, updated_at = {} WHERE setting_key = 'allow_self_registration'",
-                    st.db.ts()
-                ),
-                &[DbValue::from(val), DbValue::from(now_ts.as_str())],
-            )
-            .await?;
-    }
+    let (tx, db) = st.db.begin().await?;
+    db.query(
+        &format!(
+            "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES ('allow_self_registration', ?, {}) \
+             ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at",
+            db.ts()
+        ),
+        &[DbValue::from(val), DbValue::from(now_ts.as_str())],
+    ).await?;
+    platform_audit(&db, &actor, "AUTH_SETTING_UPDATE", "allow_self_registration", json!({ "enabled": body.allow_self_registration })).await?;
+    tx.commit().await?;
     Ok(Json(json!({ "allow_self_registration": body.allow_self_registration })))
 }

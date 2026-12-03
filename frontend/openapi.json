@@ -4790,6 +4790,180 @@
         ]
       }
     },
+    "/api/auth/oauth/{provider}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start OAuth or SAML sign-in in the current browser",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "json"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider URL when mode=json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
+                }
+              }
+            }
+          },
+          "307": {
+            "description": "Redirect to the provider"
+          }
+        }
+      }
+    },
+    "/api/auth/oauth/{provider}/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Complete OAuth sign-in",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect after successful sign-in or to MFA"
+          },
+          "400": {
+            "description": "Invalid callback input"
+          },
+          "401": {
+            "description": "Sign-in could not be verified"
+          },
+          "403": {
+            "description": "Account creation is disabled"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Complete OAuth form-post or SAML sign-in",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "error": {
+                        "type": "string"
+                      }
+                    },
+                    "required": []
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "SAMLResponse": {
+                        "type": "string"
+                      },
+                      "RelayState": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "SAMLResponse",
+                      "RelayState"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "303": {
+            "description": "Redirect after successful sign-in or to MFA"
+          },
+          "400": {
+            "description": "Invalid callback input"
+          },
+          "401": {
+            "description": "Sign-in could not be verified"
+          },
+          "403": {
+            "description": "Account creation is disabled"
+          }
+        }
+      }
+    },
     "/api/files/{file_id}/content": {
       "get": {
         "tags": [

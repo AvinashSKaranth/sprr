@@ -71,7 +71,7 @@ if (existsSync(resolve(root, '.git')) && existsSync(resolve(root, '.githooks')))
 const upDir = resolve(root, 'migrations/up');
 const downDir = resolve(root, 'migrations/down');
 const hasMigrations =
-  existsSync(upDir) && readdirSync(upDir).some((f) => f.endsWith('.sql'));
+  existsSync(upDir) && readdirSync(upDir).some((f) => f.endsWith('_create_initial_schema.sql'));
 
 if (!hasMigrations) {
   const upTemplatePath = resolve(__dirname, 'templates/initial_up.sql');

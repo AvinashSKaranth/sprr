@@ -1050,7 +1050,7 @@ async fn superadmin_registers_external_providers() {
     assert_eq!(r.status, StatusCode::CREATED);
     let root_tok = r.body["token"].as_str().unwrap().to_string();
 
-    // Superadmin registers Okta OIDC and SAML
+    // Superadmin registers Okta OIDC.
     let okta = t
         .post(
             "/api/auth/admin/providers",
@@ -1075,6 +1075,14 @@ async fn superadmin_registers_external_providers() {
         .unwrap()
         .iter()
         .any(|p| p["id"] == "okta-prod" && p["name"] == "Okta SSO"));
+
+    let callback = t.router.clone().oneshot(
+        Request::post("/api/auth/oauth/okta-prod/callback")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, format!("sprr_session={root_tok}"))
+            .body(Body::from("code=unused&state=missing-browser-proof")).unwrap(),
+    ).await.unwrap();
+    assert_eq!(callback.status(), StatusCode::UNAUTHORIZED);
 
     // Disabling hides it from /api/auth/providers
     assert_eq!(
@@ -1111,4 +1119,24 @@ async fn superadmin_registers_external_providers() {
             .status,
         StatusCode::FORBIDDEN
     );
+    let magic = t.post("/api/auth/email/magic-link", None, json!({ "email": "blocked@example.com" })).await;
+    assert_eq!(
+        t.post("/api/auth/email/verify", None, json!({ "email": "blocked@example.com", "code": magic.body["dev_code"] })).await.status,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": true })))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let audit = t.app.db.query(
+        "SELECT action, details FROM platform_auth_audit WHERE resource_id = ? ORDER BY platform_auth_audit_id",
+        &[dbmr::DbValue::from("okta-prod")],
+    ).await.unwrap();
+    let audit = audit.iter().map(dbmr::core::types::row_to_json).collect::<Vec<_>>();
+    assert_eq!(audit[0]["action"], "AUTH_PROVIDER_CREATE");
+    assert_eq!(audit[1]["action"], "AUTH_PROVIDER_TOGGLE");
+    assert_eq!(audit[2]["action"], "AUTH_PROVIDER_DELETE");
+    assert!(!audit.iter().any(|event| event.to_string().contains("sec-456")));
 }

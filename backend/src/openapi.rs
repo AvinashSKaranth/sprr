@@ -65,16 +65,15 @@ fn op(tag: &str, summary: &str, body: Option<Value>, status: u16, resp: Value) -
     o
 }
 
-fn path_params(path: &str) -> Value {
-    let params: Vec<Value> = path
+fn path_params(path: &str) -> Vec<Value> {
+    path
         .split('/')
         .filter_map(|seg| seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
         .map(|name| {
             let schema = if name.ends_with("_id") && !matches!(name, "session_id" | "tenant_id" | "provider_id") { i() } else { s() };
             json!({ "name": name, "in": "path", "required": true, "schema": schema })
         })
-        .collect();
-    json!(params)
+        .collect()
 }
 
 fn msg() -> Value {
@@ -335,8 +334,8 @@ pub fn extend(spec: &mut Value) {
         let entry = paths.entry(path).or_insert_with(|| json!({}));
         entry[method] = op(tag, summary, body, status, resp);
         let params = path_params(path);
-        if params.as_array().is_some_and(|a| !a.is_empty()) {
-            entry[method]["parameters"] = params;
+        if !params.is_empty() {
+            entry[method]["parameters"] = json!(params);
         }
     }
     if let Some(get_tenants) = paths.get_mut("/api/tenants").and_then(|v| v.get_mut("get")) {
@@ -346,6 +345,46 @@ pub fn extend(spec: &mut Value) {
             { "name": "offset", "in": "query", "required": false, "schema": { "type": "integer" } },
         ]);
     }
+    let sso_start = "/api/auth/oauth/{provider}";
+    let mut start_params = path_params(sso_start);
+    start_params.push(json!({ "name": "mode", "in": "query", "schema": { "enum": ["json"] } }));
+    paths.insert(sso_start.into(), json!({ "get": {
+        "tags": ["auth"],
+        "summary": "Start OAuth or SAML sign-in in the current browser",
+        "parameters": start_params,
+        "responses": {
+            "200": { "description": "Provider URL when mode=json", "content": { "application/json": { "schema": obj(&[("url", s())]) } } },
+            "307": { "description": "Redirect to the provider" },
+        },
+    }}));
+    let sso_callback = "/api/auth/oauth/{provider}/callback";
+    let mut callback_params = path_params(sso_callback);
+    callback_params.extend(["code", "state", "error"].map(|name| json!({
+        "name": name, "in": "query", "schema": s()
+    })));
+    let callback_responses = json!({
+        "303": { "description": "Redirect after successful sign-in or to MFA" },
+        "400": { "description": "Invalid callback input" },
+        "401": { "description": "Sign-in could not be verified" },
+        "403": { "description": "Account creation is disabled" },
+    });
+    paths.insert(sso_callback.into(), json!({
+        "get": {
+            "tags": ["auth"],
+            "summary": "Complete OAuth sign-in",
+            "parameters": callback_params,
+            "responses": callback_responses,
+        },
+        "post": {
+            "tags": ["auth"],
+            "summary": "Complete OAuth form-post or SAML sign-in",
+            "parameters": path_params(sso_callback),
+            "requestBody": { "required": true, "content": { "application/x-www-form-urlencoded": { "schema": {
+                "oneOf": [obj2(&[], &[("code", s()), ("state", s()), ("error", s())]), obj(&[("SAMLResponse", s()), ("RelayState", s())])]
+            } } } },
+            "responses": callback_responses,
+        },
+    }));
     // Multipart upload and binary download don't fit the JSON helper.
     paths.entry("/api/files").or_insert_with(|| json!({}))["post"] = json!({
         "tags": ["files"],

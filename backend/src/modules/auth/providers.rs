@@ -283,11 +283,21 @@ pub fn build_oauth_authorize_url(cfg: &OAuthProviderConfig, state: &str) -> Stri
     url
 }
 
-pub async fn exchange_oauth_code_for_email(
+pub(super) enum OAuthEmail {
+    Verified(String),
+    RequiresEmailProof(String),
+}
+
+pub(super) async fn exchange_oauth_code_for_email(
     cfg: &OAuthProviderConfig,
     code: &str,
-) -> Result<(String, Option<String>), String> {
-    let client = reqwest::Client::new();
+) -> Result<OAuthEmail, String> {
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| "Could not initialize the OAuth client".to_string())?;
 
     let token_res = client
         .post(&cfg.token_url)
@@ -304,9 +314,7 @@ pub async fn exchange_oauth_code_for_email(
         .map_err(|e| format!("OAuth token request failed: {e}"))?;
 
     if !token_res.status().is_success() {
-        let status = token_res.status();
-        let body = token_res.text().await.unwrap_or_default();
-        return Err(format!("OAuth token exchange returned {status}: {body}"));
+        return Err(format!("OAuth token exchange returned {}", token_res.status()));
     }
 
     let token_json: Value = token_res
@@ -314,14 +322,14 @@ pub async fn exchange_oauth_code_for_email(
         .await
         .map_err(|e| format!("Invalid OAuth token JSON: {e}"))?;
 
-    // Apple (and OIDC providers) include email inside id_token JWT claims
-    if cfg.id == "apple" {
+    // Apple returns its ID token directly over TLS from the pinned token endpoint.
+    if cfg.response_mode_form_post && cfg.token_url == "https://appleid.apple.com/auth/token" {
         if let Some(id_token) = token_json.get("id_token").and_then(|v| v.as_str()) {
             if let Some(email) = extract_email_from_jwt(id_token) {
-                return Ok((email, None));
+                return Ok(OAuthEmail::Verified(email));
             }
         }
-        return Err("Apple id_token did not contain an email claim".to_string());
+        return Err("Apple id_token did not contain a verified email claim".to_string());
     }
 
     let access_token = token_json
@@ -339,9 +347,7 @@ pub async fn exchange_oauth_code_for_email(
         .map_err(|e| format!("OAuth userinfo request failed: {e}"))?;
 
     if !user_res.status().is_success() {
-        let status = user_res.status();
-        let body = user_res.text().await.unwrap_or_default();
-        return Err(format!("OAuth userinfo returned {status}: {body}"));
+        return Err(format!("OAuth userinfo returned {}", user_res.status()));
     }
 
     let user_json: Value = user_res
@@ -349,21 +355,12 @@ pub async fn exchange_oauth_code_for_email(
         .await
         .map_err(|e| format!("Invalid OAuth userinfo JSON: {e}"))?;
 
-    let name = user_json
-        .get("name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    if let Some(email) = user_json
-        .get("email")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-    {
-        return Ok((email.to_string(), name));
+    if let Some(email) = verified_email(&user_json) {
+        return Ok(OAuthEmail::Verified(email.to_owned()));
     }
 
     // GitHub fallback: fetch /user/emails when primary email is private
-    if cfg.id == "github" {
+    if cfg.userinfo_url == "https://api.github.com/user" {
         let emails_res = client
             .get("https://api.github.com/user/emails")
             .bearer_auth(access_token)
@@ -377,27 +374,47 @@ pub async fn exchange_oauth_code_for_email(
             let emails: Vec<Value> = emails_res.json().await.unwrap_or_default();
             if let Some(primary) = emails
                 .iter()
-                .find(|e| e.get("primary").and_then(|v| v.as_bool()) == Some(true))
-                .or_else(|| emails.first())
+                .find(|e| e["primary"].as_bool() == Some(true) && e["verified"].as_bool() == Some(true))
                 .and_then(|e| e.get("email"))
                 .and_then(|v| v.as_str())
+                .filter(|email| crate::util::valid_email(email))
             {
-                return Ok((primary.to_string(), name));
+                return Ok(OAuthEmail::Verified(primary.to_owned()));
             }
         }
     }
 
-    Err(format!("{} userinfo did not return an email address", cfg.display_name))
+    claimed_email(&user_json)
+        .map(|email| OAuthEmail::RequiresEmailProof(email.to_owned()))
+        .ok_or_else(|| format!("{} did not return an email address", cfg.display_name))
+}
+
+fn claimed_email(claims: &Value) -> Option<&str> {
+    claims["email"].as_str().filter(|email| crate::util::valid_email(email))
+}
+
+fn verified_email(claims: &Value) -> Option<&str> {
+    let verified = &claims["email_verified"];
+    if verified.as_bool() != Some(true) && verified.as_str() != Some("true") {
+        return None;
+    }
+    claimed_email(claims)
+}
+
+#[cfg(test)]
+#[test]
+fn provider_email_requires_an_explicit_verification_claim() {
+    assert_eq!(verified_email(&json!({ "email": "alex@example.com" })), None);
+    assert_eq!(verified_email(&json!({ "email": "alex@example.com", "email_verified": false })), None);
+    assert_eq!(verified_email(&json!({ "email": "alex@example.com", "email_verified": true })), Some("alex@example.com"));
+    assert_eq!(verified_email(&json!({ "email": "alex@example.com", "email_verified": "true" })), Some("alex@example.com"));
 }
 
 fn extract_email_from_jwt(jwt: &str) -> Option<String> {
     let payload_b64 = jwt.split('.').nth(1)?;
     let decoded = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
     let claims: Value = serde_json::from_slice(&decoded).ok()?;
-    claims
-        .get("email")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+    verified_email(&claims).map(str::to_owned)
 }
 
 pub async fn send_email(

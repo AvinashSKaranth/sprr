@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use axum::{
-    extract::{Request, State},
+    extract::{MatchedPath, Request, State},
     http::{header, HeaderMap, Method},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -305,6 +305,12 @@ pub async fn principal_middleware(
     mut req: Request,
     next: Next,
 ) -> Response {
+    // The IdP cannot send our CSRF header. This callback verifies its own
+    // one-time state and browser proof before accepting a sign-in.
+    if req.method() == Method::POST && req.extensions().get::<MatchedPath>()
+        .is_some_and(|path| path.as_str() == "/api/auth/oauth/{provider}/callback") {
+        return next.run(req).await;
+    }
     let headers = req.headers();
     let resolved = match bearer(headers) {
         Some(tok) if tok.starts_with(API_KEY_PREFIX) => resolve_api_key(&st.db, &tok).await,

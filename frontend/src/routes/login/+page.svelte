@@ -4,9 +4,10 @@
   import { session } from '$lib/session.svelte';
 
   const initialMode = $derived(page.query.mode === 'register' ? 'register' : 'login');
+  const verifyEmail = $derived(page.query.verify_email === '1');
 
   $effect(() => {
-    if (!session.isLoading && session.isAuthenticated) {
+    if (!verifyEmail && !session.isLoading && session.isAuthenticated) {
       goto('/', { replace: true });
     }
   });
@@ -17,6 +18,9 @@
     <h1>Sign in to SPRR</h1>
     <p>Access your multi-tenant workspace or create a new organization.</p>
   </div>
+  {#if verifyEmail}
+    <p role="status">Check your inbox for a link to verify your email address and finish signing in.</p>
+  {/if}
   <AuthModal {initialMode} />
 </div>
 

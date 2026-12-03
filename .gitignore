@@ -20,7 +20,8 @@ dist/
 .env
 .env.local
 backups/
-migrations/
+migrations/*/*
+!migrations/*/20261203192124_platform_auth_audit.sql
 .vscode/
 .idea/
 *.swp
