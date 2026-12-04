@@ -99,4 +99,4 @@ jobs:
           mkdir -p migrations/up migrations/down
           cp scripts/templates/initial_up.sql migrations/up/20261121000000_create_initial_schema.sql
           cp scripts/templates/initial_down.sql migrations/down/20261121000000_create_initial_schema.sql
-          docker compose build
+          SESSION_SECRET="$(openssl rand -hex 32)" docker compose build
