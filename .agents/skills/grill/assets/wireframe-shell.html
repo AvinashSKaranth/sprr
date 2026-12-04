@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en" x-data="wireframeApp()" :class="{ 'dark': darkMode }">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{PROJECT_NAME}} — Interactive Wireframe & Flow Specification</title>
+
+    <!-- 1. Google Fonts (Replace or extend families based on Phase 0 Brownfield extraction or Phase 2 Greenfield choice) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- 2. Tailwind CSS CDN + Locked Design System Tokens -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ["Inter", "system-ui", "sans-serif"],
+              display: ["Plus Jakarta Sans", "Inter", "sans-serif"],
+              mono: ["JetBrains Mono", "monospace"],
+            },
+            colors: {
+              brand: {
+                50: "#eef2ff",
+                100: "#e0e7ff",
+                500: "#6366f1",
+                600: "#4f46e5",
+                700: "#4338ca",
+              },
+              surface: {
+                light: "#ffffff",
+                muted: "#f8fafc",
+                dark: "#0f172a",
+                cardDark: "#1e293b",
+              },
+            },
+          },
+        },
+      };
+    </script>
+
+    <!-- 3. Alpine.js CDN -->
+    <script
+      defer
+      src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"
+    ></script>
+
+    <style>
+      [x-cloak] {
+        display: none !important;
+      }
+    </style>
+  </head>
+
+  <body
+    class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased min-h-screen flex flex-col"
+  >
+    <!-- =====================================================================
+       PROTOTYPE INSPECTOR BAR (Top Dev Toolbar for Story/State/Viewport Testing)
+       ===================================================================== -->
+    <div
+      class="sticky top-0 z-50 bg-slate-900 text-slate-100 border-b border-slate-800 px-4 py-2 text-xs flex flex-wrap items-center justify-between gap-3"
+    >
+      <div class="flex items-center gap-3">
+        <span
+          class="px-2 py-0.5 rounded bg-brand-600 text-white font-mono font-semibold"
+          >ai-grill wireframe</span
+        >
+        <span class="font-medium text-slate-300" x-text="projectName"></span>
+        <span class="hidden sm:inline-block text-slate-500">|</span>
+        <span
+          class="hidden sm:inline-block font-mono text-amber-400"
+          x-text="'Mode: ' + appMode"
+        ></span>
+      </div>
+
+      <!-- Screen / Story Switcher -->
+      <div class="flex items-center gap-2">
+        <label class="text-slate-400 font-mono">View:</label>
+        <select
+          x-model="currentView"
+          class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-white font-mono focus:outline-none focus:border-brand-500"
+        >
+          <template x-for="view in views" :key="view.id">
+            <option
+              :value="view.id"
+              x-text="view.storyId + ' — ' + view.label"
+            ></option>
+          </template>
+        </select>
+      </div>
+
+      <!-- UI State Simulator (Happy / Loading / Empty / Error) -->
+      <div
+        class="flex items-center gap-1 bg-slate-800 p-0.5 rounded border border-slate-700"
+      >
+        <template
+          x-for="st in ['happy', 'loading', 'empty', 'error']"
+          :key="st"
+        >
+          <button
+            @click="uiState = st"
+            :class="uiState === st ? 'bg-brand-600 text-white' : 'text-slate-400 hover:text-white'"
+            class="px-2 py-0.5 rounded capitalize font-mono transition"
+            x-text="st"
+          ></button>
+        </template>
+      </div>
+
+      <!-- Viewport & Theme Controls -->
+      <div class="flex items-center gap-2">
+        <div
+          class="hidden md:flex items-center gap-1 bg-slate-800 p-0.5 rounded border border-slate-700 font-mono"
+        >
+          <button
+            @click="viewport = 'full'"
+            :class="viewport === 'full' ? 'bg-slate-700 text-white' : 'text-slate-400'"
+            class="px-2 py-0.5 rounded"
+          >
+            Desktop
+          </button>
+          <button
+            @click="viewport = 'tablet'"
+            :class="viewport === 'tablet' ? 'bg-slate-700 text-white' : 'text-slate-400'"
+            class="px-2 py-0.5 rounded"
+          >
+            Tablet
+          </button>
+          <button
+            @click="viewport = 'mobile'"
+            :class="viewport === 'mobile' ? 'bg-slate-700 text-white' : 'text-slate-400'"
+            class="px-2 py-0.5 rounded"
+          >
+            Mobile
+          </button>
+        </div>
+        <button
+          @click="darkMode = !darkMode"
+          class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-slate-200 transition"
+          x-text="darkMode ? 'Light' : 'Dark'"
+        ></button>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+       RESPONSIVE APPLICATION CONTAINER
+       ===================================================================== -->
+    <div class="flex-1 flex justify-center p-0 md:p-4 transition-all">
+      <div
+        :class="{
+        'w-full': viewport === 'full',
+        'w-[768px] border border-slate-300 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden': viewport === 'tablet',
+        'w-[390px] border border-slate-300 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden': viewport === 'mobile'
+      }"
+        class="bg-white dark:bg-slate-900 min-h-[calc(100vh-3rem)] flex flex-col md:flex-row transition-all duration-200"
+      >
+        <!-- App Sidebar Navigation -->
+        <aside
+          class="w-full md:w-64 bg-slate-100/80 dark:bg-slate-900 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col justify-between"
+        >
+          <div>
+            <div class="flex items-center justify-between mb-6">
+              <span
+                class="font-display font-bold text-lg tracking-tight"
+                x-text="projectName"
+              ></span>
+              <span
+                class="text-xs font-mono px-2 py-0.5 rounded bg-brand-100 dark:bg-brand-500/20 text-brand-700 dark:text-brand-300"
+                >v1 Spec</span
+              >
+            </div>
+
+            <nav class="space-y-1">
+              <template x-for="view in views" :key="view.id">
+                <button
+                  @click="currentView = view.id"
+                  :class="currentView === view.id
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'"
+                  class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition"
+                >
+                  <span x-text="view.label"></span>
+                  <span
+                    class="text-[11px] font-mono opacity-75"
+                    x-text="view.storyId"
+                  ></span>
+                </button>
+              </template>
+            </nav>
+          </div>
+
+          <!-- Active Story Acceptance Criteria Drawer Trigger -->
+          <div
+            class="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800"
+          >
+            <button
+              @click="showSpecModal = true"
+              class="w-full py-2 px-3 rounded-lg bg-slate-200/80 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-xs font-mono text-left flex items-center justify-between transition"
+            >
+              <span>View Linked Spec</span>
+              <span
+                class="text-brand-600 dark:text-brand-400 font-semibold"
+                x-text="activeViewObj().storyId"
+              ></span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Screen Workspace -->
+        <main class="flex-1 p-6 overflow-y-auto space-y-6">
+          <!-- Contextual Story Header Banner -->
+          <div
+            class="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800"
+          >
+            <div>
+              <div class="flex items-center gap-2">
+                <span
+                  class="text-xs font-mono px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                  x-text="activeViewObj().storyId"
+                ></span>
+                <h1
+                  class="text-xl font-display font-bold"
+                  x-text="activeViewObj().label"
+                ></h1>
+              </div>
+              <p
+                class="text-sm text-slate-500 dark:text-slate-400 mt-1"
+                x-text="activeViewObj().description"
+              ></p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                @click="triggerToast('Primary action executed for ' + activeViewObj().storyId)"
+                class="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium shadow-sm transition"
+              >
+                Primary Action
+              </button>
+            </div>
+          </div>
+
+          <!-- STATE 1: LOADING SKELETON -->
+          <div
+            x-show="uiState === 'loading'"
+            x-cloak
+            class="space-y-4 animate-pulse"
+          >
+            <div class="h-24 bg-slate-200 dark:bg-slate-800 rounded-xl"></div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div class="h-32 bg-slate-200 dark:bg-slate-800 rounded-xl"></div>
+              <div class="h-32 bg-slate-200 dark:bg-slate-800 rounded-xl"></div>
+              <div class="h-32 bg-slate-200 dark:bg-slate-800 rounded-xl"></div>
+            </div>
+          </div>
+
+          <!-- STATE 2: EMPTY STATE -->
+          <div
+            x-show="uiState === 'empty'"
+            x-cloak
+            class="p-12 text-center border-2 border-dashed border-slate-300 dark:border-slate-800 rounded-2xl"
+          >
+            <p class="text-base font-semibold">
+              No records found for this view
+            </p>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+              Matches the empty-state acceptance criteria in
+              <span class="font-mono" x-text="activeViewObj().storyId"></span>.
+            </p>
+            <button
+              @click="uiState = 'happy'"
+              class="mt-4 px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium"
+            >
+              Populate Sample Data
+            </button>
+          </div>
+
+          <!-- STATE 3: ERROR / EDGE CASE STATE -->
+          <div
+            x-show="uiState === 'error'"
+            x-cloak
+            class="p-6 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl text-red-800 dark:text-red-200"
+          >
+            <h3 class="font-semibold text-sm">
+              Simulated Failure / Validation Boundary
+            </h3>
+            <p class="text-xs mt-1">
+              Verifies graceful degradation and user recovery when upstream API
+              or validation fails.
+            </p>
+            <button
+              @click="uiState = 'happy'"
+              class="mt-3 px-3 py-1.5 rounded bg-red-600 text-white text-xs font-mono"
+            >
+              Retry Request
+            </button>
+          </div>
+
+          <!-- STATE 4: HAPPY PATH VIEWS (Agent injects US-001, US-002, ... screens here) -->
+          <div x-show="uiState === 'happy'" class="space-y-6">
+            <!-- VIEW 1: US-001 -->
+            <section x-show="currentView === 'view-1'" class="space-y-6">
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <template x-for="metric in metrics" :key="metric.label">
+                  <div
+                    class="p-5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800"
+                  >
+                    <span
+                      class="text-xs font-medium text-slate-500 dark:text-slate-400"
+                      x-text="metric.label"
+                    ></span>
+                    <div
+                      class="text-2xl font-display font-bold mt-1"
+                      x-text="metric.value"
+                    ></div>
+                    <span
+                      class="text-xs font-mono text-emerald-600 dark:text-emerald-400"
+                      x-text="metric.delta"
+                    ></span>
+                  </div>
+                </template>
+              </div>
+            </section>
+
+            <!-- VIEW 2: US-002 -->
+            <section
+              x-show="currentView === 'view-2'"
+              x-cloak
+              class="space-y-6"
+            >
+              <div
+                class="p-6 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800"
+              >
+                <h2 class="text-base font-semibold mb-4">
+                  Interactive Workflow Form (US-002)
+                </h2>
+                <form
+                  @submit.prevent="triggerToast('Saved record successfully')"
+                  class="space-y-4 max-w-lg"
+                >
+                  <div>
+                    <label class="block text-xs font-medium mb-1"
+                      >Resource Name</label
+                    >
+                    <input
+                      type="text"
+                      x-model="form.name"
+                      required
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    class="px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-medium"
+                  >
+                    Submit
+                  </button>
+                </form>
+              </div>
+            </section>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+       SPEC & ACCEPTANCE CRITERIA MODAL
+       ===================================================================== -->
+    <div
+      x-show="showSpecModal"
+      x-cloak
+      class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        @click.outside="showSpecModal = false"
+        class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl"
+      >
+        <div class="flex items-center justify-between">
+          <span
+            class="font-mono text-xs px-2 py-0.5 rounded bg-brand-600 text-white"
+            x-text="activeViewObj().storyId"
+          ></span>
+          <button
+            @click="showSpecModal = false"
+            class="text-slate-400 hover:text-slate-600 text-sm font-mono"
+          >
+            ESC
+          </button>
+        </div>
+        <h3 class="text-lg font-bold" x-text="activeViewObj().label"></h3>
+        <p
+          class="text-sm text-slate-600 dark:text-slate-300"
+          x-text="activeViewObj().gherkin"
+        ></p>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+       TOAST NOTIFICATION
+       ===================================================================== -->
+    <div
+      x-show="toastMessage"
+      x-transition
+      x-cloak
+      class="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 text-xs font-mono"
+    >
+      <span x-text="toastMessage"></span>
+    </div>
+
+    <!-- =====================================================================
+       ALPINE.JS APPLICATION STATE
+       ===================================================================== -->
+    <script>
+      function wireframeApp() {
+        return {
+          projectName: "{{PROJECT_NAME}}",
+          appMode: "{{GREENFIELD_OR_BROWNFIELD}}",
+          darkMode: true,
+          viewport: "full",
+          uiState: "happy",
+          currentView: "view-1",
+          showSpecModal: false,
+          toastMessage: "",
+          form: { name: "Production Pipeline Alpha" },
+          views: [
+            {
+              id: "view-1",
+              storyId: "US-001",
+              label: "Primary Overview",
+              description:
+                "Core operational overview mapped to FR-001 and ADR-005.",
+              gherkin:
+                "Given an authenticated user, When they load the overview, Then real-time status metrics and recent actions are displayed.",
+            },
+            {
+              id: "view-2",
+              storyId: "US-002",
+              label: "Create / Mutate Flow",
+              description:
+                "Interactive creation and validation flow mapped to FR-002.",
+              gherkin:
+                "Given valid form inputs, When submitted, Then state updates and confirmation toast is shown.",
+            },
+          ],
+          metrics: [
+            {
+              label: "Active Workloads",
+              value: "128",
+              delta: "+14.2% vs last week",
+            },
+            {
+              label: "P95 Latency",
+              value: "42ms",
+              delta: "Within NFR-005 budget",
+            },
+            {
+              label: "Coverage Gate",
+              value: "86.4%",
+              delta: "Passing (>= 80%)",
+            },
+          ],
+          activeViewObj() {
+            return (
+              this.views.find((v) => v.id === this.currentView) || this.views[0]
+            );
+          },
+          triggerToast(msg) {
+            this.toastMessage = msg;
+            setTimeout(() => {
+              this.toastMessage = "";
+            }, 2600);
+          },
+        };
+      }
+    </script>
+  </body>
+</html>

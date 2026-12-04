@@ -1,0 +1,42 @@
+{
+  "name": "sprr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SPRR Full-Stack Webapp Template: Svelte 5 + Postgres/SQLite + Rust (dbmr) + Redis/Memory",
+  "scripts": {
+    "dev": "concurrently -n \"backend,frontend\" -c \"yellow,cyan\" \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "node scripts/dev-backend.mjs",
+    "dev:frontend": "npm run --prefix frontend dev",
+    "start": "docker compose up",
+    "build": "npm run build:backend && npm run build:frontend",
+    "build:backend": "cargo build --release --manifest-path backend/Cargo.toml",
+    "build:frontend": "npm run --prefix frontend build",
+    "migrate": "cargo run --manifest-path backend/Cargo.toml --bin migrate -- up",
+    "migrate:down": "cargo run --manifest-path backend/Cargo.toml --bin migrate -- down",
+    "migrate:status": "cargo run --manifest-path backend/Cargo.toml --bin migrate -- status",
+    "db:backup": "node scripts/db-backup.mjs backup",
+    "db:restore": "node scripts/db-backup.mjs restore",
+    "migration-add": "node scripts/migration-add.mjs",
+    "gen:api": "node scripts/gen-api.mjs",
+    "gen:crud": "node scripts/gen-crud.mjs",
+    "seed": "cargo run --manifest-path backend/Cargo.toml --bin seed",
+    "test": "node scripts/run-full-suite.mjs",
+    "test:backend": "node scripts/test-with-postgres-tmpfs.mjs",
+    "test:postgres": "node scripts/test-with-postgres-tmpfs.mjs",
+    "test:sqlite": "cargo test --manifest-path backend/Cargo.toml",
+    "test:frontend": "npm run --prefix frontend check && npm run --prefix frontend test",
+    "test:e2e": "npm run --prefix frontend test:e2e",
+    "test:coverage": "node scripts/run-full-suite.mjs",
+    "security:check": "sh .githooks/pre-push",
+    "setup:hooks": "git config core.hooksPath .githooks",
+    "init": "node scripts/init.mjs",
+    "docker:build": "docker compose build",
+    "docker:publish": "docker compose build && docker compose push",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "deploy": "docker compose up -d --build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

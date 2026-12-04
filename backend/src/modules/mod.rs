@@ -1,0 +1,10 @@
+pub mod api_keys;
+pub mod audit;
+pub mod auth;
+pub mod files;
+pub mod health;
+pub mod jobs;
+pub mod outbox;
+pub mod rbac;
+pub mod tenants;
+// gen:crud mod

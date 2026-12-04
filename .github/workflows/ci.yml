@@ -1,0 +1,102 @@
+name: SPRR CI/CD Pipeline
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  backend-gate:
+    name: Rust Backend Gate (Clippy, Test, Audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path backend/Cargo.toml -- -D warnings
+
+      - name: Run Backend Tests on In-Memory Postgres (tmpfs)
+        run: |
+          mkdir -p migrations/up migrations/down
+          cp scripts/templates/initial_up.sql migrations/up/20261121000000_create_initial_schema.sql
+          cp scripts/templates/initial_down.sql migrations/down/20261121000000_create_initial_schema.sql
+          node scripts/test-with-postgres-tmpfs.mjs
+
+      - name: Run Cargo Audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file backend/Cargo.lock
+
+  frontend-gate:
+    name: Svelte 5 Frontend Gate (Check, Vitest, Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install Frontend Dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck Frontend
+        working-directory: frontend
+        run: pnpm run check
+
+      - name: Run Frontend Unit Tests (Vitest)
+        working-directory: frontend
+        run: pnpm run test
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: pnpm run build
+
+  security-gate:
+    name: Trivy Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  docker-gate:
+    name: Docker Build Gate
+    needs: [backend-gate, frontend-gate, security-gate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Stack with Compose
+        run: |
+          mkdir -p migrations/up migrations/down
+          cp scripts/templates/initial_up.sql migrations/up/20261121000000_create_initial_schema.sql
+          cp scripts/templates/initial_down.sql migrations/down/20261121000000_create_initial_schema.sql
+          docker compose build

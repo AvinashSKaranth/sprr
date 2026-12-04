@@ -1,0 +1,31 @@
+# Rust
+backend/target/
+*.db
+*.db-shm
+*.db-wal
+**/target/
+**/*.rs.bk
+
+# Node & Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+node_modules/
+dist/
+.vite-temp/
+*.log
+
+# Environment & IDE
+.env
+.env.local
+backups/
+migrations/*/*
+!migrations/*/20261203192124_platform_auth_audit.sql
+.vscode/
+.idea/
+*.swp
+
+# OS
+Thumbs.db
+.DS_Store

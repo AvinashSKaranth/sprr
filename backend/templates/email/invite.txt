@@ -1,0 +1,8 @@
+Subject: You're invited to a workspace
+
+{{inviter}} invited you to join their workspace.
+
+Accept here:
+{{link}}
+
+This invite expires in 7 days.

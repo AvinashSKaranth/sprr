@@ -1,0 +1,35 @@
+{
+  "name": "sprr-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "gen": "svelte-multistyle-ui generate",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.8",
+    "mermaid": "^11.4.1",
+    "openapi-fetch": "^0.17.0",
+    "qrcode": "^1.5.4",
+    "svelte": "^5.60.0",
+    "svelte-multistyle-ui": "0.2.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "@tsconfig/svelte": "^5.0.4",
+    "@types/qrcode": "^1.5.6",
+    "jsdom": "^31.0.1",
+    "openapi-typescript": "^7.13.0",
+    "svelte-check": "^4.1.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vitest": "^5.1.2"
+  }
+}
