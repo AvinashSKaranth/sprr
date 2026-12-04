@@ -1,10 +1,19 @@
 # Repository Specifications (.spec)
 
-The `.spec/` directory is the canonical source of truth for all requirements, architecture decisions, user stories, and execution plans:
+Use one folder per requirement. The existing SPRR specifications live in [`REQ-001-BaseApp/`](REQ-001-BaseApp/). The next requirement uses `REQ-002-<ShortName>/`.
 
-- **`brd.md`**: Business & Product Requirements Document.
-- **`decision.md`**: Architectural Decision Records (ADRs).
-- **`stories.md`**: User stories with Gherkin acceptance criteria structured into **Good Cases**, **Bad Cases**, and **Default Behaviour**.
-- **`wireframes/`**: UI wireframes and interactive prototypes.
-- **`plan-manifest.json`**: Sealed machine-readable task dependency DAG.
-- **`tickets/`**: Individual task tickets for execution.
+```text
+.spec/REQ-001-BaseApp/
+  brd.md
+  brief.md
+  stories.md
+  wireframe.html
+  plan-manifest.json
+  plan-lock.json
+  tickets/
+    TCK-001.md
+```
+
+`/grill` writes the BRD, brief with architecture decisions, user stories, and interactive wireframe. `/plan` writes the manifest, lockfile, and ticket Markdown. `/build` reads that manifest and keeps verification evidence in the same requirement folder.
+
+Use [`qms/OQs/`](../qms/OQs/) for open-question records and link relevant entries from the requirement brief.

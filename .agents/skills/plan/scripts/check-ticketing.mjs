@@ -2,10 +2,10 @@
 /**
  * skills/plan/scripts/check-ticketing.mjs
  * Prerequisite connectivity probe for the Top 20 Development Ticketing Tools
- * + Local .spec/tickets/ fallback.
+ * Usage: node check-ticketing.mjs [requirementDir]
  *
  * Checks:
- *  1. Existing grill spec artifacts (brd.md, decision.md, stories.md, oq.md, wireframe.html)
+ *  1. Existing grill artifacts in the selected requirement folder
  *  2. Git remote URL & provider matching
  *  3. CLI binaries & active auth sessions
  *  4. Environment variables (process.env + local .env / .env.local key names)
@@ -19,6 +19,10 @@ import path from "node:path";
 
 const cwd = process.cwd();
 const home = os.homedir();
+const requirementDir = process.argv[2];
+const planDir = requirementDir || ".spec";
+const manifestPath = path.join(planDir, "plan-manifest.json");
+const ticketsDir = path.join(planDir, "tickets");
 
 const runCmd = (cmd, timeout = 6000) => {
   try {
@@ -113,19 +117,15 @@ const hasMcpMatch = (keywords) =>
 // ---------------------------------------------------------------------------
 // 3. Locate Existing grill Spec Artifacts
 // ---------------------------------------------------------------------------
-const candidateDirs = [".", "./specs", "./.spec", "./docs"];
-const specArtifacts = [
-  "brd.md",
-  "decision.md",
-  "stories.md",
-  "oq.md",
-  "wireframe.html",
-];
+const candidateDirs = requirementDir ? [requirementDir] : [".", "./specs", "./.spec", "./docs"];
+const specArtifacts = requirementDir
+  ? ["brd.md", "brief.md", "stories.md", "wireframe.html"]
+  : ["brd.md", "decision.md", "stories.md", "oq.md", "wireframe.html"];
 const foundSpecs = {};
 
 for (const file of specArtifacts) {
   for (const dir of candidateDirs) {
-    const full = path.join(cwd, dir, file);
+    const full = path.resolve(cwd, dir, file);
     if (fs.existsSync(full)) {
       foundSpecs[file] = path.relative(cwd, full) || file;
       break;
@@ -396,15 +396,13 @@ const recommendedProvider =
 const recommendationReason =
   connectedTools.length > 0
     ? `Connected to ${connectedTools[0].name} (Top ranked active provider; score: ${connectedTools[0].score}).`
-    : "No authenticated remote ticketing tool detected across Top 20 providers; falling back to local .spec/tickets/ directory.";
+    : `No authenticated remote ticketing tool detected. Using local tickets in ${ticketsDir}.`;
 
 const output = {
   prerequisiteCheck: "COMPLETED",
   foundSpecArtifacts: foundSpecs,
   missingSpecArtifacts: specArtifacts.filter((f) => !foundSpecs[f]),
-  existingPlanManifest: fs.existsSync(
-    path.join(cwd, ".spec/plan-manifest.json"),
-  ),
+  existingPlanManifest: fs.existsSync(manifestPath),
   gitRemote: remoteUrl || null,
   detectedMcpServers: [...detectedMcpNames],
   recommendedProvider,
@@ -412,8 +410,8 @@ const output = {
   localSpecFallback: {
     id: "local",
     ready: true,
-    manifestPath: ".spec/plan-manifest.json",
-    ticketsDir: ".spec/tickets/",
+    manifestPath,
+    ticketsDir,
   },
   connectedProviders: connectedTools,
   allProbedProvidersSummary: TOP_20_TOOLS.map((t) => ({

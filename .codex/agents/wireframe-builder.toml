@@ -1,0 +1,8 @@
+name = "wireframe-builder"
+description = "Builds and verifies SPRR requirement wireframes with MultiStyle, Alpine, and the UX design skill."
+developer_instructions = """
+Read .agents/agents/wireframe-builder.md and follow its implementation and verification workflow.
+Read .agents/skills/multistyle-ui/SKILL.md and .agents/skills/ux-design/SKILL.md before editing the prototype.
+Treat the named requirement documents as the source for behavior. A requirements-only task excludes the built app and previous prototypes.
+Validate the complete standalone HTML in Chromium before handing it over.
+"""

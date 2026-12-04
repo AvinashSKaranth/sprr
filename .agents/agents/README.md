@@ -18,6 +18,7 @@ This directory houses first-class **Custom Agents** for Google Antigravity 2.0 a
 | Agent | File | Role | Curated Skills |
 |---|---|---|---|
 | **`fullstack-agent`** | [`fullstack-agent.md`](./fullstack-agent.md) | Universal Full-Stack Specialist for Rust `dbmr` + Svelte 5 + dual persistence. | `dbmr`, `svelte-multistyle-ui`, `grill`, `plan`, `build` |
+| **`wireframe-builder`** | [`wireframe-builder.md`](./wireframe-builder.md) | Builds and browser-tests standalone requirement prototypes. | `grill`, `multistyle-ui`, `ux-design` |
 | **`grill-agent`** | [`grill-agent.md`](./grill-agent.md) | Requirements interrogation, BRD formulation, and edge-case probing. | `grill` |
 | **`plan-agent`** | [`plan-agent.md`](./plan-agent.md) | Architecture decomposition, data modeling, RFCs, and DAG task breakdown. | `plan`, `dbmr`, `svelte-multistyle-ui` |
 | **`build-agent`** | [`build-agent.md`](./build-agent.md) | TDD code synthesis, >95% test coverage, and pre-push quality enforcement. | `build`, `dbmr`, `svelte-multistyle-ui` |

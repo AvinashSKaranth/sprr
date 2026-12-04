@@ -1,6 +1,6 @@
 ---
 name: grill
-description: Lightweight product & architecture discovery engine for SPRR. Interrogates personas, happy-path flows, and edge cases, enforces ALCOA+ and OWASP rules from qms/rules/, and generates Good/Bad/Default user stories into .spec/stories.md.
+description: Lightweight product and architecture discovery for SPRR. Captures personas, flows, edge cases, and Good/Bad/Default stories in a requirement folder under .spec/.
 user-invocable: true
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read, Glob, Grep, Bash, Write, Edit
@@ -18,7 +18,7 @@ Conduct product and architectural discovery for **$ARGUMENTS**. The stack is loc
    - Security: [`qms/rules/owasp.md`](file:///qms/rules/owasp.md)
    - Audit trail: [`qms/rules/audit.md`](file:///qms/rules/audit.md)
    - Testing (>95% coverage): [`qms/rules/testing-coverage.md`](file:///qms/rules/testing-coverage.md)
-3. **Write Directly to `.spec/`**: Output artifacts live in [`.spec/`](file:///.spec/): `brd.md`, `decision.md`, `stories.md`, and `wireframes/`.
+3. **Use One Folder per Requirement**. Reuse the existing `.spec/REQ-<number>-<ShortName>/` folder when revisiting a requirement. For a new requirement, use the next available number after the highest existing requirement ID. Pass the exact folder path to `/plan`.
 
 ---
 
@@ -30,25 +30,26 @@ Conduct product and architectural discovery for **$ARGUMENTS**. The stack is loc
 
 ### Phase 2: UI Styling & Theming
 - Confirm visual style (13 presets: `material`, `brutalist`, `fluent`, `liquid-glass`, `neon`, etc.) and theme (10 presets: `ocean`, `forest`, `midnight`, etc.) using `svelte-multistyle-ui`.
+- For an existing app, read the shell for established navigation, shared components, and design settings. Treat the BRD and stories as the source for behavior. Bring any conflicts between the brief and the app to the review.
 
 ### Phase 3: Persistence Mode
 - Confirm deployment tier:
   - **Single-Instance**: SQLite + In-Memory Session Store (`DATABASE_TYPE=sqlite`, `SESSION_STORE=memory`).
   - **Scalable**: PostgreSQL + Redis Session Store (`DATABASE_TYPE=postgres`, `SESSION_STORE=redis`).
 
-### Phase 4: Artifact Generation in `.spec/`
+### Phase 4: Artifact Generation
 Using [`qms/templates/story-template.md`](file:///qms/templates/story-template.md), generate:
-1. [`.spec/brd.md`](file:///.spec/brd.md): Requirements and user journeys.
-2. [`.spec/decision.md`](file:///.spec/decision.md): Architecture Decision Records.
-3. [`.spec/stories.md`](file:///.spec/stories.md): Every story must specify:
+1. `brd.md` captures requirements and user journeys.
+2. `brief.md` summarizes the problem, scope, and architecture decisions. Record assumptions and link related open questions in `qms/OQs/`.
+3. `stories.md` defines the acceptance criteria. Every story must specify:
    - **Good Cases (`G-AC-*`)**: Valid inputs, expected 200/201 responses, audit records (what the user is allowed to do).
    - **Bad Cases (`B-AC-*`)**: Known disallowed actions — invalid data (400/422), 401 unauth, 403 forbidden, 404 cross-tenant isolation, 409 stale version conflict, 429 rate limit.
    - **Default Behaviour (`D-AC-*` — Mandatory Defensive Programming)**: Explicit fail-closed / bounded fallback behavior for every story to prevent unknown or unhandled cases (omitted fields, missing permissions, empty/oversized inputs, default pagination/sorting).
-4. [`.spec/wireframes/`](file:///.spec/wireframes/): Interactive HTML wireframe prototype (`index.html`) built with **Alpine.js + `multistyle-ui`** (`https://avinashskaranth.github.io/multistyle-ui/multistyle.min.css`, `multistyle.min.js`, and `vendor/alpine.min.js`) matching the `svelte-multistyle-ui` styles, themes, and components so the user can quickly review the UI flows in a browser before planning.
+4. `wireframe.html` is the interactive HTML prototype. Follow the [wireframe build guide](assets/wireframe-guide.md).
 
 ### Phase 5: Output Validation & Wireframe Review
-Run:
+Run with the selected requirement folder:
 ```bash
-node .agents/skills/grill/scripts/validate-grill-output.mjs .spec
+node .agents/skills/grill/scripts/validate-grill-output.mjs ".spec/REQ-001-BaseApp"
 ```
-Once validation passes with code `0`, present the `.spec/wireframes/index.html` wireframe to the user for review before handing off to `/plan`.
+Once validation passes with code `0`, present the requirement's `wireframe.html` for user review before handing off to `/plan`.

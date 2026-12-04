@@ -37,9 +37,8 @@ const specDirArg = get("--spec", null);
 const manifest = loadManifest(manifestPath);
 const features = Array.isArray(manifest.features) ? [...manifest.features].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [];
 const tickets = manifest.tickets || [];
-const specDir = specDirArg || manifest.specDir || null;
+const specDir = specDirArg || manifest.specDir || path.dirname(manifestPath);
 const readSpec = (name) => {
-  if (!specDir) return null;
   const full = path.resolve(specDir, name);
   return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
 };
@@ -110,7 +109,7 @@ const runReleaseE2e = async () => {
   let e2eResult = { ok: false, reports: [] };
   if (failures.length === 0) {
     e2eResult = await runReleaseE2e();
-    if (!e2eResult.ok) failures.push("runtime.fullE2eCommand exited non-zero (see .spec/evidence/release/full-e2e.log).");
+    if (!e2eResult.ok) failures.push(`runtime.fullE2eCommand exited non-zero (see ${toPosix(path.join(evidenceDir, "full-e2e.log"))}).`);
   }
 
   // 4. Acceptance criteria & flows coverage in full E2E
@@ -184,7 +183,7 @@ const runReleaseE2e = async () => {
     ``,
     `| Feature | Verified At | Evidence |`,
     `| :------ | :---------- | :------- |`,
-    ...features.map((f) => `| \`${f.id}\` | ${f.verifiedAt || "—"} | ${f.evidenceDir || `.spec/evidence/${f.id}`} |`),
+    ...features.map((f) => `| \`${f.id}\` | ${f.verifiedAt || "—"} | ${f.evidenceDir || `evidence/${f.id}`} |`),
     ``,
     `## Full E2E Acceptance Criteria & Flows`,
     ``,
@@ -202,7 +201,7 @@ const runReleaseE2e = async () => {
     `- Directory: \`${toPosix(path.relative(process.cwd(), evidenceDir))}\``,
     `- App log: \`app.log\``,
     `- Full E2E log: \`full-e2e.log\``,
-    `- Feature proofs: see each \`.spec/evidence/FEAT-xxx/feature-acceptance-report.md\``,
+    `- Feature proofs are in the requirement folder under \`evidence/FEAT-xxx/feature-acceptance-report.md\`.`,
     ``,
   ].join("\n");
   fs.writeFileSync(path.join(evidenceDir, "acceptance-report.md"), report, "utf8");

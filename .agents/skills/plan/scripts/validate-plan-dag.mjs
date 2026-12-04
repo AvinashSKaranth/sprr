@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * skills/plan/scripts/validate-plan-dag.mjs
- * Validates .spec/plan-manifest.json:
+ * Validates a requirement's plan-manifest.json:
  *  1. Checks missing fields, broken ticket references and feature links.
  *  2. Synchronizes bidirectional `dependsOn` <-> `blocks` edges.
  *  3. Detects circular dependencies (Kahn's topological sort).
  *  4. Computes execution `wave` per ticket and updates manifest in place.
- *  5. Requirement -> Story -> AC -> Ticket -> Feature coverage (requires spec files; use --spec <dir> or manifest.specDir).
+ *  5. Requirement -> Story -> AC -> Ticket -> Feature coverage using specs beside the manifest by default.
  *  6. Computes feature-level build order (features execute in `order`, not in wave order).
- *  7. With `--seal`, writes .spec/plan-lock.json (v2) sealing feature gates, runtime commands and ticket contracts.
+ *  7. With `--seal`, writes plan-lock.json (v2) beside the manifest.
  *
  * Usage:
  *   node validate-plan-dag.mjs [manifest] [--seal] [--spec <specDir>]
@@ -98,9 +98,8 @@ const computeLock = (m) => {
 
 const errors = [];
 const warnings = [];
-const specDir = specDirFlag || manifest.specDir || null;
+const specDir = specDirFlag || manifest.specDir || path.dirname(manifestPath);
 const readSpec = (name) => {
-  if (!specDir) return null;
   const full = path.resolve(specDir, name);
   return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
 };
@@ -330,7 +329,7 @@ if (stories) {
     }
   }
 } else {
-  warnings.push("stories.md not found (specDir not set or file missing) — user story coverage not checked.");
+  warnings.push(`stories.md not found in ${specDir} — user story coverage not checked.`);
 }
 if (brd) {
   for (const fr of frIds) {
