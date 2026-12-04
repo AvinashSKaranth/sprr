@@ -5,7 +5,7 @@ This repository adheres to Good Practice (GxP / GAMP 5) software validation prin
 ## 1. Change Management & Verification
 - No direct mutations to production database schemas or live code.
 - Every schema change must have an associated, versioned migration in `backend/src/db/migrations/`.
-- Every functional change must trace back to a documented Change Request in `qms/CRs/` and a User Story in `.spec/stories.md`.
+- Every functional change must trace back to a documented Change Request in `qms/CRs/` and a user story in the corresponding requirement folder under `.spec/`.
 
 ## 2. Traceability Matrix
 Every delivered feature must maintain a bidirectional traceability chain:

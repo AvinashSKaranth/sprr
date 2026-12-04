@@ -1,0 +1,1262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPRR Base App wireframe</title>
+  <link rel="stylesheet" href="https://avinashskaranth.github.io/multistyle-ui/multistyle.min.css">
+  <script defer src="https://avinashskaranth.github.io/multistyle-ui/multistyle.min.js"></script>
+  <script defer src="https://avinashskaranth.github.io/multistyle-ui/vendor/alpine.min.js"></script>
+  <style>
+    [x-cloak], [hidden] { display: none !important; }
+    body.prototype { --paper: var(--ms-surface, white); --canvas: color-mix(in srgb, var(--ms-primary, royalblue) 4%, var(--paper)); --line: color-mix(in srgb, currentColor 13%, transparent); --accent: var(--ms-primary, royalblue); margin: 0; background: var(--canvas); line-height: 1.5; }
+    .prototype *, .prototype *::before, .prototype *::after { box-sizing: border-box; }
+    .prototype :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .prototype :is(h1,h2,h3,p) { margin: 0; }
+    .prototype .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.5rem; padding: .6rem clamp(1rem, 3vw, 2rem); border-bottom: 1px solid var(--line); background: var(--paper); }
+    .prototype .brand { display: inline-flex; align-items: center; gap: .65rem; color: inherit; text-decoration: none; font-size: 1.2rem; font-weight: 800; letter-spacing: .06em; }
+    .prototype .brand > span { display: grid; place-items: center; width: 2rem; height: 2rem; background: var(--accent); color: var(--paper); border-radius: .45rem; }
+    .prototype .tools, .prototype .actions, .prototype .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+    .prototype .tools > * { margin: 0; }
+    .prototype .bar select { width: auto; }
+    .prototype a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.65rem; padding: .5rem 1rem; border: 1px solid var(--accent); border-radius: .5rem; background: var(--accent); color: var(--paper); text-decoration: none; font-weight: 700; }
+    .prototype a.button.outline { background: transparent; color: var(--accent); }
+    .prototype a.button:hover { filter: brightness(.94); }
+    .prototype .context { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; text-align: left; }
+    .prototype .context small { text-transform: none; letter-spacing: 0; display: block; line-height: 1.15; }
+    .prototype .context strong { display: block; overflow-wrap: anywhere; }
+    .prototype .layout { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); min-height: calc(100vh - 7.25rem); }
+    .prototype .layout.guest { display: block; }
+    .prototype aside { background: var(--paper); border-right: 1px solid var(--line); padding: 1.1rem .7rem; }
+    .prototype .sidebar { display: grid; gap: .22rem; }
+    .prototype .sidebar a { display: flex; gap: .75rem; padding: .7rem .85rem; align-items: center; border-radius: .45rem; text-decoration: none; color: inherit; font-weight: 550; }
+    .prototype .sidebar a:hover, .prototype .sidebar a[aria-current=page] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--paper)); }
+    .prototype .sidebar a[aria-current=page] { font-weight: 750; }
+    .prototype .sidebar p { padding: .85rem .85rem .3rem; font-size: .77rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+    .prototype main { min-width: 0; padding: clamp(1rem, 3vw, 2.6rem); }
+    .prototype .page { max-width: 76rem; margin: auto; display: grid; gap: 1.15rem; }
+    .prototype .page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .8rem 1.25rem; }
+    .prototype .page-head > div { display: grid; gap: .3rem; }
+    .prototype .page h1 { font-size: clamp(1.8rem, 3.4vw, 2.65rem); font-weight: 760; letter-spacing: -.04em; }
+    .prototype .page h2 { font-size: 1.25rem; font-weight: 700; }
+    .prototype .muted { opacity: .76; }
+    .prototype .panel { margin: 0; padding: clamp(.9rem, 2vw, 1.5rem); border: 1px solid var(--line); border-radius: .7rem; background: var(--paper); box-shadow: none; min-width: 0; }
+    .prototype .stack { display: grid; gap: .85rem; }
+    .prototype .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); gap: .85rem; }
+    .prototype .cards strong { font-size: 1.55rem; }
+    .prototype .card-icon { display: grid; place-items: center; width: 2.65rem; height: 2.65rem; border-radius: .55rem; background: color-mix(in srgb, var(--accent) 10%, var(--paper)); color: var(--accent); }
+    .prototype .banner { display: grid; gap: .8rem; padding: clamp(1.25rem, 4vw, 2.75rem); background: color-mix(in srgb, var(--accent) 8%, var(--paper)); border: 1px solid var(--line); border-radius: .8rem; }
+    .prototype .welcome { max-width: 74rem; margin: 1rem auto; display: grid; gap: 1.25rem; }
+    .prototype .hero { display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: clamp(1rem, 5vw, 4.5rem); min-height: 31rem; padding: clamp(1.5rem, 5vw, 4.5rem); border: 1px solid var(--line); border-radius: 1.2rem; background: radial-gradient(ellipse at 87% 24%, color-mix(in srgb, var(--accent) 17%, var(--paper)), transparent 57%), var(--paper); }
+    .prototype .hero h1 { font-size: clamp(2.35rem, 5.2vw, 4.7rem); letter-spacing: -.064em; line-height: 1.01; }
+    .prototype .hero p { max-width: 34rem; font-size: 1.06rem; }
+    .prototype .hero .actions { margin-top: .7rem; }
+    .prototype .hero-visual { display: grid; padding: clamp(.7rem, 2.4vw, 1.5rem); background: var(--paper); border-radius: 1rem; border: 1px solid var(--line); box-shadow: 0 1.4rem 3.8rem color-mix(in srgb, var(--accent) 16%, transparent); }
+    .prototype .hero-visual > header { display: flex; justify-content: space-between; align-items: center; padding: .45rem .4rem .9rem; gap: .5rem; border-bottom: 1px solid var(--line); }
+    .prototype .workspace-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: .75rem .45rem; }
+    .prototype .workspace-card + .workspace-card { border-top: 1px solid var(--line); }
+    .prototype .workspace-card small { display: block; }
+    .prototype .pill { display: inline-block; width: fit-content; max-width: 100%; border-radius: 99rem; padding: .12rem .55rem; background: color-mix(in srgb, currentColor 8%, transparent); font-size: .8rem; font-weight: 650; }
+    .prototype .pill[data-status=active], .prototype .pill[data-status=current], .prototype .pill[data-status=healthy] { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, var(--paper)); }
+    .prototype .pill[data-status=dead], .prototype .pill[data-status=degraded] { color: var(--ms-error, firebrick); }
+    .prototype .form-page { max-width: 34rem; margin: 2rem auto; }
+    .prototype label { overflow-wrap: anywhere; }
+    .prototype label:not(:has(input[type=checkbox])) > :is(input,select,textarea) { width: 100%; }
+    .prototype form { margin: 0; }
+    .prototype .table-wrap { overflow: auto; max-width: 100%; --ms-table-h: 28rem; }
+    .prototype table { margin: 0; }
+    .prototype table th { white-space: nowrap; }
+    .prototype table :is(td,th) { padding: .7rem .8rem; }
+    .prototype table td { overflow-wrap: anywhere; }
+    .prototype table .actions { flex-wrap: nowrap; }
+    .prototype .filters label { min-width: min(100%, 13rem); }
+    .prototype .empty { padding: 1.4rem .6rem; text-align: center; opacity: .8; }
+    .prototype footer { border-top: 1px solid var(--line); background: var(--paper); padding: .6rem clamp(1rem, 3vw, 2rem); }
+    .prototype footer summary { cursor: pointer; font-size: .88rem; }
+    .prototype footer .tools { padding-top: .5rem; }
+    .prototype dialog { width: min(96vw, 38rem); max-width: 96vw; max-height: 90vh; padding: 0; overflow: auto; }
+    .prototype dialog > article { margin: 0; }
+    .prototype dialog header { display: flex; align-items: start; justify-content: space-between; gap: .7rem; }
+    .prototype dialog header button { flex: none; }
+    .prototype pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+    .prototype .link-tabs { display: flex; gap: .3rem; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+    .prototype .link-tabs a { padding: .65rem .8rem; color: inherit; text-decoration: none; }
+    .prototype .link-tabs a[aria-current=page] { color: var(--accent); border-bottom: .16rem solid; font-weight: 700; }
+    .prototype .grant-grid { min-width: 46rem; }
+    .prototype .grant-grid td { text-align: center; }
+    .prototype .grant-grid td:first-child { text-align: left; }
+    .prototype .mobile-only { display: none; }
+    .prototype .notice { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 5; width: min(90vw, 30rem); margin: 0; box-shadow: 0 .4rem 1.3rem var(--line); }
+    @media (max-width: 760px) {
+      .prototype .mobile-only { display: inline-flex; }
+      .prototype .layout { display: block; }
+      .prototype aside { display: none; border-right: 0; border-bottom: 1px solid var(--line); }
+      .prototype aside.open { display: block; }
+      .prototype .bar { flex-wrap: wrap; gap: .5rem; }
+      .prototype .hero { grid-template-columns: 1fr; min-height: auto; }
+    }
+    @media (max-width: 420px) {
+      .prototype .bar .tools { gap: .35rem; }
+      .prototype .bar .tools button { padding-inline: .48rem; }
+      .prototype .workspace-card { gap: .4rem; }
+      .prototype .workspace-card .card-icon { width: 2rem; height: 2rem; }
+    }
+  </style>
+</head>
+<body class="prototype style-material theme-blue mode-light" x-data="wireframe()" x-cloak data-ms-fields="stacked">
+  <header class="bar" data-flow="FLOW-013 FLOW-003" data-story="US-013 US-003">
+    <a class="brand" href="#/" aria-label="SPRR home"><span><i class="ms-icon" aria-hidden="true">view_in_ar</i></span>SPRR</a>
+    <div class="tools">
+      <template x-if="signedIn"><button class="ghost mobile-only" type="button" @click="mobileNav = !mobileNav" :aria-expanded="mobileNav" aria-controls="workspace-nav">Menu</button></template>
+      <template x-if="signedIn"><button class="outline context" id="workspace-trigger" type="button" aria-haspopup="dialog" @click="openPicker($el)"><i class="ms-icon" aria-hidden="true">swap_horiz</i><span><small>Switch workspace</small><strong x-text="workspace.name"></strong></span></button></template>
+      <select class="sm" x-model="language" aria-label="Language" @change="document.documentElement.lang = language">
+        <option value="en">English</option><option value="es">Español</option>
+      </select>
+      <template x-if="signedIn"><button class="ghost context" type="button" aria-haspopup="dialog" @click="open('account', {}, $el)"><i class="ms-icon" aria-hidden="true">account_circle</i><span x-text="person.name"></span></button></template>
+      <template x-if="!signedIn"><a class="button outline" href="#/login" x-text="tr('Sign in')"></a></template>
+    </div>
+  </header>
+  <div class="layout" :class="{guest: !signedIn}">
+    <template x-if="signedIn">
+      <aside id="workspace-nav" :class="{open: mobileNav}">
+        <nav aria-label="Workspace navigation" class="sidebar">
+          <p x-text="tr('Workspace')"></p>
+          <template x-for="entry in navItems.filter(entry => can(entry.path))" :key="entry.path">
+            <a :href="'#' + entry.path" :aria-current="route === entry.path ? 'page' : null"><i class="ms-icon" aria-hidden="true" x-text="entry.icon"></i><span x-text="tr(entry.label)"></span></a>
+          </template>
+          <p x-text="tr('Resources')"></p>
+          <a href="#/health" :aria-current="route === '/health' ? 'page' : null"><i class="ms-icon" aria-hidden="true">monitor_heart</i><span x-text="tr('Health')"></span></a>
+          <a href="#/docs" :aria-current="route === '/docs' || route === '/openapi.json' ? 'page' : null"><i class="ms-icon" aria-hidden="true">description</i><span>API reference</span></a>
+          <a href="#/health"><span class="pill" :data-status="dbDown ? 'degraded' : 'healthy'" x-text="dbDown ? 'API degraded' : 'API operational'"></span></a>
+        </nav>
+      </aside>
+    </template>
+    <main id="main">
+      <section class="welcome" x-show="screen === 'welcome'" data-flow="FLOW-013 FLOW-003" data-story="US-013 US-003">
+        <div class="hero">
+          <div class="stack">
+            <h1 tabindex="-1">Your teams. Your workspaces.</h1>
+            <p class="muted">Bring people into a workspace, give them the right access, and see how work runs across your teams.</p>
+            <div class="actions">
+              <a class="button" href="#/login" x-text="tr('Sign in')"></a>
+              <button type="button" class="outline" @click="launchPreview($el)">Preview workspace switching <i class="ms-icon" aria-hidden="true">arrow_forward</i></button>
+            </div>
+          </div>
+          <div class="hero-visual" aria-label="Sample workspaces">
+            <header><strong>Sample workspaces</strong><i class="ms-icon" aria-hidden="true">swap_horiz</i></header>
+            <div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">apartment</i></span><div><strong>Northstar Operations</strong><small>Tenant Admin</small></div><span class="pill" data-status="current">Current</span></div>
+            <div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">science</i></span><div><strong>Harbor Research</strong><small>Tenant Admin</small></div><span class="pill" data-status="active">Active</span></div>
+            <div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">archive</i></span><div><strong>Field Trials</strong><small>Tenant Admin</small></div><span class="pill">Archived</span></div>
+          </div>
+        </div>
+        <div class="cards">
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">group</i></span><h2>Team &amp; Roles</h2><p class="muted">Invite people and assign access within each workspace.</p></article>
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">work_history</i></span><h2>Jobs</h2><p class="muted">Queue work and follow its progress and attempts.</p></article>
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">history</i></span><h2>Audit Trail</h2><p class="muted">Review who changed what and when.</p></article>
+        </div>
+        <div class="actions"><a href="#/health">Service health</a><a href="#/docs">API reference</a></div>
+      </section>
+
+      <section class="page" x-show="screen === 'dashboard'" data-flow="FLOW-013 FLOW-003" data-story="US-013 US-003">
+        <div class="banner">
+          <p class="muted" x-text="tr('Overview')"></p><h1 tabindex="-1" x-text="workspace.name"></h1>
+          <div class="actions"><span class="pill" :data-status="workspace.status" x-text="label(workspace.status)"></span><span x-text="currentRole"></span></div>
+          <p x-show="workspace.status === 'locked'">Workspace locked. Changes to workspace resources are paused.</p>
+          <p x-show="loading" role="status">Loading workspace data…</p>
+        </div>
+        <div class="cards" x-show="!loading">
+          <template x-for="card in dashboardCards" :key="card.path"><article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true" x-text="card.icon"></i></span><h2 x-text="card.name"></h2><strong x-text="card.count"></strong><a :href="'#' + card.path" x-text="card.link"></a></article></template>
+        </div>
+        <article class="panel stack" x-show="can('/audit') && !loading"><div class="page-head"><h2>Recent activity</h2><a href="#/audit">View audit trail</a></div><template x-for="event in scoped.audit.slice(0, 3)" :key="event.id"><div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">history</i></span><div><strong x-text="event.action + ' · ' + event.resource"></strong><small x-text="event.actor"></small></div><small x-text="event.time"></small></div></template><p x-show="!scoped.audit.length" class="empty">No workspace activity yet.</p></article>
+      </section>
+
+      <section class="page form-page" x-show="screen === 'auth'" data-flow="FLOW-001 FLOW-011 FLOW-012" data-story="US-001 US-011 US-012">
+        <article class="panel stack">
+          <div class="stack"><h1 tabindex="-1" x-text="authHeading"></h1><p class="muted" x-text="authHint"></p></div>
+          <p role="alert" data-type="error" x-show="authError" x-text="authError"></p>
+          <p role="status" data-type="success" x-show="authMessage" x-text="authMessage"></p>
+          <form class="stack" @submit.prevent="submitAuth()" x-show="!authComplete" novalidate>
+            <template x-if="['login','register','recovery','email','sso-proof'].includes(authMode)"><label>Email<input type="email" autocomplete="email" x-model="auth.email"></label></template>
+
+            <template x-if="['login','register','reset'].includes(authMode)"><label><span x-text="authMode === 'reset' ? 'New password' : 'Password'"></span><input type="password" :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'" x-model="auth.password"></label></template>
+            <template x-if="authMode === 'register'"><label>Workspace name (optional)<input x-model="auth.workspace"></label></template>
+            <template x-if="['code','mfa','sso-code'].includes(authMode)"><label><span x-text="authMode === 'mfa' ? 'Authenticator or recovery code' : 'Email code'"></span><input autocomplete="one-time-code" x-model="auth.code"></label></template>
+            <button type="submit" x-text="authAction"></button>
+            <button class="outline" type="button" x-show="authMode === 'mfa' && pending?.passkey" @click="claimPasskey()">Use passkey</button>
+          </form>
+          <div class="actions" x-show="authMode === 'login' && !authComplete">
+            <button class="ghost" type="button" @click="setAuth('recovery')">Forgot password?</button>
+            <button class="ghost" type="button" @click="setAuth('email')">Email sign-in</button>
+            <button class="ghost" type="button" x-show="settings.registration" @click="setAuth('register')">Create account</button>
+          </div>
+          <div class="stack" x-show="authMode === 'login' && enabledProviders.length">
+            <template x-for="provider in enabledProviders" :key="provider.id"><button class="outline" type="button" @click="startSso(provider)" x-text="'Continue with ' + provider.name"></button></template>
+          </div>
+          <button class="ghost" type="button" x-show="screen === 'auth' && route === '/login' && authMode !== 'login'" @click="setAuth('login')">Back to sign-in</button>
+          <a href="#/login" x-show="['/verify-email','/reset-password'].includes(route)">Return to sign-in</a>
+        </article>
+      </section>
+
+      <section class="page form-page" x-show="screen === 'invite'" data-flow="FLOW-004" data-story="US-004">
+        <article class="panel stack">
+          <h1 tabindex="-1" x-text="inviteLink ? 'Join ' + inviteLink.workspace : 'Invitation unavailable'"></h1>
+          <p x-show="inviteLink" x-text="inviteLink ? 'This invitation was sent to ' + inviteLink.email + '.' : ''"></p>
+          <p x-show="!inviteLink" class="muted">This link is invalid, expired, or has already been used. Ask a workspace administrator for a new invitation.</p>
+          <p x-show="authError" role="alert" data-type="error" x-text="authError"></p>
+          <form class="stack" x-show="inviteLink" @submit.prevent="acceptInvite()" novalidate>
+            <label x-show="!signedIn">Email<input type="email" autocomplete="email" x-model="auth.email"></label>
+            <label x-show="!signedIn">Password<input type="password" autocomplete="new-password" x-model="auth.password"></label>
+            <button type="submit">Accept invitation</button>
+          </form>
+          <a href="#/">Return home</a>
+        </article>
+      </section>
+
+      <section class="page" x-show="screen === 'list'" :data-flow="'FLOW-' + list.story" :data-story="'US-' + list.story">
+        <div class="page-head">
+          <div><p class="muted" x-text="list.scope === 'platform' ? 'Platform administration' : list.scope === 'membership' ? 'Your memberships' : workspace.name"></p><h1 tabindex="-1" x-text="tr(list.title)"></h1><p class="muted" x-text="list.hint"></p></div>
+          <div class="actions"><button x-show="list.create && mayWrite(route)" type="button" @click="open(list.create, {}, $el)"><span x-text="list.cta"></span> <i class="ms-icon" aria-hidden="true">add</i></button></div>
+        </div>
+        <nav class="link-tabs" aria-label="Team &amp; Roles sections" x-show="route === '/admin'">
+          <template x-for="tab in ['Members','Invites','Roles'].filter(tab => canTeamTab(tab.toLowerCase()))" :key="tab"><a :href="'#/admin?tab=' + tab.toLowerCase()" :aria-current="tableTab === tab.toLowerCase() ? 'page' : null" x-text="tab"></a></template>
+        </nav>
+        <nav class="link-tabs" aria-label="Job views" x-show="route === '/jobs'">
+          <a href="#/jobs" :aria-current="tableTab !== 'dead' ? 'page' : null">All Jobs</a><a href="#/jobs?tab=dead" :aria-current="tableTab === 'dead' ? 'page' : null">Dead Letter</a>
+        </nav>
+        <p role="status" x-show="loading">Loading workspace data…</p>
+        <p role="status" data-type="warning" x-show="workspace.status === 'locked' && list.scope === 'workspace'">This workspace is locked. You can review records, but changes are paused.</p>
+        <article class="panel stack" x-show="route === '/admin/providers'">
+          <div class="page-head"><div><h2>Self-registration</h2><p class="muted" x-text="settings.registration ? 'Visitors can create accounts and workspaces.' : 'Account creation is available by invitation.'"></p></div><button class="outline" type="button" @click="open('registration', {}, $el)" x-text="settings.registration ? 'Disable self-registration' : 'Enable self-registration'"></button></div>
+        </article>
+        <article class="panel stack" x-show="!loading">
+          <div class="filters">
+            <label><span x-text="list.search"></span><input type="search" x-model="query" @input="pageIndex = 1" placeholder="Search"></label>
+            <label x-show="list.filter"> <span x-text="list.filterLabel || 'Status'"></span>
+              <select x-model="filter" :aria-label="list.filterLabel || 'Status'" @change="pageIndex = 1"><option value="">All</option><template x-for="option in filterOptions" :key="option"><option :value="option" x-text="label(option)"></option></template></select>
+            </label>
+            <label x-show="route === '/audit'">Actor<input type="search" x-model="actor" @input="pageIndex = 1"></label>
+            <button class="ghost" type="button" x-show="query || filter || actor" @click="clearFilters()">Clear filters</button>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" :aria-label="list.title + ' results'" x-show="tableRows.length">
+            <table class="hover sticky">
+              <thead><tr><template x-for="col in list.columns" :key="col[0]"><th scope="col"><button class="ghost sm" type="button" @click="sort(col[0])"><span x-text="col[1]"></span><span x-show="sortKey === col[0]" x-text="descending ? ' ↓' : ' ↑'"></span></button></th></template><th scope="col">Actions</th></tr></thead>
+              <tbody><template x-for="row in tableRows" :key="row.id"><tr><template x-for="col in list.columns" :key="col[0]"><td><span :class="col[0] === 'status' ? 'pill' : null" :data-status="col[0] === 'status' ? row.status : null" x-text="cell(row, col[0])"></span></td></template><td><div class="actions"><template x-for="action in rowActions(row)" :key="action.type"><button class="ghost sm" type="button" @click="rowAction(action.type, row, $el)" :aria-label="action.label + ' ' + (row.name || row.email || row.resource)" x-text="action.label"></button></template></div></td></tr></template></tbody>
+            </table>
+          </div>
+          <p class="empty" x-show="!tableRows.length" x-text="query || filter || actor ? 'No matching results.' : list.empty"></p>
+          <div class="page-head" x-show="filteredRows.length"><small x-text="range"></small><div class="actions"><button class="ghost sm" type="button" :disabled="pageIndex <= 1" @click="pageIndex--">Previous</button><button class="ghost sm" type="button" :disabled="pageIndex * pageSize >= filteredRows.length" @click="pageIndex++">Next</button></div></div>
+        </article>
+      </section>
+
+      <section class="page" x-show="screen === 'role'" data-flow="FLOW-005" data-story="US-005">
+        <div class="page-head"><div><a href="#/admin?tab=roles">Team &amp; Roles / Roles</a><h1 tabindex="-1" x-text="roleDraft.fixed ? 'Tenant Admin permissions' : 'Edit role'"></h1><p class="muted" x-text="roleDraft.fixed ? 'Tenant Admin permissions are fixed.' : 'Choose the actions and record scope this role grants.'"></p></div></div>
+        <form class="panel stack" @submit.prevent="saveRole()" novalidate>
+          <p role="alert" data-type="error" x-show="roleError" x-text="roleError"></p>
+          <label>Role name<input x-model="roleDraft.name" :disabled="roleDraft.fixed || !mayWrite('/admin')"></label>
+          <label>Description<textarea x-model="roleDraft.description" rows="2" :disabled="roleDraft.fixed || !mayWrite('/admin')"></textarea></label>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Role permission matrix">
+            <table class="grant-grid"><thead><tr><th scope="col">Module</th><template x-for="action in grantActions" :key="action"><th scope="col" x-text="label(action)"></th></template><th scope="col">Scope</th></tr></thead>
+            <tbody><template x-for="grant in roleDraft.grants" :key="grant.module"><tr><th scope="row" x-text="grant.module"></th><template x-for="action in grantActions" :key="action"><td><input type="checkbox" :aria-label="grant.module + ' ' + action" x-model="grant[action]" :disabled="roleDraft.fixed || !mayWrite('/admin') || !supported(grant.module, action)"></td></template><td><select :aria-label="grant.module + ' scope'" x-model="grant.scope" :disabled="roleDraft.fixed || !mayWrite('/admin')"><option value="own">Own</option><option value="tenant">Tenant</option><option value="global" x-show="person.platform">Global</option></select></td></tr></template></tbody></table>
+          </div>
+          <div class="actions"><button type="submit" x-show="!roleDraft.fixed && mayWrite('/admin')">Save permissions</button><a href="#/admin?tab=roles">Back to roles</a></div>
+        </form>
+      </section>
+
+      <section class="page" x-show="screen === 'profile'" data-flow="FLOW-011" data-story="US-011">
+        <div class="page-head"><div><h1 tabindex="-1" x-text="tr('Profile')"></h1><p class="muted" x-text="person.name + ' · ' + person.email"></p></div></div>
+        <nav class="link-tabs" aria-label="Profile sections"><a href="#/profile" :aria-current="profileTab === 'security' ? 'page' : null">Security</a><a href="#/profile?tab=sessions" :aria-current="profileTab === 'sessions' ? 'page' : null">Sessions</a></nav>
+        <div class="stack" x-show="profileTab === 'security'">
+          <article class="panel page-head"><div><h2>Password</h2><p class="muted">Changing your password ends your other sessions.</p></div><button class="outline" type="button" @click="open('password', {}, $el)">Change password</button></article>
+          <article class="panel page-head"><div><h2>Authenticator app</h2><p class="muted" x-text="person.totp ? 'Authenticator app is enabled.' : 'Authenticator app is off.'"></p></div><div class="actions"><button class="outline" type="button" @click="open(person.totp ? 'removeTotp' : 'totp', {}, $el)" x-text="person.totp ? 'Remove authenticator' : 'Set up authenticator'"></button><button class="ghost" type="button" x-show="person.totp" @click="open('recoveryCodes', {}, $el)">Regenerate recovery codes</button></div></article>
+          <article class="panel page-head"><div><h2>Passkeys</h2><p class="muted" x-text="person.passkey || 'No passkeys enrolled.'"></p></div><button class="outline" type="button" @click="open(person.passkey ? 'removePasskey' : 'passkey', {}, $el)" x-text="person.passkey ? 'Remove passkey' : 'Add passkey'"></button></article>
+        </div>
+        <article class="panel stack" x-show="profileTab === 'sessions'"><div class="page-head"><h2>Active sessions</h2><button type="button" class="outline" :disabled="person.sessions.length < 2" @click="open('revokeOthers', {}, $el)">Revoke other sessions</button></div>
+          <template x-for="session in person.sessions" :key="session.id"><div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">devices</i></span><div><strong x-text="session.name"></strong><small x-text="session.when"></small></div><span class="pill" data-status="current" x-show="session.current">Current</span><button class="ghost sm" type="button" x-show="!session.current" @click="open('revokeSession', session, $el)" :aria-label="'Revoke ' + session.name">Revoke</button></div></template>
+        </article>
+      </section>
+
+      <section class="page" x-show="screen === 'health'" data-flow="FLOW-014" data-story="US-014">
+        <div class="page-head"><div><h1 tabindex="-1" x-text="tr('Health')"></h1><p class="muted">Service, database and queue diagnostics.</p></div><button class="outline" type="button" :disabled="checking" @click="checkHealth()">Refresh diagnostics</button></div>
+        <p role="status" x-show="checking">Checking service status…</p>
+        <p role="alert" data-type="error" x-show="dbDown && !checking">Database unavailable. Readiness and detailed diagnostics are returning 503.</p>
+        <div class="cards" x-show="!checking">
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">monitor_heart</i></span><h2>Application</h2><strong>Live</strong><small>Liveness · 200</small></article>
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">database</i></span><h2>Database</h2><strong x-text="dbDown ? 'Unavailable' : 'Connected'"></strong><small x-text="dbDown ? 'Readiness · 503' : 'Readiness · 200'"></small></article>
+          <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true">work_history</i></span><h2>Queue</h2><strong x-text="dbDown ? '—' : queueCount"></strong><small x-text="dbDown ? 'Counts unavailable' : 'Pending or waiting jobs'"></small></article>
+        </div>
+        <article class="panel stack"><h2>Diagnostics endpoints</h2><div class="actions"><template x-for="endpoint in ['/livez','/readyz','/api/health','/metrics']" :key="endpoint"><a :href="'#' + endpoint" x-text="endpoint"></a></template></div></article>
+      </section>
+
+      <section class="page" x-show="screen === 'docs' || screen === 'endpoint'" data-flow="FLOW-014" data-story="US-014">
+        <div class="page-head"><div><h1 tabindex="-1" x-text="route === '/docs' ? 'API reference' : route"></h1><p class="muted" x-text="route === '/docs' ? 'OpenAPI 3.1 contract preview' : endpointStatus"></p></div><a x-show="route === '/docs'" class="button outline" href="#/openapi.json">View OpenAPI JSON</a></div>
+        <article class="panel stack" x-show="route === '/docs'"><h2>Example operations</h2><div class="table-wrap" role="region" tabindex="0" aria-label="Example operations"><table><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Operation</th></tr></thead><tbody><template x-for="example in apiExamples" :key="example.join()"><tr><td x-text="example[0]"></td><td><code x-text="example[1]"></code></td><td x-text="example[2]"></td></tr></template></tbody></table></div></article>
+        <article class="panel stack" x-show="route !== '/docs'"><pre x-text="endpointBody"></pre><a :href="route === '/openapi.json' ? '#/docs' : '#/health'" x-text="route === '/openapi.json' ? 'Back to API reference' : 'Back to Health'"></a></article>
+      </section>
+
+      <section class="page form-page" x-show="['protected','denied','missing'].includes(screen)" data-flow="FLOW-013" data-story="US-013">
+        <article class="panel stack"><span class="card-icon"><i class="ms-icon" aria-hidden="true" x-text="screen === 'missing' ? 'search_off' : 'lock'"></i></span>
+          <h1 tabindex="-1" x-text="screen === 'protected' ? 'Sign in required' : screen === 'denied' ? 'Access denied' : 'Page not found'"></h1>
+          <p class="muted" x-text="screen === 'protected' ? 'Sign in to continue to this workspace page.' : screen === 'denied' ? 'Your current roles do not grant access to this page.' : 'Check the address or return to the home page.'"></p>
+          <div class="actions"><button x-show="screen === 'protected'" type="button" @click="signInForRoute()">Sign in to continue</button><a class="button outline" href="#/">Return home</a></div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <footer data-flow="FLOW-013 FLOW-014">
+    <details><summary>Prototype controls</summary><div class="tools">
+      <label>Preview as <select class="sm" aria-label="Preview as" :value="identity" @change="chooseIdentity($event.target.value)"><option value="">Guest</option><option value="maya">Tenant Admin · Maya Rivera</option><option value="lee">Restricted member · Lee Chen</option><option value="noah">Platform Superadmin · Noah Brooks</option></select></label>
+      <label><input type="checkbox" x-model="dbDown"> Simulate database outage</label>
+      <button class="outline sm" type="button" @click="open('mailbox', {}, $el)">Sample email inbox</button>
+      <button class="ghost sm" type="button" @click="open('help', {}, $el)">Preview credentials</button>
+    </div></details>
+  </footer>
+
+  <dialog x-ref="picker" data-size="md" aria-labelledby="picker-title" @close="restorePickerFocus()" data-flow="FLOW-003" data-story="US-003">
+    <article class="panel stack">
+      <header><div><h2 id="picker-title">Switch workspace</h2><p class="muted">Choose from your workspace memberships.</p></div><button type="button" class="ghost icon" aria-label="Close workspace picker" @click="$refs.picker.close()"><i class="ms-icon" aria-hidden="true">close</i></button></header>
+      <label>Search workspaces<input type="search" x-ref="workspaceSearch" x-model="workspaceQuery" placeholder="Search by workspace name" @keydown.down.prevent="focusWorkspace(1)"></label>
+      <p class="empty" x-show="!pickerRows.length" role="status">No workspaces match your search.</p>
+      <div @keydown.down.prevent="focusWorkspace(1)" @keydown.up.prevent="focusWorkspace(-1)">
+        <template x-for="entry in pickerRows" :key="entry.id"><div class="workspace-card">
+          <span class="card-icon"><i class="ms-icon" aria-hidden="true" x-text="entry.status === 'archived' ? 'archive' : 'apartment'"></i></span>
+          <div><strong x-text="entry.name"></strong><small class="muted" x-text="membershipLabel(entry.id) + (entry.status === 'locked' ? ' · Locked' : '')"></small></div>
+          <span class="pill" x-show="entry.id === workspaceId || entry.status === 'archived'" :data-status="entry.id === workspaceId ? 'current' : 'archived'" x-text="entry.id === workspaceId ? 'Current' : 'Archived'"></span>
+          <button class="outline sm" type="button" data-workspace-choice x-show="entry.id !== workspaceId && entry.status !== 'archived'" @click="switchWorkspace(entry.id)" :aria-label="'Switch to ' + entry.name">Switch</button>
+        </div></template>
+      </div>
+      <div class="actions"><a href="#/tenants" @click="$refs.picker.close()">Manage workspaces</a></div>
+    </article>
+  </dialog>
+
+  <dialog id="action-dialog" data-size="md" aria-labelledby="dialog-title" @close="closeDialog()" :data-flow="dialogSpec.story ? 'FLOW-' + dialogSpec.story : null" :data-story="dialogSpec.story ? 'US-' + dialogSpec.story : null">
+    <article class="panel stack">
+      <header><div><h2 id="dialog-title" x-text="dialogSpec.title"></h2><p class="muted" x-show="dialogSpec.hint" x-text="dialogSpec.hint"></p></div><button type="button" class="ghost icon" aria-label="Close dialog" @click="actionDialog.close()"><i class="ms-icon" aria-hidden="true">close</i></button></header>
+      <p role="alert" data-type="error" x-show="dialogError" x-text="dialogError"></p>
+      <template x-if="dialogType === 'account'"><div class="stack"><p x-text="person.email"></p><div class="actions"><a href="#/profile" @click="actionDialog.close()">Open profile</a><button class="outline" type="button" @click="signOut()">Sign out</button></div></div></template>
+      <template x-if="dialogType === 'help'"><div class="stack"><p>Use <code>maya@example.test</code>, <code>lee@example.test</code> or <code>noah@example.test</code> with <code>workspace123</code>.</p><p>Use <code>246810</code> for email codes and <code>123456</code> for the sample authenticator. Open Sample email inbox for generated links.</p></div></template>
+      <template x-if="dialogType === 'mailbox'"><div class="stack"><p class="muted" x-show="!messages.length">No sample messages yet. Request a link or send an invitation to add one.</p><template x-for="message in messages" :key="message.id"><div class="workspace-card"><span class="card-icon"><i class="ms-icon" aria-hidden="true">mail</i></span><div><strong x-text="message.title"></strong><small x-text="message.email"></small></div><a :href="'#' + message.path" @click="actionDialog.close()">Open link</a></div></template></div></template>
+      <template x-if="dialogType === 'secret'"><div class="stack"><label>API key secret<input readonly x-model="displaySecret" @focus="$el.select()"></label><button type="button" @click="copySecret()" x-text="copied ? 'Copied' : 'Copy API key'"></button><p role="status" x-show="copied">API key copied.</p></div></template>
+      <template x-if="dialogType === 'codes'"><div class="stack"><pre x-text="shownCodes.join('\n')"></pre><button type="button" @click="actionDialog.close()">Done</button></div></template>
+      <template x-if="dialogType === 'detail'"><dl class="stack"><template x-for="detail in detailFields" :key="detail[0]"><div><dt><strong x-text="detail[0]"></strong></dt><dd><pre x-text="detail[1]"></pre></dd></div></template></dl></template>
+      <template x-if="dialogType === 'sso'"><div class="stack"><p x-text="'Continue with ' + draft.name + ' as maya@example.test.'"></p><div class="actions"><button type="button" @click="completeSso(true)">Verified provider identity</button><button class="outline" type="button" @click="completeSso(false)">Continue with email proof</button><button class="ghost" type="button" @click="failSso()">Simulate invalid callback</button></div></div></template>
+      <template x-if="dialogSpec.submit"><form class="stack" @submit.prevent="saveDialog()" novalidate>
+        <ol class="stepper" x-show="dialogType === 'provider'"><template x-for="(step, index) in ['Basics','Configuration','Review']" :key="step"><li :class="{done: index + 1 < providerStep}" :aria-current="index + 1 === providerStep ? 'step' : null" x-text="step"></li></template></ol>
+        <template x-for="field in fieldsForDialog" :key="field.key"><div>
+          <template x-if="field.type === 'text' || field.type === 'password' || field.type === 'email' || field.type === 'number'"><label><span x-text="field.label"></span><input :type="field.type" :placeholder="field.placeholder || null" x-model="draft[field.key]" :min="field.type === 'number' ? 0 : null" :autocomplete="field.type === 'password' ? 'off' : null"></label></template>
+          <template x-if="field.type === 'select'"><label><span x-text="field.label"></span><select x-model="draft[field.key]" :aria-label="field.label"><template x-for="option in field.options" :key="option"><option :value="option" x-text="option || 'Select an option'"></option></template></select></label></template>
+          <template x-if="field.type === 'textarea'"><label><span x-text="field.label"></span><textarea rows="4" x-model="draft[field.key]"></textarea></label></template>
+          <template x-if="field.type === 'checkbox'"><label><input type="checkbox" x-model="draft[field.key]"> <span x-text="field.label"></span></label></template>
+          <template x-if="field.type === 'roles'"><fieldset><legend x-text="field.label"></legend><p class="muted" x-show="!scoped.roles.length">No workspace roles available.</p><template x-for="role in scoped.roles" :key="role.id"><label><input type="checkbox" :value="role.id" x-model="draft.roleIds"> <span x-text="role.name"></span></label></template></fieldset></template>
+        </div></template>
+        <dl x-show="dialogType === 'provider' && providerStep === 3" class="stack"><div><dt>Name</dt><dd x-text="draft.name"></dd></div><div><dt>Protocol</dt><dd x-text="draft.protocol"></dd></div><div><dt>Endpoint</dt><dd x-text="draft.endpoint || '—'"></dd></div><div><dt>Availability</dt><dd x-text="draft.enabled ? 'Enabled' : 'Disabled'"></dd></div></dl>
+        <div class="actions"><button type="submit" x-text="dialogType === 'provider' && providerStep < 3 ? 'Continue' : dialogSpec.submit"></button><button type="button" class="ghost" x-show="dialogType === 'provider' && providerStep > 1" @click="providerStep--; dialogError = ''">Back</button><button type="button" class="ghost" @click="actionDialog.close()">Cancel</button></div>
+      </form></template>
+    </article>
+  </dialog>
+  <p class="notice" role="status" data-type="success" x-show="notice" x-text="notice"></p>
+
+  <script>
+    function wireframe() {
+      const makeGrants = (enabled = false) => ['Workspaces', 'Members', 'Roles', 'API Keys', 'Jobs', 'Audit Trail'].map(module => ({
+        module, read: enabled, write: enabled, update: enabled, delete: enabled, approve: false, scope: 'tenant',
+      }));
+      const role = (id, name, description, fixed = false, grants = makeGrants()) => ({ id, name, description, fixed, grants });
+      const teamAdmin = () => role('tenant-admin', 'Tenant Admin', 'Manage workspace people, settings, and resources.', true, makeGrants(true));
+      const operatorGrants = makeGrants().map(grant => grant.module === 'Jobs' ? { ...grant, read: true, write: true, update: true, scope: 'own' } : grant);
+      const readerGrants = makeGrants().map(grant => grant.module === 'Audit Trail' ? { ...grant, read: true } : grant);
+      const membership = (id, name, email, roleIds) => ({ id, name, email, roleIds });
+      const workspace = (id, name, status = 'active', plan = 'Free') => ({
+        id, name, status, plan, billingEmail: '', address: '',
+        members: [], invites: [], roles: [teamAdmin()], keys: [], jobs: [], audit: [],
+      });
+      const job = (id, name, type, status, attempts, owner, checkpoint = {}, error = '') => ({
+        id, name, type, status, attempts, max: 5, owner, checkpoint, error, payload: type === 'echo' ? { message: name } : { item_id: 42 },
+      });
+      const event = (id, action, resource, actor, time, details = {}) => ({ id, action, resource, actor, time, details });
+      const currentSession = () => ({ id: 'current', name: 'This browser', when: 'Current session', current: true });
+      const user = (id, name, email, memberships = {}, platform = false) => ({
+        id, name, email, memberships, platform, password: 'workspace123', totp: false, passkey: '', codes: [], verified: true,
+        sessions: [currentSession()],
+      });
+      const tenants = [
+        { ...workspace('northstar', 'Northstar Operations', 'active', 'Team'), billingEmail: 'billing@northstar.example',
+          members: [
+            membership('maya', 'Maya Rivera', 'maya@example.test', ['tenant-admin']),
+            membership('lee', 'Lee Chen', 'lee@example.test', ['operator']),
+            membership('noah', 'Noah Brooks', 'noah@example.test', ['tenant-admin']),
+          ],
+          invites: [{ id: 'robin', email: 'robin@example.test', roleIds: ['operator'], status: 'pending' }],
+          roles: [teamAdmin(), role('operator', 'Job Operator', 'Run and recover your workspace jobs.', false, operatorGrants), role('auditor', 'Auditor', 'Review the workspace audit trail.', false, readerGrants)],
+          keys: [{ id: 'pipeline', name: 'Nightly pipeline', prefix: 'sprr_pk_9d2a', roleIds: ['operator'], expires: '2027-06-30', last: '2026-12-04 09:28 UTC', status: 'active' }],
+          jobs: [
+            job('1042', 'Inventory checkpoint', 'process_item', 'waiting', 1, 'maya', { prepared: true }),
+            job('1039', 'Warehouse import', 'process_item', 'dead', 5, 'maya', { prepared: true }, 'Upstream data is unavailable.'),
+            job('1038', 'Queue connectivity', 'echo', 'completed', 1, 'maya'),
+            job('1037', 'Operator self-check', 'echo', 'pending', 0, 'lee'),
+            job('1032', 'Delivery reconciliation', 'process_item', 'failed', 2, 'maya', { prepared: true }, 'The upstream request timed out.'),
+          ],
+          audit: [
+            event('e3', 'Job enqueued', 'Inventory checkpoint', 'Maya Rivera', '2026-12-04 09:42 UTC', { job_id: '1042', type: 'process_item' }),
+            event('e2', 'API key created', 'Nightly pipeline', 'Maya Rivera', '2026-12-04 09:30 UTC', { key_prefix: 'sprr_pk_9d2a' }),
+            event('e1', 'Member roles updated', 'Lee Chen', 'Noah Brooks', '2026-12-04 08:51 UTC', { roles: ['Job Operator'] }),
+          ],
+        },
+        { ...workspace('harbor', 'Harbor Research'), members: [membership('maya', 'Maya Rivera', 'maya@example.test', ['tenant-admin']), membership('noah', 'Noah Brooks', 'noah@example.test', ['tenant-admin'])],
+          jobs: [job('211', 'Lab sample intake', 'echo', 'pending', 0, 'maya')],
+          audit: [event('h1', 'Job enqueued', 'Lab sample intake', 'Maya Rivera', '2026-12-04 08:31 UTC')],
+        },
+        { ...workspace('field', 'Field Trials', 'archived'), members: [membership('maya', 'Maya Rivera', 'maya@example.test', ['tenant-admin'])] },
+        { ...workspace('sandbox', 'Integration Sandbox', 'locked'), members: [membership('noah', 'Noah Brooks', 'noah@example.test', ['tenant-admin'])] },
+      ];
+      const people = [
+        { ...user('maya', 'Maya Rivera', 'maya@example.test', { northstar: ['tenant-admin'], harbor: ['tenant-admin'], field: ['tenant-admin'] }), sessions: [currentSession(), { id: 'phone', name: 'Mobile browser', when: 'Last active Dec 4, 08:12 UTC' }] },
+        user('lee', 'Lee Chen', 'lee@example.test', { northstar: ['operator'] }),
+        user('noah', 'Noah Brooks', 'noah@example.test', { northstar: ['tenant-admin'], harbor: ['tenant-admin'], sandbox: ['tenant-admin'] }, true),
+      ];
+      const listSpecs = {
+        tenants: { title: 'Workspaces', hint: 'Switch, update settings, and manage the lifecycle of your workspaces.', scope: 'membership', story: '003', create: 'createWorkspace', cta: 'Create workspace', search: 'Search workspaces', filter: 'status', empty: 'You do not have any workspace memberships.', columns: [['name','Workspace'], ['plan','Billing plan'], ['status','Status']] },
+        members: { title: 'Team & Roles', hint: 'Review members and the roles they hold in this workspace.', scope: 'workspace', story: '004', search: 'Search members', empty: 'No members in this workspace.', columns: [['name','Name'], ['email','Email'], ['roles','Roles']] },
+        invites: { title: 'Team & Roles', hint: 'Send invitations and review their status.', scope: 'workspace', story: '004', create: 'invite', cta: 'Invite member', search: 'Search invitations', filter: 'status', empty: 'No invitations yet.', columns: [['email','Email'], ['roles','Roles'], ['status','Status']] },
+        roles: { title: 'Team & Roles', hint: 'Define reusable permissions and scopes for workspace members.', scope: 'workspace', story: '005', create: 'createRole', cta: 'Create role', search: 'Search roles', empty: 'No roles yet.', columns: [['name','Role'], ['description','Description']] },
+        keys: { title: 'API Keys', hint: 'Issue and revoke role-bound credentials for this workspace.', scope: 'workspace', story: '006', create: 'createKey', cta: 'Create API key', search: 'Search API keys', filter: 'status', empty: 'No API keys yet.', columns: [['name','Name'], ['prefix','Prefix'], ['roles','Role'], ['expires','Expires'], ['last','Last used'], ['status','Status']] },
+        jobs: { title: 'Jobs', hint: 'Queue background work and inspect progress, attempts, and recovery.', scope: 'workspace', story: '007', create: 'createJob', cta: 'Enqueue job', search: 'Search jobs', filter: 'status', empty: 'No jobs in this workspace.', columns: [['name','Job'], ['type','Type'], ['status','Status'], ['progress','Attempts']] },
+        audit: { title: 'Audit Trail', hint: 'Inspect read-only workspace events with attributable UTC timestamps.', scope: 'workspace', story: '010', search: 'Search audit events', filter: 'action', filterLabel: 'Action', empty: 'No audit events in this workspace.', columns: [['action','Action'], ['resource','Resource'], ['actor','Actor'], ['time','Time (UTC)']] },
+        providers: { title: 'Sign-in Providers', hint: 'Configure external identity providers and account registration.', scope: 'platform', story: '012', create: 'provider', cta: 'Add provider', search: 'Search providers', filter: 'status', empty: 'No external providers configured.', columns: [['name','Provider'], ['protocol','Protocol'], ['status','Status']] },
+      };
+      const navItems = [
+        {path:'/', label:'Overview', icon:'space_dashboard'}, {path:'/tenants', label:'Workspaces', icon:'domain'},
+        {path:'/admin', label:'Team & Roles', icon:'group'}, {path:'/api-keys', label:'API Keys', icon:'key'},
+        {path:'/jobs', label:'Jobs', icon:'work_history'}, {path:'/audit', label:'Audit Trail', icon:'history'},
+        {path:'/profile', label:'Profile', icon:'person'}, {path:'/admin/providers', label:'Sign-in Providers', icon:'verified_user'},
+      ];
+      const authLabels = {
+        login: ['Sign in','Use your workspace account to continue.','Sign in'],
+        register: ['Create account','Your new workspace starts with you as its Tenant Admin.','Create account'],
+        recovery: ['Reset your password','We’ll send a link if an account matches your email.','Send reset link'],
+        email: ['Sign in with email','Request a one-time code and sign-in link.','Send sign-in code'],
+        code: ['Check your email','Enter the one-time code or use the sign-in link in the sample inbox.','Verify code'],
+        mfa: ['Verify your identity','Complete the second factor to open your workspace session.','Verify and sign in'],
+        reset: ['Choose a new password','Set a password with at least eight characters.','Save new password'],
+        verify: ['Verify email','Confirm your email address to finish verification.','Verify email'],
+        link: ['Confirm email sign-in','Use your one-time link to open a workspace session.','Continue to workspace'],
+        'sso-proof': ['Verify provider email','Enter the email returned from your sign-in provider.','Send verification code'],
+        'sso-code': ['Confirm provider email','Enter the code sent to your email.','Verify and continue'],
+      };
+      const field = (key, label, type = 'text', options = null) => ({ key, label, type, options });
+      const spec = (story, title, hint = '', submit = '', fields = []) => ({ story, title, hint, submit, fields });
+      const dialogs = {
+        account: spec('013','Your account'),
+        help: spec('001','Preview credentials'),
+        mailbox: spec('001','Sample email inbox','Messages generated during this preview appear here.'),
+        detail: spec('010','Details'),
+        secret: spec('006','Copy your API key','Copy this secret before closing this window. The list shows only its prefix.'),
+        codes: spec('011','Save your recovery codes','Each code can be used once. Store these somewhere safe.'),
+        sso: spec('012','External sign-in preview'),
+        createWorkspace: spec('003','Create workspace','Start with a name. You can add billing details after creation.','Create workspace',[field('name','Workspace name')]),
+        editWorkspace: spec('003','Edit workspace','Update workspace and billing details.','Save changes',[field('name','Workspace name'),field('plan','Billing plan','select',['Free','Team','Enterprise']),field('billingEmail','Billing email (optional)','email'),field('address','Billing address (optional)','textarea')]),
+        lock: spec('003','Lock workspace','People can still browse the workspace. Changes to its protected resources will be paused.','Lock workspace'),
+        unlock: spec('003','Unlock workspace','Restore write access to protected resources.','Unlock workspace'),
+        archive: spec('003','Archive workspace','Members will be unable to select this workspace until it is restored.','Archive workspace'),
+        restore: spec('003','Restore workspace','Make this workspace available to members again.','Restore workspace'),
+        assign: spec('004','Assign roles','Select the roles this member should hold.','Save roles',[field('roleIds','Workspace roles','roles')]),
+        removeMember: spec('004','Remove member','This person will lose access to this workspace.','Remove member'),
+        invite: spec('004','Invite member','The recipient will get a link to join this workspace.','Send invitation',[field('email','Email','email'),field('roleIds','Workspace roles (optional)','roles')]),
+        revokeInvite: spec('004','Revoke invitation','The recipient will no longer be able to use this invitation.','Revoke invitation'),
+        createRole: spec('005','Create role','You can configure its permissions after creating it.','Create role',[field('name','Role name')]),
+        deleteRole: spec('005','Delete role','Role permissions will be removed from any members who use this role.','Delete role'),
+        createKey: spec('006','Create API key','The selected role limits what this credential can do.','Create API key',[field('name','Name'),field('role','Role','select',[]),field('duration','Expires in days (optional)','number')]),
+        revokeKey: spec('006','Revoke API key','Integrations using this key will lose access immediately.','Revoke API key'),
+        createJob: spec('007','Enqueue job','Provide a JSON object. process_item requires a positive integer item_id.','Enqueue job',[field('type','Job type','select',['echo','process_item']),field('payload','Payload','textarea')]),
+        retryJob: spec('007','Retry job','Put this job back in the queue with its saved checkpoint.','Retry job'),
+        resumeJob: spec('007','Resume job','Continue this job from its saved checkpoint.','Resume job'),
+        cancelJob: spec('007','Cancel job','Stop further processing for this job.','Cancel job'),
+        password: spec('011','Change password','Enter your current password, then choose a new one.','Save password',[field('old','Current password','password'),field('password','New password','password')]),
+        totp: spec('011','Set up authenticator','Enter sample setup key SPRR-PREVIEW in your walkthrough, then confirm with code 123456.','Enable authenticator',[field('code','Confirmation code')]),
+        removeTotp: spec('011','Remove authenticator','Enter a current authenticator code to confirm.','Remove authenticator',[field('code','Authenticator code')]),
+        recoveryCodes: spec('011','Regenerate recovery codes','Creating new codes invalidates the old codes.','Generate codes'),
+        passkey: spec('011','Add passkey','Name the device or password manager in this passkey preview.','Add passkey',[field('name','Passkey name')]),
+        removePasskey: spec('011','Remove passkey','This passkey will no longer work for sign-in.','Remove passkey'),
+        revokeSession: spec('011','Revoke session','This device will need to sign in again.','Revoke session'),
+        revokeOthers: spec('011','Revoke other sessions','Your current session will stay active.','Revoke other sessions'),
+        provider: spec('012','Configure provider','Provider credentials and endpoints are sample settings.','Save provider'),
+        toggleProvider: spec('012','Change provider availability','Only enabled providers appear on the sign-in screen.','Confirm change'),
+        deleteProvider: spec('012','Remove provider','This provider will be removed from sign-in.','Remove provider'),
+        registration: spec('012','Change self-registration','Update whether visitors can create new workspace accounts.','Save policy'),
+      };
+      const emptyWorkspace = workspace('', 'Select a workspace');
+      return {
+        tenants, people, navItems, identity: '', workspaceId: '', route: '/', screen: 'welcome', mobileNav: false,
+        tableTab: '', profileTab: 'security', query: '', filter: '', actor: '', pageIndex: 1, pageSize: 8, sortKey: '', descending: false,
+        language: 'en', workspaceQuery: '', loading: false, checking: false, dbDown: false,
+        dialogType: '', dialogError: '', dialogContext: {}, draft: {}, providerStep: 1, detailFields: [],
+        dialogOpener: null, pickerOpener: null, displaySecret: '', copied: false, shownCodes: [],
+        notice: '', noticeTimer: 0, refreshTimer: 0, serial: 100, settings: { registration: true },
+        providers: [{ id: 'idp-1', name: 'Northstar SSO', protocol: 'OAuth/OIDC', endpoint: 'https://identity.example.test', client: 'sprr-preview', enabled: true }],
+        platformAudit: [], messages: [{ id: 'initial-invite', title: 'Workspace invitation', email: 'robin@example.test', path: '/accept-invite?token=robin' }],
+        tokens: {}, authMode: 'login', auth: { email: '', password: '', workspace: '', code: '' }, authError: '', authMessage: '', authComplete: false, attempts: 0, authBlockedUntil: 0, pending: null, requestedRoute: '', params: {},
+        roleDraft: { id: '', name: '', description: '', fixed: false, tenant: '', grants: makeGrants() }, roleError: '',
+        grantActions: ['read','write','update','delete','approve'],
+        apiExamples: [['GET','/api/auth/session','Inspect current session'],['GET','/api/tenants','List workspace memberships'],['POST','/api/jobs','Enqueue a job'],['GET','/api/audit','List audit events']],
+        init() {
+          window.addEventListener('hashchange', () => this.readRoute());
+          this.readRoute(false);
+        },
+        get signedIn() { return Boolean(this.identity); },
+        get person() { return this.people.find(user => user.id === this.identity) || user('', '', ''); },
+        get workspace() { return this.tenants.find(entry => entry.id === this.workspaceId) || emptyWorkspace; },
+        get scoped() { return this.workspace; },
+        get currentRole() { return this.membershipLabel(this.workspaceId); },
+        get memberships() { return this.tenants.filter(entry => Object.hasOwn(this.person.memberships, entry.id)); },
+        get enabledProviders() { return this.providers.filter(entry => entry.enabled); },
+        get pickerRows() { return this.memberships.filter(entry => entry.name.toLowerCase().includes(this.workspaceQuery.trim().toLowerCase())); },
+        get authHeading() { return authLabels[this.authMode][0]; },
+        get authHint() { return authLabels[this.authMode][1]; },
+        get authAction() { return authLabels[this.authMode][2]; },
+        get authToken() { return this.tokens[this.params.token] || null; },
+        get queueCount() { return this.tenants.flatMap(entry => entry.jobs).filter(entry => ['pending','waiting'].includes(entry.status)).length; },
+        get inviteLink() {
+          const tenant = this.tenants.find(entry => entry.invites.some(invite => invite.id === this.params.token && invite.status === 'pending'));
+          const invite = tenant?.invites.find(entry => entry.id === this.params.token);
+          return tenant && invite ? { ...invite, workspace: tenant.name, tenant: tenant.id } : null;
+        },
+        get dashboardCards() {
+          return [
+            {path:'/admin', name:'Members', icon:'group', count:this.scoped.members.length, link:'Review members'},
+            {path:'/jobs', name:'Jobs', icon:'work_history', count:this.visibleJobs.length, link:'View jobs'},
+            {path:'/api-keys', name:'Active API keys', icon:'key', count:this.scoped.keys.filter(key => key.status === 'active').length, link:'Manage API keys'},
+            {path:'/audit', name:'Audit events', icon:'history', count:this.scoped.audit.length, link:'Open audit trail'},
+          ].filter(card => this.can(card.path));
+        },
+        get listKey() {
+          return ({ '/tenants':'tenants', '/admin':this.tableTab, '/api-keys':'keys', '/jobs':'jobs', '/audit':'audit', '/admin/providers':'providers' })[this.route] || 'tenants';
+        },
+        get list() { return listSpecs[this.listKey] || listSpecs.members; },
+        get visibleJobs() {
+          const grants = this.grants('Jobs', 'read');
+          return grants.includes('tenant') || grants.includes('global') ? this.scoped.jobs : this.scoped.jobs.filter(job => job.owner === this.identity);
+        },
+        get sourceRows() {
+          const key = this.listKey;
+          if (key === 'tenants') return this.memberships;
+          if (key === 'providers') return this.providers.map(provider => ({ ...provider, status: provider.enabled ? 'enabled' : 'disabled' }));
+          if (key === 'jobs') return this.visibleJobs.filter(job => this.tableTab !== 'dead' || job.status === 'dead');
+          return this.scoped[key] || [];
+        },
+        get filterOptions() { return this.list.filter ? [...new Set(this.sourceRows.map(row => row[this.list.filter]))].sort() : []; },
+        get filteredRows() {
+          const needle = this.query.trim().toLowerCase();
+          const rows = this.sourceRows.filter(row => {
+            const haystack = this.list.columns.map(col => this.cell(row,col[0])).join(' ').toLowerCase();
+            return (!needle || haystack.includes(needle)) && (!this.filter || row[this.list.filter] === this.filter) &&
+              (!this.actor || String(row.actor || '').toLowerCase().includes(this.actor.toLowerCase()));
+          });
+          if (!this.sortKey) return rows;
+          return rows.sort((left, right) => this.cell(left, this.sortKey).localeCompare(this.cell(right, this.sortKey)) * (this.descending ? -1 : 1));
+        },
+        get tableRows() {
+          const start = (this.pageIndex - 1) * this.pageSize;
+          return this.filteredRows.slice(start, start + this.pageSize);
+        },
+        get range() {
+          const total = this.filteredRows.length;
+          return total ? ((this.pageIndex - 1) * this.pageSize + 1) + '–' + Math.min(this.pageIndex * this.pageSize, total) + ' of ' + total : '';
+        },
+        get dialogSpec() {
+          if (this.dialogType === 'detail') return spec(this.dialogContext.story || '010', this.dialogContext.title || 'Details');
+          return dialogs[this.dialogType] || spec('', '');
+        },
+        get fieldsForDialog() {
+          if (this.dialogType === 'createKey') return this.dialogSpec.fields.map(entry => entry.key === 'role' ? { ...entry, options: ['', ...this.scoped.roles.map(role => role.name)] } : entry);
+          if (this.dialogType !== 'provider') return this.dialogSpec.fields;
+          if (this.providerStep === 1) return [field('name','Provider name'),field('protocol','Protocol','select',['OAuth/OIDC','SAML']),field('enabled','Show on sign-in page','checkbox')];
+          if (this.providerStep === 2) return [
+            field('endpoint', this.draft.protocol === 'SAML' ? 'Metadata or SSO URL' : 'Issuer URL'),
+            field('client', this.draft.protocol === 'SAML' ? 'Entity ID' : 'Client ID'),
+            field('secret', 'Client secret (optional)', 'password'),
+          ];
+          return [];
+        },
+        get endpointStatus() {
+          if (this.route === '/readyz' || this.route === '/api/health') return this.dbDown ? '503 Service unavailable' : '200 OK';
+          return this.route.startsWith('/api/') ? '404 Not Found' : '200 OK';
+        },
+        get endpointBody() {
+          const bodies = {
+            '/livez': { status: 'live' },
+            '/readyz': { status: this.dbDown ? 'unavailable' : 'ready', database: !this.dbDown },
+            '/api/health': { status: this.dbDown ? 'degraded' : 'healthy', database: !this.dbDown, queue: this.dbDown ? null : { pending_or_waiting: this.queueCount } },
+            '/openapi.json': { openapi: '3.1.0', info: { title: 'SPRR preview contract', version: '1.0.0' }, paths: Object.fromEntries(this.apiExamples.map(([method,path,summary]) => [path,{ [method.toLowerCase()]: { summary } }])) },
+          };
+          if (this.route === '/metrics') return '# TYPE sprr_jobs_pending gauge\nsprr_jobs_pending ' + this.queueCount;
+          return JSON.stringify(bodies[this.route] || { error: 'API route not found' }, null, 2);
+        },
+
+        uid() { return String(++this.serial); },
+        label(value) { return String(value ?? '').replace(/^./, letter => letter.toUpperCase()); },
+        tr(value) {
+          const es = { 'Sign in':'Iniciar sesión', 'Overview':'Resumen', 'Workspace':'Espacio de trabajo', 'Workspaces':'Espacios de trabajo', 'Team & Roles':'Equipo y roles', 'API Keys':'Claves de API', 'Jobs':'Trabajos', 'Audit Trail':'Registro de auditoría', 'Profile':'Perfil', 'Health':'Estado del servicio', 'Resources':'Recursos' };
+          return this.language === 'es' ? es[value] || value : value;
+        },
+        go(path) {
+          if (location.hash === '#' + path) this.readRoute();
+          else location.hash = path;
+        },
+        readRoute(focus = true) {
+          const [path, query = ''] = (location.hash.slice(1) || '/').split('?');
+          this.route = path;
+          this.params = Object.fromEntries(new URLSearchParams(query));
+          this.mobileNav = false;
+          this.clearFilters();
+          this.sortKey = '';
+          this.tableTab = path === '/admin' ? (['invites','roles'].includes(this.params.tab) ? this.params.tab : 'members') : (this.params.tab === 'dead' ? 'dead' : '');
+          this.profileTab = this.params.tab === 'sessions' ? 'sessions' : 'security';
+          this.authError = '';
+          const lists = ['/tenants','/admin','/api-keys','/jobs','/audit','/admin/providers'];
+          if (path === '/') this.screen = this.signedIn ? 'dashboard' : 'welcome';
+          else if (['/login','/verify-email','/reset-password'].includes(path)) {
+            this.screen = 'auth';
+            this.setAuth(path === '/reset-password' ? 'reset' : path === '/verify-email' ? 'verify' : this.params.token ? 'link' : 'login', true);
+            if (path !== '/login' || this.params.token) {
+              const expected = path === '/reset-password' ? 'reset' : path === '/verify-email' ? 'verify' : 'link';
+              if (!this.authToken || this.authToken.kind !== expected || this.authToken.used) {
+                this.authError = 'This link is invalid, expired, or has already been used.';
+                this.authComplete = true;
+              }
+            }
+          } else if (path === '/accept-invite') {
+            this.screen = 'invite';
+            this.auth = { email: this.inviteLink?.email || '', password: '', workspace: '', code: '' };
+          } else if (path === '/health') this.screen = 'health';
+          else if (path === '/docs') this.screen = 'docs';
+          else if (['/openapi.json','/livez','/readyz','/metrics'].includes(path) || path.startsWith('/api/')) this.screen = 'endpoint';
+          else if (lists.includes(path) || path === '/profile' || /^\/admin\/roles\/[^/]+$/.test(path)) {
+            if (!this.signedIn) this.screen = 'protected';
+            else if (!this.can(path) || (path === '/admin' && this.params.tab && !this.canTeamTab(this.tableTab))) this.screen = 'denied';
+            else if (path === '/admin' && !this.params.tab && !this.canTeamTab(this.tableTab)) { this.tableTab = 'roles'; this.screen = 'list'; }
+            else if (path === '/profile') this.screen = 'profile';
+            else if (path.startsWith('/admin/roles/')) {
+              const role = this.scoped.roles.find(entry => entry.id === path.split('/').at(-1));
+              this.screen = role ? 'role' : 'missing';
+              this.roleDraft = role ? { ...JSON.parse(JSON.stringify(role)), tenant: this.workspaceId } : this.roleDraft;
+              this.roleError = '';
+            } else this.screen = 'list';
+          } else this.screen = 'missing';
+          if (focus) this.$nextTick(() => this.$root.querySelector('main section:not([style*="display: none"]) h1')?.focus({ preventScroll: true }));
+        },
+        signInForRoute() {
+          this.requestedRoute = this.route + (Object.keys(this.params).length ? '?' + new URLSearchParams(this.params).toString() : '');
+          this.go('/login');
+        },
+        grants(module, action, workspaceId = this.workspaceId) {
+          if (!this.signedIn) return [];
+          const tenant = this.tenants.find(entry => entry.id === workspaceId);
+          const assigned = this.person.memberships[workspaceId] || [];
+          return (tenant?.roles || []).filter(role => assigned.includes(role.id)).flatMap(role => {
+            if (role.fixed && this.supported(module, action)) return ['tenant'];
+            return role.grants.filter(grant => grant.module === module && grant[action]).map(grant => grant.scope);
+          });
+        },
+        canTeamTab(tab) { return this.grants(tab === 'roles' ? 'Roles' : 'Members','read').length > 0; },
+        can(path) {
+          if (['/','/health','/docs'].includes(path)) return true;
+          if (!this.signedIn) return false;
+          if (['/profile','/tenants'].includes(path)) return true;
+          if (path === '/admin/providers') return this.person.platform;
+          if (path.startsWith('/admin/roles/')) return this.grants('Roles','read').length > 0;
+          if (path === '/admin') return ['Members','Roles'].some(module => this.grants(module,'read').length);
+          const module = { '/api-keys':'API Keys','/jobs':'Jobs','/audit':'Audit Trail' }[path];
+          return Boolean(module && this.grants(module,'read').length);
+        },
+        mayWrite(path, action = 'write', tenantId = this.workspaceId) {
+          if (!this.signedIn) return false;
+          if (path === '/admin/providers') return this.person.platform;
+          if (path === '/tenants') return action === 'write' || this.grants('Workspaces',action,tenantId).length > 0;
+          const tenant = this.tenants.find(entry => entry.id === tenantId);
+          if (tenant?.status !== 'active') return false;
+          const module = path === '/admin' ? (this.tableTab === 'roles' || this.screen === 'role' ? 'Roles' : 'Members') : { '/api-keys':'API Keys', '/jobs':'Jobs' }[path];
+          return Boolean(module && this.grants(module,action,tenantId).length);
+        },
+        membershipLabel(workspaceId) {
+          const tenant = this.tenants.find(entry => entry.id === workspaceId);
+          const ids = this.person.memberships[workspaceId] || [];
+          return tenant?.roles.filter(role => ids.includes(role.id)).map(role => role.name).join(', ') || 'Member';
+        },
+        chooseIdentity(id, destination = '/') {
+          this.identity = id;
+          if (id && !this.person.sessions.some(session => session.current)) this.person.sessions.unshift(currentSession());
+          this.pending = null;
+          this.requestedRoute = '';
+          this.workspaceId = this.memberships.find(entry => entry.status === 'active')?.id || this.memberships.find(entry => entry.status !== 'archived')?.id || '';
+          this.go(destination);
+          this.readRoute(false);
+        },
+        launchPreview(source) {
+          this.chooseIdentity('maya');
+          this.$nextTick(() => this.openPicker(this.$root.querySelector('#workspace-trigger') || source));
+        },
+        signOut() {
+          this.actionDialog.close();
+          this.chooseIdentity('');
+          this.alert('Signed out.');
+        },
+        openPicker(source) {
+          this.workspaceQuery = '';
+          this.pickerOpener = source;
+          this.$refs.picker.showModal();
+          this.$nextTick(() => this.$refs.workspaceSearch.focus());
+        },
+        restorePickerFocus() {
+          if (this.pickerOpener?.isConnected) this.pickerOpener.focus();
+          this.pickerOpener = null;
+        },
+        focusWorkspace(direction) {
+          const choices = [...this.$refs.picker.querySelectorAll('[data-workspace-choice]')].filter(button => button.getClientRects().length);
+          if (!choices.length) return;
+          const index = choices.indexOf(document.activeElement);
+          if (index === 0 && direction === -1) this.$refs.workspaceSearch.focus();
+          else choices[(index + direction + choices.length) % choices.length]?.focus();
+        },
+        switchWorkspace(id) {
+          const eligible = this.memberships.find(entry => entry.id === id && entry.status !== 'archived');
+          if (!eligible) { this.alert('This workspace is unavailable.'); return; }
+          this.workspaceId = id;
+          if (this.$refs.picker.open) this.$refs.picker.close();
+          this.clearFilters();
+          this.readRoute(false);
+          this.refreshScope();
+          this.alert('Switched to ' + eligible.name + '.');
+        },
+        refreshScope() {
+          this.loading = true;
+          clearTimeout(this.refreshTimer);
+          this.refreshTimer = setTimeout(() => { this.loading = false; }, 230);
+        },
+        checkHealth() {
+          this.checking = true;
+          setTimeout(() => { this.checking = false; }, 250);
+        },
+        alert(message) {
+          this.notice = message;
+          clearTimeout(this.noticeTimer);
+          this.noticeTimer = setTimeout(() => { this.notice = ''; }, 3500);
+        },
+        clearFilters() { this.query = ''; this.filter = ''; this.actor = ''; this.pageIndex = 1; },
+        sort(key) {
+          this.descending = this.sortKey === key ? !this.descending : false;
+          this.sortKey = key;
+          this.pageIndex = 1;
+        },
+        cell(row, key) {
+          if (key === 'roles') return this.scoped.roles.filter(role => row.roleIds.includes(role.id)).map(role => role.name).join(', ') || '—';
+          if (key === 'progress') return row.attempts + ' / ' + row.max;
+          if (key === 'expires') return row.expires || 'No expiry';
+          if (key === 'last') return row.last || 'Never';
+          if (key === 'status') return this.label(row.status);
+          return String(row[key] || '—');
+        },
+        rowActions(row) {
+          const action = (type,label) => ({type,label});
+          if (this.listKey === 'tenants') {
+            const actions = [];
+            if (row.id !== this.workspaceId && row.status !== 'archived') actions.push(action('switch','Switch'));
+            if (this.mayWrite('/tenants','update',row.id)) {
+              actions.push(action('editWorkspace','Edit'));
+              if (row.status === 'archived') actions.push(action('restore','Restore'));
+              else {
+                actions.push(row.status === 'locked' ? action('unlock','Unlock') : action('lock','Lock'));
+                actions.push(action('archive','Archive'));
+              }
+            }
+            return actions.length ? actions : [action('details','Details')];
+          }
+          if (this.listKey === 'members') return this.mayWrite('/admin','update') ? [action('assign','Assign roles'),action('removeMember','Remove')] : [action('details','Details')];
+          if (this.listKey === 'invites') return row.status === 'pending' && this.mayWrite('/admin','delete') ? [action('revokeInvite','Revoke')] : [action('details','Details')];
+          if (this.listKey === 'roles') return [action('editRole',row.fixed ? 'View permissions' : 'Edit permissions'), ...(!row.fixed && this.mayWrite('/admin','delete') ? [action('deleteRole','Delete')] : [])];
+          if (this.listKey === 'keys') return row.status === 'active' && this.mayWrite('/api-keys','delete') ? [action('revokeKey','Revoke')] : [action('details','Details')];
+          if (this.listKey === 'jobs') {
+            const actions = [action('details','Details')];
+            const grants = this.grants('Jobs','update');
+            if (!this.mayWrite('/jobs','update') || (!grants.some(scope => scope !== 'own') && row.owner !== this.identity)) return actions;
+            if (['dead','failed'].includes(row.status)) actions.push(action('retryJob','Retry'));
+            if (row.status === 'waiting') actions.push(action('resumeJob','Resume'));
+            if (['pending','waiting','processing'].includes(row.status)) actions.push(action('cancelJob','Cancel'));
+            return actions;
+          }
+          if (this.listKey === 'providers') return [action('provider','Edit'),action('toggleProvider',row.enabled ? 'Disable' : 'Enable'),action('deleteProvider','Remove')];
+          return [action('details','Details')];
+        },
+        rowAction(type, row, opener) {
+          if (type === 'switch') { this.switchWorkspace(row.id); return; }
+          if (type === 'editRole') { this.go('/admin/roles/' + row.id); return; }
+          if (type === 'details') {
+            this.detailFields = this.list.columns.map(([key,title]) => [title,this.cell(row,key)]);
+            if (this.listKey === 'jobs') {
+              this.detailFields.push(['Payload',JSON.stringify(row.payload,null,2)],['Saved checkpoint',JSON.stringify(row.checkpoint,null,2)]);
+              if (row.error) this.detailFields.push(['Last error',row.error]);
+            }
+            if (this.listKey === 'audit') this.detailFields.push(['Event details',JSON.stringify(row.details,null,2)]);
+            this.open('detail',{ story:this.list.story, title:row.name || row.resource || row.email },opener);
+            return;
+          }
+          this.open(type,row,opener);
+        },
+        open(type, row = {}, opener = document.activeElement) {
+          this.dialogContext = { ...row, activeTenant: this.workspaceId };
+          this.dialogOpener = opener;
+          this.dialogError = '';
+          this.dialogType = type;
+          this.providerStep = 1;
+          const defaults = {
+            createWorkspace: { name:'' }, invite: { email:'',roleIds:[] }, createRole: { name:'' },
+            createKey: {name:'',role:'',duration:''}, createJob: { type:'echo',payload:'{}' },
+            provider: { name:'',protocol:'OAuth/OIDC',enabled:false,endpoint:'',client:'',secret:'' },
+            password: {old:'',password:''}, totp:{ code:'' }, removeTotp:{ code:'' }, passkey:{ name:'' },
+          };
+          this.draft = { ...(defaults[type] || {}), ...JSON.parse(JSON.stringify(row)) };
+          this.$nextTick(() => this.focusDialog(true));
+        },
+        get actionDialog() { return document.getElementById("action-dialog"); },
+        focusDialog(show = false) {
+          if (!this.dialogType || !this.actionDialog?.isConnected) return;
+          if (show && !this.actionDialog.open) this.actionDialog.showModal();
+          if (!this.actionDialog.open) return;
+          const first = [...this.actionDialog.querySelectorAll('input:not([type=checkbox]), select, textarea')].find(input => input.getClientRects().length);
+          (first || this.actionDialog.querySelector('header button')).focus();
+        },
+        closeDialog() {
+          const opener = this.dialogOpener;
+          this.dialogOpener = null;
+          this.dialogType = '';
+          this.dialogError = '';
+          this.displaySecret = '';
+          this.copied = false;
+          this.shownCodes = [];
+          if (opener?.isConnected && opener.getClientRects().length) opener.focus();
+          else this.$root.querySelector('main section:not([style*="display: none"]) h1')?.focus({ preventScroll:true });
+        },
+        log(tenant, action, resource, details = {}) {
+          tenant.audit.unshift(event(this.uid(),action,resource,this.person.name,new Date().toISOString().slice(0,16).replace('T',' ') + ' UTC',details));
+        },
+        finish(message) {
+          this.actionDialog.close();
+          this.pageIndex = Math.max(1, Math.min(this.pageIndex, Math.ceil(this.filteredRows.length / this.pageSize)));
+          this.alert(message);
+        },
+        validEmail(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email); },
+        mail(title, email, path) { this.messages.unshift({ id:this.uid(),title,email,path }); },
+        issueLink(kind, target, path, title) {
+          const token = 'preview-' + this.uid();
+          this.tokens[token] = { kind, user:target.id, used:false };
+          this.mail(title,target.email,path + '?token=' + token);
+        },
+
+        setAuth(mode, resetEmail = false) {
+          const email = resetEmail ? '' : this.auth.email;
+          this.authMode = mode;
+          this.auth = { email, password:'', workspace:'', code:'' };
+          this.authError = '';
+          this.authMessage = '';
+          this.authComplete = false;
+          this.pending = null;
+          this.$nextTick(() => this.$root.querySelector('.form-page:not([style*="display: none"]) form input')?.focus());
+        },
+        rejectAuth(message) {
+          this.attempts++;
+          this.authError = message;
+          if (this.attempts >= 5) {
+            this.authBlockedUntil = Date.now() + 15000;
+            this.attempts = 0;
+            this.authError = 'Too many attempts. Wait 15 seconds and try again.';
+          }
+        },
+        submitAuth() {
+          this.authError = '';
+          if (Date.now() < this.authBlockedUntil) { this.authError = 'Too many attempts. Wait 15 seconds and try again.'; return; }
+          const mode = this.authMode;
+          const email = this.auth.email.trim().toLowerCase();
+          const target = this.people.find(person => person.email === email);
+          const error = message => { this.authError = message; };
+          if (['register','recovery','email','sso-proof','login'].includes(mode) && !this.validEmail(email)) return error('Enter a valid email address.');
+          if (mode === 'login') {
+            if (!target || this.auth.password !== target.password) return this.rejectAuth('Email or password is incorrect.');
+            return this.verifyIdentity(target);
+          }
+          if (mode === 'register') {
+            if (!this.settings.registration) return error('Self-registration is disabled.');
+            if (target) return error('An account already uses this email.');
+            if (this.auth.password.length < 8) return error('Use at least eight characters.');
+            const id = 'person-' + this.uid();
+            const tenant = workspace('workspace-' + this.uid(),this.auth.workspace.trim() || 'Default Workspace');
+            const entry = user(id,email.split('@')[0],email,{ [tenant.id]: ['tenant-admin'] });
+            entry.verified = false;
+            entry.password = this.auth.password;
+            tenant.members.push(membership(id,entry.name,email,['tenant-admin']));
+            this.people.push(entry);
+            this.tenants.push(tenant);
+            this.issueLink('verify',entry,'/verify-email','Verify your email');
+            this.chooseIdentity(id);
+            this.log(tenant,'Account registered',tenant.name);
+            return this.alert('Workspace created. A verification link is in the sample email inbox.');
+          }
+          if (mode === 'recovery') {
+            if (target) this.issueLink('reset',target,'/reset-password','Reset your password');
+            this.authComplete = true;
+            this.authMessage = 'If this email matches an account, a reset link will be sent.';
+            return;
+          }
+          if (mode === 'email' || mode === 'sso-proof') {
+            if (target && mode === 'email') this.issueLink('link',target,'/login','Sign in to your workspace');
+            this.setAuth(mode === 'email' ? 'code' : 'sso-code');
+            this.pending = target || null;
+            this.authMessage = 'If this email matches an account, a code has been sent.';
+            return;
+          }
+          if (mode === 'code' || mode === 'sso-code') {
+            if (!this.pending || this.auth.code.trim() !== '246810') return this.rejectAuth('The email code is invalid or has expired.');
+            return this.verifyIdentity(this.pending);
+          }
+          if (mode === 'mfa') {
+            const code = this.auth.code.trim();
+            const entry = this.pending;
+            if (!entry) return error('The challenge has expired. Start signing in again.');
+            if (entry.totp && code === '123456') return this.completeSignIn(entry);
+            if (entry.codes.includes(code)) {
+              entry.codes = entry.codes.filter(value => value !== code);
+              return this.completeSignIn(entry);
+            }
+            return this.rejectAuth('The authenticator or recovery code is invalid.');
+          }
+          const token = this.authToken;
+          if (!token || token.used) return error('This link is invalid, expired, or has already been used.');
+          const account = this.people.find(person => person.id === token.user);
+          if (!account) return error('This account is unavailable.');
+          if (mode === 'verify') {
+            token.used = true;
+            account.verified = true;
+            this.authComplete = true;
+            this.authMessage = 'Email verified.';
+          } else if (mode === 'reset') {
+            if (this.auth.password.length < 8) return error('Use at least eight characters.');
+            token.used = true;
+            account.password = this.auth.password;
+            account.sessions = [];
+            if (this.identity === account.id) { this.identity = ''; this.workspaceId = ''; }
+            this.authComplete = true;
+            this.authMessage = 'Password updated. Previous sessions have ended.';
+          } else if (mode === 'link') {
+            token.used = true;
+            this.verifyIdentity(account);
+          }
+        },
+        verifyIdentity(entry) {
+          this.attempts = 0;
+          if (entry.totp || entry.passkey) {
+            this.setAuth('mfa');
+            this.pending = entry;
+          } else this.completeSignIn(entry);
+        },
+        claimPasskey() {
+          if (this.pending?.passkey) this.completeSignIn(this.pending);
+        },
+        completeSignIn(entry) {
+          const destination = this.requestedRoute || '/';
+          if (!entry.sessions.some(session => session.current)) entry.sessions.unshift(currentSession());
+          this.chooseIdentity(entry.id,destination);
+          this.alert('Signed in as ' + entry.name + '.');
+        },
+        startSso(provider) { this.open('sso',provider); },
+        completeSso(verified) {
+          const enabled = this.enabledProviders.some(provider => provider.id === this.dialogContext.id);
+          this.actionDialog.close();
+          if (!enabled) { this.authError = 'This sign-in provider is unavailable.'; return; }
+          if (!verified) { this.auth.email = 'maya@example.test'; this.setAuth('sso-proof'); return; }
+          this.verifyIdentity(this.people.find(person => person.id === 'maya'));
+        },
+        failSso() {
+          this.actionDialog.close();
+          this.authError = 'The sign-in provider response could not be verified. Try again.';
+        },
+        acceptInvite() {
+          this.authError = '';
+          const invite = this.inviteLink;
+          if (!invite) { this.authError = 'This invitation is unavailable.'; return; }
+          const email = this.signedIn ? this.person.email : this.auth.email.trim().toLowerCase();
+          if (email !== invite.email) { this.authError = 'This invitation belongs to a different email address.'; return; }
+          if (!this.signedIn && this.auth.password.length < 8) { this.authError = 'Use at least eight characters.'; return; }
+          let entry = this.people.find(person => person.email === email);
+          if (entry && !this.signedIn && entry.password !== this.auth.password) { this.authError = 'Enter the password for your existing account.'; return; }
+          if (!entry) {
+            entry = user('person-' + this.uid(),email.split('@')[0],email);
+            entry.password = this.auth.password;
+            this.people.push(entry);
+          }
+          const tenant = this.tenants.find(entry => entry.id === invite.tenant);
+          if (tenant.status !== 'active') { this.authError = 'This workspace cannot accept invitations right now.'; return; }
+          const assigned = invite.roleIds.filter(id => tenant.roles.some(role => role.id === id));
+          entry.memberships[tenant.id] = assigned;
+          if (!tenant.members.some(member => member.id === entry.id)) tenant.members.push(membership(entry.id,entry.name,email,assigned));
+          tenant.invites.find(entry => entry.id === invite.id).status = 'accepted';
+          this.chooseIdentity(entry.id);
+          this.workspaceId = tenant.id;
+          this.log(tenant,'Invitation accepted',email,{ roles:assigned });
+          this.alert('Joined ' + tenant.name + '.');
+        },
+        supported(module, action) {
+          if (module === 'Audit Trail') return action === 'read';
+          if (action === 'approve') return module === 'Jobs';
+          return true;
+        },
+        saveRole() {
+          const draft = this.roleDraft;
+          const original = this.scoped.roles.find(role => role.id === draft.id);
+          this.roleError = '';
+          if (!original || draft.tenant !== this.workspaceId || draft.fixed || !this.mayWrite('/admin','update')) {
+            this.roleError = 'This role cannot be changed with your current access.';
+            return;
+          }
+          const name = draft.name.trim();
+          if (!name || this.scoped.roles.some(role => role.id !== draft.id && role.name.toLowerCase() === name.toLowerCase())) {
+            this.roleError = 'Enter a unique role name.';
+            return;
+          }
+          const strength = ['own','tenant','global'];
+          const excess = draft.grants.some(grant => this.grantActions.some(action => grant[action] && (
+            !this.supported(grant.module,action) || (!this.person.platform && !this.grants(grant.module,action).some(scope => strength.indexOf(scope) >= strength.indexOf(grant.scope)))
+          )));
+          if (excess) { this.roleError = 'You can only assign permissions and scopes you hold.'; return; }
+          Object.assign(original,{ name, description:draft.description, grants:JSON.parse(JSON.stringify(draft.grants)) });
+          this.log(this.scoped,'Role permissions updated',name);
+          this.alert('Permissions saved.');
+        },
+        async copySecret() {
+          try { await navigator.clipboard.writeText(this.displaySecret); }
+          catch {
+            const field = this.actionDialog.querySelector('input[readonly]');
+            field.select();
+            if (!document.execCommand('copy')) { this.dialogError = 'Select and copy the key from the field.'; return; }
+          }
+          this.copied = true;
+        },
+        showCodes() {
+          const codes = Array.from({length: 5}, () => 'recovery-' + this.uid());
+          this.person.codes = codes;
+          this.shownCodes = [...codes];
+          this.dialogType = 'codes';
+          this.$nextTick(() => this.focusDialog());
+        },
+        saveDialog() {
+          const type = this.dialogType;
+          const draft = this.draft;
+          const error = message => { this.dialogError = message; };
+          const done = message => this.finish(message);
+          this.dialogError = '';
+          const name = String(draft.name || '').trim();
+          const active = this.scoped;
+          const row = this.dialogContext;
+          const acl = {
+            assign:['/admin','update'], removeMember:['/admin','delete'], invite:['/admin','write'], revokeInvite:['/admin','delete'],
+            createRole:['/admin','write'], deleteRole:['/admin','delete'], createKey:['/api-keys','write'], revokeKey:['/api-keys','delete'],
+            createJob:['/jobs','write'], retryJob:['/jobs','update'], resumeJob:['/jobs','update'], cancelJob:['/jobs','update'],
+            provider:['/admin/providers','write'], toggleProvider:['/admin/providers','update'], deleteProvider:['/admin/providers','delete'], registration:['/admin/providers','update'],
+          };
+          if (acl[type] && (row.activeTenant !== this.workspaceId || !this.mayWrite(...acl[type]))) return error('You cannot make this change in the current workspace.');
+          if (type === 'createWorkspace') {
+            if (!this.signedIn || !name) return error('Enter a workspace name.');
+            const tenant = workspace('workspace-' + this.uid(),name);
+            const entry = this.person;
+            entry.memberships[tenant.id] = ['tenant-admin'];
+            tenant.members.push(membership(entry.id,entry.name,entry.email,['tenant-admin']));
+            this.tenants.push(tenant);
+            this.log(tenant,'Workspace created',name);
+            this.open('editWorkspace',tenant,this.dialogOpener);
+            this.alert('Workspace created.');
+            return;
+          }
+          if (['editWorkspace','lock','unlock','archive','restore'].includes(type)) {
+            const tenant = this.memberships.find(entry => entry.id === row.id);
+            if (!tenant || !this.mayWrite('/tenants','update',tenant.id)) return error('You cannot manage this workspace.');
+            if (type === 'editWorkspace') {
+              if (!name) return error('Enter a workspace name.');
+              if (draft.billingEmail && !this.validEmail(draft.billingEmail.trim())) return error('Enter a valid billing email address.');
+              Object.assign(tenant,{ name, plan:draft.plan, billingEmail:draft.billingEmail.trim(), address:draft.address });
+              this.log(tenant,'Workspace updated',name);
+              return done('Workspace settings saved.');
+            }
+            if (type === 'archive' && tenant.id === this.workspaceId) return error('Switch to another workspace before archiving the current one.');
+            tenant.status = { lock:'locked', unlock:'active', archive:'archived', restore:'active' }[type];
+            this.log(tenant,'Workspace ' + tenant.status,tenant.name);
+            return done('Workspace status updated.');
+          }
+          if (type === 'invite') {
+            const email = draft.email.trim().toLowerCase();
+            if (!this.validEmail(email)) return error('Enter a valid email address.');
+            if (active.members.some(member => member.email === email)) return error('This person is already a workspace member.');
+            if (active.invites.some(invite => invite.email === email && invite.status === 'pending')) return error('A pending invitation already exists for this email.');
+            const id = 'invite-' + this.uid();
+            active.invites.unshift({ id,email,roleIds:draft.roleIds,status:'pending' });
+            this.mail('Workspace invitation',email,'/accept-invite?token=' + id);
+            this.log(active,'Invitation sent',email,{ roles:draft.roleIds });
+            return done('Invitation sent.');
+          }
+          if (type === 'revokeInvite') {
+            const invite = active.invites.find(invite => invite.id === row.id && invite.status === 'pending');
+            if (!invite) return error('This invitation is no longer pending.');
+            invite.status = 'revoked';
+            this.log(active,'Invitation revoked',invite.email);
+            return done('Invitation revoked.');
+          }
+          if (type === 'assign' || type === 'removeMember') {
+            const member = active.members.find(member => member.id === row.id);
+            if (!member) return error('This member is no longer in the workspace.');
+            const ids = type === 'assign' ? draft.roleIds : [];
+            if (member.roleIds.includes('tenant-admin') && !ids.includes('tenant-admin') && !active.members.some(other => other.id !== member.id && other.roleIds.includes('tenant-admin'))) return error('The last Tenant Admin must keep workspace access.');
+            const entry = this.people.find(entry => entry.id === member.id);
+            if (type === 'removeMember') {
+              active.members = active.members.filter(other => other.id !== member.id);
+              if (entry) delete entry.memberships[active.id];
+              this.log(active,'Member removed',member.email);
+              done('Member removed.');
+              if (entry?.id === this.identity) this.chooseIdentity(this.identity);
+              return;
+            }
+            if (ids.some(id => !active.roles.some(role => role.id === id))) return error('Choose roles from the current workspace.');
+            if (ids.includes('tenant-admin') && !this.person.memberships[active.id]?.includes('tenant-admin') && !this.person.platform) return error('You cannot grant Tenant Admin with your current access.');
+            member.roleIds = ids;
+            if (entry) entry.memberships[active.id] = ids;
+            this.log(active,'Member roles updated',member.email,{ roles:ids });
+            done('Roles saved.');
+            if (entry?.id === this.identity) this.readRoute(false);
+            return;
+          }
+          if (type === 'createRole') {
+            if (!name || active.roles.some(role => role.name.toLowerCase() === name.toLowerCase())) return error('Enter a unique role name.');
+            const entry = role('role-' + this.uid(),name,'');
+            active.roles.push(entry);
+            this.log(active,'Role created',name);
+            done('Role created.');
+            return this.go('/admin/roles/' + entry.id);
+          }
+          if (type === 'deleteRole') {
+            const target = active.roles.find(role => role.id === row.id && !role.fixed);
+            if (!target) return error('This role cannot be deleted.');
+            active.roles = active.roles.filter(role => role.id !== target.id);
+            for (const entry of [...active.members,...active.invites]) entry.roleIds = entry.roleIds.filter(id => id !== target.id);
+            for (const person of this.people) if (person.memberships[active.id]) person.memberships[active.id] = person.memberships[active.id].filter(id => id !== target.id);
+            this.log(active,'Role deleted',target.name);
+            return done('Role deleted.');
+          }
+          if (type === 'createKey') {
+            const selected = active.roles.find(role => role.name === draft.role);
+            if (!name || !selected) return error('Enter a name and select a workspace role.');
+            if (!this.person.memberships[active.id]?.includes('tenant-admin') && !this.person.platform && !this.person.memberships[active.id]?.includes(selected.id)) return error('Choose a role within your current authority.');
+            const duration = Number(draft.duration || 0);
+            const expiry = new Date(Date.now() + duration * 86400000);
+            if (!Number.isFinite(duration) || !Number.isInteger(duration) || !Number.isFinite(expiry.valueOf())) return error('Enter a whole number of days or leave the duration empty.');
+            const prefix = 'sprr_preview_' + this.uid();
+            active.keys.unshift({id:'key-' + this.uid(),name,prefix,roleIds:[selected.id],expires:duration > 0 ? expiry.toISOString().slice(0,10) : '',last:'',status:'active'});
+            this.log(active,'API key created',name,{ prefix });
+            this.displaySecret = prefix + '_' + crypto.randomUUID().replaceAll('-','');
+            this.dialogType = 'secret';
+            this.$nextTick(() => this.focusDialog());
+            return;
+          }
+          if (type === 'revokeKey') {
+            const key = active.keys.find(key => key.id === row.id && key.status === 'active');
+            if (!key) return error('This key is no longer active.');
+            key.status = 'revoked';
+            this.log(active,'API key revoked',key.name);
+            return done('API key revoked.');
+          }
+          if (type === 'createJob') {
+            let payload;
+            try { payload = JSON.parse(draft.payload); } catch { return error('Enter valid JSON. Your draft is still available.'); }
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return error('The job payload must be a JSON object.');
+            if (!['echo','process_item'].includes(draft.type)) return error('Select a registered job type.');
+            if (draft.type === 'process_item' && (!Number.isInteger(payload.item_id) || payload.item_id <= 0)) return error('process_item needs a positive integer item_id.');
+            const entry = job(this.uid(),draft.type === 'echo' ? (typeof payload.message === 'string' && payload.message.trim() || 'Echo request') : 'Process item ' + payload.item_id,draft.type,'pending',0,this.identity);
+            entry.payload = payload;
+            active.jobs.unshift(entry);
+            this.log(active,'Job enqueued',entry.name,{ job_id:entry.id, type:entry.type });
+            done('Job queued.');
+            if (this.tableTab === 'dead') this.go('/jobs');
+            return;
+          }
+          if (['retryJob','resumeJob','cancelJob'].includes(type)) {
+            const entry = this.visibleJobs.find(job => job.id === row.id);
+            const allowed = { retryJob:['dead','failed'], resumeJob:['waiting'], cancelJob:['waiting','pending','processing'] }[type];
+            const grants = this.grants('Jobs','update');
+            if (!entry || !allowed.includes(entry.status) || (!grants.some(scope => scope !== 'own') && entry.owner !== this.identity)) return error('This job state has changed or the transition is no longer available.');
+            entry.status = type === 'cancelJob' ? 'cancelled' : 'pending';
+            if (type === 'retryJob') entry.attempts = 0;
+            this.log(active,{ retryJob:'Job retried',resumeJob:'Job resumed',cancelJob:'Job cancelled' }[type],entry.name,{ job_id:entry.id, checkpoint:entry.checkpoint });
+            return done('Job updated.');
+          }
+
+          if (type === 'password') {
+            if (draft.old !== this.person.password) return error('Current password is incorrect.');
+            if (draft.password.length < 8) return error('Use at least eight characters.');
+            this.person.password = draft.password;
+            this.person.sessions = this.person.sessions.filter(session => session.current);
+            return done('Password updated and other sessions revoked.');
+          }
+          if (type === 'totp' || type === 'removeTotp') {
+            if (draft.code.trim() !== '123456') return error('Enter a valid authenticator code.');
+            this.person.totp = type === 'totp';
+            if (type === 'totp') return this.showCodes();
+            this.person.codes = [];
+            return done('Authenticator removed.');
+          }
+          if (type === 'recoveryCodes') return this.showCodes();
+          if (type === 'passkey') {
+            if (!name) return error('Enter a passkey name.');
+            this.person.passkey = name;
+            return done('Sample passkey added.');
+          }
+          if (type === 'removePasskey') { this.person.passkey = ''; return done('Passkey removed.'); }
+          if (type === 'revokeSession' || type === 'revokeOthers') {
+            const session = this.person.sessions.find(session => session.id === row.id && !session.current);
+            if (type === 'revokeSession' && !session) return error('This session is unavailable.');
+            this.person.sessions = this.person.sessions.filter(session => session.current || type === 'revokeSession' && session.id !== row.id);
+            return done(type === 'revokeOthers' ? 'Other sessions revoked.' : 'Session revoked.');
+          }
+          if (type === 'provider') {
+            if (this.providerStep === 1 && (!name || this.providers.some(provider => provider.id !== row.id && provider.name.toLowerCase() === name.toLowerCase()))) return error('Enter a unique provider name.');
+            if (this.providerStep === 2) {
+              try {
+                const endpoint = new URL(draft.endpoint);
+                if (endpoint.protocol !== 'https:') return error('Enter a valid HTTPS endpoint.');
+              } catch { return error('Enter a valid HTTPS endpoint.'); }
+              if (!draft.client.trim()) return error('Enter a client or entity ID.');
+            }
+            if (this.providerStep < 3) {
+              this.providerStep++;
+              this.$nextTick(() => this.focusDialog());
+              return;
+            }
+            const entry = { id:row.id || 'idp-' + this.uid(),name,protocol:draft.protocol,endpoint:draft.endpoint,client:draft.client,enabled:draft.enabled };
+            const original = this.providers.find(provider => provider.id === row.id);
+            if (original) Object.assign(original,entry);
+            else this.providers.push(entry);
+            this.platformAudit.unshift({ action:original ? 'Provider updated' : 'Provider created',resource:name,actor:this.person.name,time:new Date().toISOString() });
+            return done('Provider saved.');
+          }
+          if (type === 'toggleProvider' || type === 'deleteProvider') {
+            const entry = this.providers.find(provider => provider.id === row.id);
+            if (!entry) return error('This provider is unavailable.');
+            if (type === 'deleteProvider') this.providers = this.providers.filter(provider => provider.id !== entry.id);
+            else entry.enabled = !entry.enabled;
+            this.platformAudit.unshift({ action:type === 'deleteProvider' ? 'Provider removed' : 'Provider availability changed',resource:entry.name,actor:this.person.name,time:new Date().toISOString() });
+            return done(type === 'deleteProvider' ? 'Provider removed.' : 'Provider availability updated.');
+          }
+          if (type === 'registration') {
+            this.settings.registration = !this.settings.registration;
+            this.platformAudit.unshift({ action:'Registration policy updated',resource:'Self-registration',actor:this.person.name,time:new Date().toISOString() });
+            return done('Registration policy updated.');
+          }
+        },
+      };
+    }
+  </script>
+</body>
+</html>

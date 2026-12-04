@@ -23,6 +23,7 @@ This repository adopts the official **Antigravity Custom Agents** specification 
 Specialized personas configured with YAML frontmatter supporting **Execution Symmetry** (`mainAgent: true` and `subagent: true`):
 
 - [`fullstack-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), persistence dual-mode, and deployment.
+- [`wireframe-builder.md`](.agents/agents/wireframe-builder.md) builds standalone requirements prototypes with MultiStyle and Alpine. The [Codex agent definition](.codex/agents/wireframe-builder.toml) uses the same instructions.
 
 ### B. Agent Skills ([`.agents/skills/`](file:///C:/Workspace/eForge/sprr/.agents/skills))
 On-demand procedural workflows and reference manuals progressively disclosed to agents:

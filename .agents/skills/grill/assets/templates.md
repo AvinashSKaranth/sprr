@@ -42,6 +42,12 @@ Every primary happy-path flow MUST carry a `FLOW-xx` id — these ids key the re
 1. **FLOW-01 ({{Name}}):** {{Step-by-step actor -> system -> persistence -> UI response flow}}
 2. **FLOW-02 ({{Name}}):** {{Step-by-step actor -> system -> persistence -> UI response flow}}
 
+For each user-facing flow, record where the user starts and where they land on success. Include any change to their role or active workspace.
+
+| Flow | Starting role and screen | Action | Success screen, role, and workspace | Failure and recovery |
+| --- | --- | --- | --- | --- |
+| `FLOW-01` | {{Role and route or view}} | {{User action}} | {{Route or view and resulting access}} | {{Visible state and available next action}} |
+
 ### 3.2 Edge Cases & Failure Modes
 
 | Scenario ID | Trigger / Failure Condition | Expected System Behavior                 | User-Facing Recovery State               |
@@ -75,12 +81,12 @@ Every primary happy-path flow MUST carry a `FLOW-xx` id — these ids key the re
   - {{Item}}
 
 <!-- =====================================================================
-     FILE 2 TEMPLATE: decision.md
+     FILE 2 TEMPLATE: brief.md
      ===================================================================== -->
 
 ---
 
-artifact: decision.md
+artifact: brief.md
 project: "{{PROJECT_NAME}}"
 mode: "{{GREENFIELD_OR_BROWNFIELD}}"
 status: locked
@@ -88,7 +94,13 @@ generated_by: grill
 
 ---
 
-# Architecture & Design Decision Log (ADRs) — {{PROJECT_NAME}}
+# Requirement Brief — {{PROJECT_NAME}}
+
+- **Problem and outcome:** {{What changes for users and why}}
+- **Scope:** {{What this requirement covers}}
+- **Assumptions and open questions:** {{Assumptions and links to relevant records in qms/OQs/}}
+
+## Architecture Decisions
 
 ## ADR-001: Project Mode & Codebase Integration Strategy
 
@@ -158,8 +170,8 @@ generated_by: grill
 - **Decision:**
   - **Aesthetic Direction & Theme Polarity:** `{{Style + Dark/Light/Adaptive}}`
   - **Google Fonts Pairing:** Heading: `{{Font 1}}`, Body: `{{Font 2}}`, Mono: `{{Font 3}}`
-  - **Tailwind Color & Surface Tokens:**
-    - `primary`: `{{hex}}`, `accent`: `{{hex}}`, `surface`: `{{hex}}`, `muted`: `{{hex}}`
+  - **Style, Theme & Mode:** `{{shared preset names}}` or `{{custom theme and corresponding library tokens}}`
+  - **Shared UI:** `{{navigation, component choices, and required controls}}`
   - **Layout Topology:** `{{Sidebar Shell / Command Bar / Split-Pane / Mobile Bottom Nav}}`
 - **Consequences:** Directly governs `wireframe.html` and frontend component implementation in `build`.
 
@@ -210,7 +222,9 @@ generated_by: grill
 
 ---
 
-# oq.md (Open Questions, Risks & Assumptions Register) — {{PROJECT_NAME}}
+## Open Questions, Risks & Assumptions
+
+Include this section in `brief.md` when applicable. Link open questions to their records in `qms/OQs/`.
 
 ## 1. Open Questions (`OQ-xxx`)
 

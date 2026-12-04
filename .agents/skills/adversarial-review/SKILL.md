@@ -31,15 +31,15 @@ Pass its output (plus `git diff`) to the LLM reviewer below.
 
 ## 2. Step 2: Run LLM Adversarial Review with Any Agent / CLI
 
-Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) and `.spec/stories.md`:
+Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) and the selected requirement's `stories.md`:
 
 - **Claude Code:**
   ```bash
-  claude -p "Read .agents/skills/adversarial-review/SKILL.md and perform an adversarial review of the current git diff against .spec/stories.md."
+  claude -p "Read .agents/skills/adversarial-review/SKILL.md and review the current git diff against .spec/REQ-001-BaseApp/stories.md."
   ```
 - **OpenAI Codex CLI:**
   ```bash
-  codex exec "Read .agents/skills/adversarial-review/SKILL.md and perform an adversarial review of the current git diff against .spec/stories.md."
+  codex exec "Read .agents/skills/adversarial-review/SKILL.md and review the current git diff against .spec/REQ-001-BaseApp/stories.md."
   ```
 - **Antigravity (`agy`) / Subagent:**
   Invoke `research` or `self` subagent with `.agents/skills/adversarial-review/SKILL.md` and ask for `CRITICAL` / `HIGH` / `MEDIUM` / `LOW` findings with `file:line` citations.

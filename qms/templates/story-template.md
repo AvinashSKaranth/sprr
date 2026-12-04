@@ -1,6 +1,6 @@
 # User Story Template (QMS-TMP-001)
 
-Every User Story in `.spec/stories.md` MUST follow this exact structure to guarantee exhaustive test coverage:
+Every user story in the requirement's `stories.md` must follow this structure:
 
 ```markdown
 ## Story: US-{{ID}} — {{Story Title}}

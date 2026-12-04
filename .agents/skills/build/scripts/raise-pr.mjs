@@ -57,6 +57,7 @@ const unverified = features.filter((f) => !f.verifiedAt).map((f) => f.id);
 if (unverified.length > 0) fail(`Cannot raise a PR: features not VERIFIED: ${unverified.join(", ")}.`);
 
 const evidenceDir = path.join(path.dirname(manifestPath), "evidence");
+const evidenceRel = toPosix(path.relative(process.cwd(), evidenceDir));
 const releaseReport = path.join(evidenceDir, "release", "acceptance-report.md");
 if (!fs.existsSync(releaseReport)) {
   fail("Release acceptance report missing. Run verify-release.mjs first.");
@@ -156,7 +157,12 @@ const projectName = manifest.project || "project";
 const featureTable = [
   "| Feature | Title | Evidence |",
   "| :------ | :---- | :------- |",
-  ...features.map((f) => `| \`${f.id}\` | ${f.title} | \`${f.evidenceDir || path.join(".spec", "evidence", f.id)}/feature-acceptance-report.md\` |`),
+  ...features.map((f) => {
+    const featureEvidence = toPosix(path.relative(process.cwd(), path.join(
+      path.dirname(manifestPath), f.evidenceDir || `evidence/${f.id}`,
+    )));
+    return `| \`${f.id}\` | ${f.title} | \`${featureEvidence}/feature-acceptance-report.md\` |`;
+  }),
 ].join("\n");
 const ticketTable = [
   "| Ticket | Title |",
@@ -187,8 +193,8 @@ const body = [
   ``,
   `## How to verify this PR`,
   ``,
-  `1. \`.spec/evidence/release/acceptance-report.md\` — requirement traceability, environment, commit SHA.`,
-  `2. Each \`.spec/evidence/FEAT-*/feature-acceptance-report.md\` — per-feature AC/FLOW proof and test list.`,
+  `1. \`${evidenceRel}/release/acceptance-report.md\` — requirement traceability, environment, commit SHA.`,
+  `2. Each \`${evidenceRel}/FEAT-*/feature-acceptance-report.md\` — per-feature AC/FLOW proof and test list.`,
   `3. CI: run the build, seed, start the app and execute the full E2E suite — every AC/FLOW-named test must pass (see report files for the exact commands).`,
   ``,
 ].join("\n");

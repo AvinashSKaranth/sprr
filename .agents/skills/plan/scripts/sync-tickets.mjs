@@ -11,7 +11,7 @@
  *   6. clickup       7. asana         8. shortcut      9. youtrack     10. plane
  *  11. notion       12. monday       13. trello       14. bitbucket    15. pivotal
  *  16. redmine      17. height       18. gitea        19. sourcehut    20. beads (bd / task)
- *   +  local (.spec/tickets/)
+ *   +  local (tickets/ beside the manifest)
  */
 
 import { execFileSync } from "node:child_process";
@@ -37,6 +37,10 @@ if (!fs.existsSync(manifestPath)) {
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
 const provider = (providerArg || manifest.ticketingProvider || "local").toLowerCase();
 const projectKey = projectKeyArg || manifest.projectKey || process.env.TICKET_PROJECT_KEY || "";
+const requirementId = path.basename(path.dirname(manifestPath)).match(/^(REQ-\d{3,})-/)?.[1];
+const githubIssuePrefix = (id) => `[${requirementId ? `${requirementId} ` : ""}${id}]`;
+const githubTicketTitle = (ticket) =>
+  `${githubIssuePrefix(ticket.id)}${ticket.title.slice(ticket.id.length + 2)}`;
 const ticketsDir = path.join(path.dirname(manifestPath), "tickets");
 fs.mkdirSync(ticketsDir, { recursive: true });
 
@@ -159,7 +163,7 @@ const renderFeatureMarkdown = (feature, manifest, idToRemote = new Map()) => {
     `| **E2E Acceptance Criteria** | ${(feature.e2eAcceptanceCriteria || []).map((x) => `\`${x}\``).join(", ")} |`,
     ``,
     `## 1. Scope`,
-    `This feature is the unit of reconciliation: it is DONE only when its E2E gate passes (see \`.spec/evidence/${feature.id}/\`).`,
+    `The feature is DONE when its E2E gate passes. See the requirement's \`evidence/${feature.id}/\` folder.`,
     ``,
     `## 2. Execution Order`,
     `Build only after all features with a lower \`order\` are VERIFIED. Tickets:`,
@@ -197,22 +201,24 @@ const ADAPTERS = {
     async upsertTicket(ticket, body) {
       const labels = ["plan", ticket.priority || "P1", `wave-${ticket.wave ?? 0}`];
       for (const l of labels) execBin("gh", ["label", "create", l, "--force"], true);
+      const prefix = githubIssuePrefix(ticket.id);
+      const title = githubTicketTitle(ticket);
       const existing = JSON.parse(
         execBin(
           "gh",
-          ["issue", "list", "--state", "all", "--search", `[${ticket.id}] in:title`, "--json", "number,title,url"],
+          ["issue", "list", "--state", "all", "--search", `"${prefix}" in:title`, "--json", "number,title,url"],
           true
         ) || "[]"
-      ).find((i) => i.title.startsWith(`[${ticket.id}]`));
+      ).find((i) => i.title.startsWith(prefix));
       if (existing) {
-        execBin("gh", ["issue", "edit", String(existing.number), "--title", ticket.title, "--body", body]);
+        execBin("gh", ["issue", "edit", String(existing.number), "--title", title, "--body", body]);
         return { key: existing.number, url: existing.url };
       }
       const url = execBin("gh", [
         "issue",
         "create",
         "--title",
-        ticket.title,
+        title,
         "--body",
         body,
         "--label",
@@ -227,14 +233,15 @@ const ADAPTERS = {
     async upsertFeature(feature, body) {
       const labels = ["plan", "feature"];
       for (const l of labels) execBin("gh", ["label", "create", l, "--force"], true);
-      const title = `[${feature.id}] ${feature.title}`;
+      const prefix = githubIssuePrefix(feature.id);
+      const title = `${prefix} ${feature.title}`;
       const existing = JSON.parse(
         execBin(
           "gh",
-          ["issue", "list", "--state", "all", "--search", `[${feature.id}] in:title`, "--json", "number,title,url"],
+          ["issue", "list", "--state", "all", "--search", `"${prefix}" in:title`, "--json", "number,title,url"],
           true
         ) || "[]"
-      ).find((i) => i.title.startsWith(`[${feature.id}]`));
+      ).find((i) => i.title.startsWith(prefix));
       if (existing) {
         execBin("gh", ["issue", "edit", String(existing.number), "--title", title, "--body", body]);
         return { key: existing.number, url: existing.url };
@@ -663,7 +670,7 @@ const main = async () => {
     }
   }
 
-  // Always write local .spec/tickets/TCK-xxx.md first
+  // Write ticket Markdown before contacting the tracker.
   for (const t of manifest.tickets) {
     fs.writeFileSync(path.join(ticketsDir, `${t.id}.md`), renderTicketMarkdown(t, idToRemote), "utf8");
   }
@@ -757,15 +764,16 @@ const main = async () => {
         {
           provider,
           reason: err.message,
-          instructions: "Direct CLI/REST sync failed or requires MCP session. Execute Pass 1 create and Pass 2 blocker links using the harness MCP server tools, then update .spec/plan-manifest.json.",
+          instructions: "Direct CLI/REST sync failed or requires MCP session. Execute Pass 1 create and Pass 2 blocker links using the harness MCP server tools, then update the manifest.",
+          manifestPath: path.relative(process.cwd(), manifestPath).split(path.sep).join("/"),
           oqToDelete: manifest.oqDelta?.toDelete || [],
           ticketsInWaveOrder: manifest.tickets.map((t) => ({
             id: t.id,
-            title: t.title,
+            title: provider === "github" ? githubTicketTitle(t) : t.title,
             wave: t.wave,
             dependsOn: t.dependsOn,
             blocks: t.blocks,
-            markdownFile: `.spec/tickets/${t.id}.md`,
+            markdownFile: path.relative(process.cwd(), path.join(ticketsDir, `${t.id}.md`)).split(path.sep).join("/"),
           })),
         },
         null,

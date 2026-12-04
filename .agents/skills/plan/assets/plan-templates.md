@@ -1,5 +1,5 @@
 <!-- =====================================================================
-     FILE 1 SCHEMA: .spec/plan-manifest.json
+     FILE 1 SCHEMA: plan-manifest.json in the requirement folder
      ===================================================================== -->
 
 {
@@ -7,7 +7,6 @@
 "project": "{{PROJECT_NAME}}",
 "mode": "{{GREENFIELD | BROWNFIELD}}",
 "ticketingProvider": "{{github | local | jira | linear}}",
-"specDir": "{{ABSOLUTE_OR_RELATIVE_PATH_TO_DIRECTORY_CONTAINING_BRD_DECISION_STORIES_OQ_WIREFRAME}}",
 "generatedAt": "2026-11-10T00:00:00Z",
 
 "runtime": {
@@ -16,7 +15,7 @@
   "readyUrl": "{{URL_THAT_MUST_ANSWER_200_WHEN_APP_IS_UP, e.g. http://localhost:3000/health}}",
   "readyTimeoutMs": 120000,
   "fullE2eCommand": "{{COMMAND_THAT_RUNS_THE_ENTIRE_E2E_SUITE, e.g. npx playwright test}}",
-  "fullE2eReport": ".spec/evidence/release/results.xml",
+  "fullE2eReport": ".spec/REQ-001-BaseApp/evidence/release/results.xml",
   "auditCommands": [
     "npm audit --audit-level=high",
     "npx semgrep --config=p/owasp-top-ten --error"
@@ -37,7 +36,7 @@
     "tickets": ["TCK-001", "TCK-002", "TCK-003"],
     "flows": ["FLOW-01"],
     "e2eCommand": "{{COMMAND_THAT_RUNS_ONLY_THIS_FEATURES_E2E_TESTS, e.g. npx playwright test tests/e2e/auth.spec.ts}}",
-    "e2eReport": ".spec/evidence/FEAT-001/results.xml",
+    "e2eReport": ".spec/REQ-001-BaseApp/evidence/FEAT-001/results.xml",
     "e2eAcceptanceCriteria": ["AC-001-01", "AC-001-02"],
     "commands": [
       "{{EXACT_COMMAND_PROVING_THE_FEATURE_END_TO_END}}"
@@ -101,7 +100,6 @@
 "npm audit --audit-level=high"
 ],
 "context": {
-"specDir": "./specs",
 "problemStatement": "{{ONE_PARAGRAPH_WHY_THIS_TICKET_EXISTS}}",
 "stories": [
 {
@@ -117,7 +115,7 @@
 "adrs": [
 {
 "id": "ADR-004",
-"decision": "{{EXACT_DECISION_FROM_DECISION_MD, VERBATIM_OR_FAITHFUL_SUMMARY}}",
+"decision": "{{DECISION_FROM_BRIEF_MD, VERBATIM_OR_FAITHFUL_SUMMARY}}",
 "consequences": "{{CONSTRAINTS_THIS_TICKET_MUST_RESPECT}}"
 }
 ],
@@ -136,7 +134,7 @@
 ]
 },
 "wireframeView": "view-1",
-"wireframeFragment": "{{EXACT_HTML/TAILWIND_FRAGMENT_FOR_view-1_FROM_wireframe.html_IF_UI_RELATED}}",
+"wireframeFragment": "{{EXACT_MULTISTYLE_HTML_FRAGMENT_FOR_view-1_FROM_wireframe.html_IF_UI_RELATED}}",
 "testPlan": [
 { "id": "AC-001-01", "testFile": "tests/auth/login.test.ts", "type": "integration", "description": "Asserts HSTS/CSP headers present on every response" }
 ],
@@ -151,7 +149,7 @@
 }
 
 <!-- =====================================================================
-     FILE 2 TEMPLATE: .spec/cr-plan.md
+     FILE 2 TEMPLATE: cr-plan.md in the requirement folder
      ===================================================================== -->
 
 ---
@@ -217,7 +215,7 @@ Features are the reconciliation unit. See FILE 5 for the feature gate contract. 
   "tickets": ["TCK-002", "TCK-005", "TCK-007"],
   "flows": ["FLOW-01"],
   "e2eCommand": "npx playwright test tests/e2e/signin.spec.ts",
-  "e2eReport": ".spec/evidence/FEAT-001/results.xml",
+  "e2eReport": ".spec/REQ-001-BaseApp/evidence/FEAT-001/results.xml",
   "e2eAcceptanceCriteria": ["AC-001-01", "AC-001-02"],
   "commands": ["npm run build"],
   "acceptanceCriteria": ["AC-001-01", "AC-001-02", "TAC-007-01"],
@@ -269,13 +267,13 @@ view-1 — (exact fragment from wireframe.html, if UI)
      FILE 4/5/6 (lock, re-seal, replan log) — see below
      ===================================================================== -->
 
-**.spec/plan-lock.json (v2)** is written by `validate-plan-dag.mjs <manifest> [--seal]`. It locks:
+**plan-lock.json (v2)** is written beside the manifest by `validate-plan-dag.mjs <manifest> --seal`. It locks:
 - Each feature's `flows`, `e2eCommand`, `e2eReport`, `e2eAcceptanceCriteria`, `commands`
 - Each ticket's `acceptanceCriteria` and `verificationCommands`
 - The `runtime` block (seedCommand, startCommand, readyUrl, fullE2eCommand, auditCommands, coverageCommand)
 
 A re-seal after an approved replan refuses to seal over changed DONE tickets. A lock mismatch makes verify-ticket / verify-feature / verify-release FAIL.
 
-**.spec/replan-log.md** — append-only record of every delta-mode replan (trigger, affected tickets/features, spec artifacts updated, new seal timestamp, carried risks).
+**replan-log.md** in the requirement folder records every delta-mode replan (trigger, affected tickets/features, spec artifacts updated, new seal timestamp, carried risks).
 
-**Feature gate (verify-feature.mjs) summary:** build → seed → start → wait-ready → run this feature's E2E + ALL previously-done features' E2E (regression) → write .spec/evidence/FEAT-xxx/{report,video,trace} + feature acceptance report → mark feature VERIFIED. Only then may the next feature start.
+The feature gate builds, seeds, and starts the app, then runs E2E checks for this feature and all previously completed features. It writes proof under `evidence/FEAT-xxx/` in the requirement folder before marking the feature VERIFIED and allowing the next feature to start.
