@@ -93,7 +93,7 @@ const FORBIDDEN = [
 ];
 const baseRef = ticket.startedAtCommit || null;
 
-for (const relPath of [...(ticket.filesToCreate || []), ...(ticket.filesToModify || [])].map(toPosix)) {
+for (const relPath of ticketFiles(ticket)) {
   const full = path.join(cwd, relPath);
   if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) continue;
   const content = addedContentSince(baseRef, relPath);

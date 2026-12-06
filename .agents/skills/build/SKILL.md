@@ -1,67 +1,71 @@
 ---
 name: build
-description: Lightweight implementation and release gate engine for SPRR. Executes feature-gated tickets with OQ + defensive default tests during build, runs full coverage (>95%) and adversarial review post-tickets, enforces security gates, and creates pull requests.
+description: Implementation and release gate engine for SPRR. Builds one module-sized ticket (MOD-xxx) at a time end to end (schema, API, pages, workflows, outcomes, tests), verifies and reviews it once per module, then runs the release gate and opens a pull request.
 user-invocable: true
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read, Glob, Grep, Bash, Write, Edit, Task, Agent
 ---
 
-# `build` — Implementation & Verification Engine (SPRR Stack)
+# `build` — Module Implementation & Verification Engine (SPRR Stack)
 
-Execute the feature-gated engineering backlog for **$ARGUMENTS**. From the repository root, set `manifest` to the selected requirement's plan. Use this same manifest for every command.
+Execute the sealed module plan for **$ARGUMENTS**. From the repository root, set `manifest` to the requirement's plan and use it for every command.
 
 ```bash
-manifest=".spec/REQ-001-BaseApp/plan-manifest.json"
+manifest=".spec/REQ-<nnn>-<ShortName>/plan-manifest.json"
+req="$(dirname "$manifest")"
+node .agents/skills/doctor/scripts/doctor.mjs --need build
 ```
 
 ## Stack Invariants
-- **Backend:** Rust Axum 0.8 + `dbmr` models (`require_scope(["tenant_id"])`, `version_column`, `safe_delete`).
-- **Frontend:** Svelte 5 with Runes (`$state`, `$derived`, `$props`) + `svelte-multistyle-ui`.
-- **Quality Gates:** Maintain **>95% coverage** ([`qms/rules/testing-coverage.md`](file:///qms/rules/testing-coverage.md)), ALCOA+ data integrity ([`qms/rules/alcoa.md`](file:///qms/rules/alcoa.md)), and OWASP security headers ([`qms/rules/owasp.md`](file:///qms/rules/owasp.md)).
+- **Backend:** Rust Axum 0.8 + `dbmr` models (`require_scope(["tenant_id"])`, `version_column`, `safe_delete`). New tables go through `node scripts/migration-add.mjs` and `node scripts/gen-crud.mjs`. See the repository `AGENTS.md` §6.
+- **Frontend:** Svelte 5 runes + `svelte-multistyle-ui`, `--t-*` tokens only, API through `$lib/api`.
+- **Quality:** OQ tests for every AC, [ALCOA+](../../../qms/rules/alcoa.md), [OWASP](../../../qms/rules/owasp.md). Coverage gate only if the brief turned it on ([testing rule](../../../qms/rules/testing-coverage.md)).
 
----
+## Module Loop
 
-## Phased Workflow
+Modules run strictly in `order`. Get the next eligible one with `node .agents/skills/build/scripts/build-orchestrator.mjs status --manifest "$manifest"`.
 
-### Phase 1: Ticket Execution Loop
-For each ready ticket in the active feature:
-1. **Claim Ticket:**
-   ```bash
-   node .agents/skills/build/scripts/build-orchestrator.mjs start --ticket <TCK-ID> --manifest "$manifest"
-   ```
-2. **Implement Code & OQ Tests:**
-   - Touch only declared files (`filesToCreate` / `filesToModify`).
-   - Write **OQ tests** covering what the user is allowed or not allowed to do: all Good Cases (`G-AC-*`), known Bad Cases (`B-AC-*`: 400/422, 401, 403, 404, 409, 429), and Defensive Default Behaviors (`D-AC-*`).
-   - Do **not** block individual tickets on full line/branch coverage — full coverage runs after all tickets are finished.
-3. **Verify Ticket:**
-   ```bash
-   node .agents/skills/build/scripts/verify-ticket.mjs --ticket <TCK-ID> --manifest "$manifest"
-   ```
-4. **Complete & Commit:**
-   ```bash
-   node .agents/skills/build/scripts/build-orchestrator.mjs complete --ticket <TCK-ID> --manifest "$manifest"
-   git add -- $(node .agents/skills/build/scripts/build-orchestrator.mjs stage --ticket <TCK-ID> --manifest "$manifest")
-   git commit -m "feat(<TCK-ID>): <summary> (closes #<issue>)"
-   ```
-
-### Phase 2: Feature Gate
-When all tickets of a feature are DONE:
+### 1. Claim
 ```bash
-node .agents/skills/build/scripts/verify-feature.mjs --feature <FEAT-ID> --manifest "$manifest"
+node .agents/skills/build/scripts/build-orchestrator.mjs start --ticket MOD-00n --manifest "$manifest"
 ```
-Starts the server, probes `/health`, runs regression tests, and records evidence in the requirement's `evidence/<FEAT-ID>/`.
 
-### Phase 3: Post-All-Tickets Coverage, Adversarial Review & Pull Request
-1. **Run Local Pre-Push Security Audit & Post-Ticket Coverage Gate:**
-   ```bash
-   ./.githooks/pre-push
-   node .agents/skills/build/scripts/verify-release.mjs --manifest "$manifest"
-   ```
-   Full line/branch coverage (>95%) is verified here once all tickets are complete.
-2. **Run Adversarial Review:**
-   Execute an independent adversarial review using [`adversarial-review`](file:///C:/Workspace/eForge/sprr/.agents/skills/adversarial-review/SKILL.md) (via **Claude, Codex, AGY, OpenCode, Pi**, or an isolated review agent) and resolve any `CRITICAL` / `HIGH` findings.
-3. **Raise Pull Request:**
-   ```bash
-   node .agents/skills/build/scripts/raise-pr.mjs --manifest "$manifest"
-   ```
-   The PR opens only after OQ tests, >95% post-ticket coverage, security headers, and adversarial review are green.
+### 2. Load context once
+Read `$req/tickets/MOD-00n.md`. Then read only the module's ids in `domain.md` (entities, fields, transitions, permissions), `screens.md`, `stories.md`, and the matching `data-screen` sections of `wireframe.html`. Do not re-read the whole spec for every file you write.
+
+### 3. Implement the whole module, in this order
+1. **Schema:** migrations (up and down) for every module entity: fields, constraints, indexes, tenant scope, version, soft delete.
+2. **Backend:** dbmr models with validation from the field tables; routes; lifecycle transition endpoints enforcing guards and role permissions; audit records; notifications. Register the routes in OpenAPI and run `node scripts/gen-api.mjs`.
+3. **Backend tests:** integration tests named with AC ids. Cover every `G`, `B`, and `D` criterion of the module, plus the baseline `AC-000-*` criteria for its endpoints.
+4. **Frontend:** every listed screen, following the wireframe: lists with their columns, filters, and actions; forms with the declared validation; detail views with transition buttons; boards, dashboards, and reports. Include empty, denied, error, and conflict states.
+5. **E2E:** `frontend/e2e/<module>.spec.ts`. Each test name contains the `e2eAcceptanceCriteria` ids and the module's `FLOW-xx` ids it walks.
+
+Stay inside `scope` and `filesToModify`. Drift is reported; justify it or move the change.
+
+### 4. Verify, gate, review (once per module)
+```bash
+node .agents/skills/build/scripts/verify-ticket.mjs  --ticket  MOD-00n --manifest "$manifest"
+node .agents/skills/build/scripts/build-orchestrator.mjs complete --ticket MOD-00n --manifest "$manifest"
+node .agents/skills/build/scripts/verify-feature.mjs --feature MOD-00n --manifest "$manifest"
+```
+`verify-feature` builds, seeds, and starts the app, runs this module's E2E tests plus those of every earlier module (regression), and writes evidence to `$req/evidence/MOD-00n/`.
+
+Then run **one** [adversarial review](../adversarial-review/SKILL.md) of the module diff (`git diff <startedAtCommit>..HEAD`), using an independent agent or CLI.
+- **At most 2 review rounds per module.** Fix only `CRITICAL` and `HIGH` findings, and re-run verify-ticket and verify-feature after the fixes.
+- Log `MEDIUM` and lower findings in `$req/review-log.md` for the release PR instead of fixing them now.
+
+### 5. Commit
+```bash
+git add -- $(node .agents/skills/build/scripts/build-orchestrator.mjs stage --ticket MOD-00n --manifest "$manifest")
+git commit -m "feat(MOD-00n): <module title>"
+```
+
+## Release
+
+After every module is VERIFIED:
+```bash
+./.githooks/pre-push
+node .agents/skills/build/scripts/verify-release.mjs --manifest "$manifest"
+node .agents/skills/build/scripts/raise-pr.mjs --manifest "$manifest"
+```
+`verify-release` runs the full E2E suite, checks that every FLOW and every E2E AC has a passing test, runs the audits, and runs the coverage command only if the plan set one. The PR body includes `review-log.md`.

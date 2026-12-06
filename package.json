@@ -9,7 +9,14 @@
     "test": "node scripts/run-full-suite.mjs",
     "start": "docker compose up",
     "build": "node scripts/build.mjs",
-    "deploy": "node scripts/deploy.mjs"
+    "deploy": "node scripts/deploy.mjs",
+    "migration:add": "node scripts/migration-add.mjs",
+    "migrate": "cargo run --manifest-path backend/Cargo.toml --bin migrate --",
+    "gen:crud": "node scripts/gen-crud.mjs",
+    "gen:api": "node scripts/gen-api.mjs",
+    "db:backup": "node scripts/db-backup.mjs backup",
+    "db:restore": "node scripts/db-backup.mjs restore",
+    "doctor": "node .agents/skills/doctor/scripts/doctor.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

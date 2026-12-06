@@ -1,55 +1,66 @@
 ---
 name: plan
-description: Converts a requirement folder under .spec/ into dependency-mapped tickets and a sealed feature-gated plan for SPRR.
+description: Converts a grill requirement folder under .spec/ into a sealed plan of module-sized tickets (MOD-xxx). Each ticket builds and tests one full module (schema, API, all pages, workflows, outcomes) end to end.
 user-invocable: true
 disable-model-invocation: true
 allowed-tools: AskUserQuestion, Read, Glob, Grep, Bash, Write, Edit
 ---
 
-# `plan` — Technical Planning & Ticket DAG Engine (SPRR Stack)
+# `plan` — Module Planning Engine (SPRR Stack)
 
-Convert the specifications in the requirement folder selected by **$ARGUMENTS** into an execution-ready, feature-gated engineering backlog. Use the same folder for all commands below. The examples use `.spec/REQ-001-BaseApp`.
+Arguments: `[--headless] [--req .spec/REQ-<nnn>-<ShortName>]` from **$ARGUMENTS**. Use the same folder for every command below. Written here as `<req>`.
 
 ## Core Rules
 
-1. **Verify Ticketing Connectivity**. Run `node .agents/skills/plan/scripts/check-ticketing.mjs ".spec/REQ-001-BaseApp"`. The probe prefers GitHub Issues when available. Ticket Markdown is stored locally in the requirement's `tickets/` folder with every provider.
-2. **Features Are the Reconciliation Unit**: Group Epics into vertical features (`FEAT-xxx`), starting with walking skeleton `FEAT-001`. A feature only starts after the previous feature's E2E gate passes.
-3. **Atomic Tickets (`TCK-xxx`) with Context Packs**: Each ticket represents 1 verifiable PR/unit of work touching declared files with explicit acceptance criteria IDs (`AC-xxx-xx`, `TAC-xxx-xx`).
-4. **Mandatory Verification Commands**:
-   - Backend: `cargo test --manifest-path backend/Cargo.toml`
-   - Frontend: `npm run --prefix frontend check && npm run --prefix frontend build`
-   - Unified: `npm run test`
-5. **Seal the Plan**. Run the validator with `--seal` to write `plan-lock.json` beside the requirement's `plan-manifest.json`.
-
----
+1. **One ticket = one module.** A `MOD-xxx` ticket delivers a whole business module at once: migrations, dbmr models, API routes, every page (list, detail, forms, board or dashboard), lifecycle transitions, notifications, reports, and the module's unit, integration, and E2E tests. It is built, verified, and reviewed as one unit. **Never split by layer** (no "DDL ticket", "API ticket", "UI ticket").
+2. **Target 3–8 modules** per requirement; 12 is the hard ceiling. Merge a module that would hold fewer than about 2 stories into its closest neighbour. Allowed types:
+   - `foundation`: at most one, only when shared groundwork is missing (for example, a new role set or shared lookup tables). Skip it when the base app already provides this.
+   - `module`: business modules, usually one per grill module.
+   - `integration`: at most one, last, for cross-module flows, dashboards, and notifications that span modules.
+3. **Reference the spec, don't copy it.** A ticket lists ids (`US`, `ENT`, `SCR`, `TR`, `FLOW`, `AC`). The build agent reads `domain.md`, `screens.md`, `stories.md`, and `wireframe.html` once per module. Put only build guidance not already in the spec in `notes`.
+4. **Scope by glob, not by file list.** Use `scope`, for example `backend/src/modules/orders/**`, `frontend/src/routes/orders/**`, `migrations/*/*_orders*.sql`, `frontend/e2e/orders.spec.ts`. Name shared files (`backend/src/lib.rs`, `backend/src/openapi.rs`, nav layout) in `filesToModify`.
+5. **Headless (`--headless`):** never ask. Resolve open questions with the recommended default and record each as `ASM-xxx` in `brief.md`. Print `PLAN_COMPLETE <req>` as the last line.
 
 ## Phased Workflow
 
-### Phase 1: Spec Audit & OQ Reconciliation
-- Inspect the requirement's `brd.md`, `brief.md`, `stories.md`, and `wireframe.html`.
-- Resolve blocking open questions linked from the brief in [`qms/OQs/`](file:///qms/OQs/) via `AskUserQuestion`.
-
-### Phase 2: Feature & Ticket Decomposition
-- Decompose into features (`FEAT-001`, `FEAT-002`...).
-- Slices tickets across modular directories:
-  - Database DDL in `backend/src/db/migrations/`
-  - Models in `backend/src/models/`
-  - Endpoints in `backend/src/modules/`
-  - Components in `frontend/src/`
-- Every ticket must include:
-  - `filesToCreate`, `filesToModify`, `filesToDelete`
-  - Explicit AC IDs from the story (Good Cases `G-AC-...`, Bad Cases `B-AC-...`, Default `D-AC-...`)
-  - Verification commands
-
-### Phase 3: Validation & Sealing
-Save `plan-manifest.json` in the requirement folder.
+### Phase 0: Readiness
 
 ```bash
-node .agents/skills/plan/scripts/validate-plan-dag.mjs ".spec/REQ-001-BaseApp/plan-manifest.json" --seal
+node .agents/skills/doctor/scripts/doctor.mjs --need plan
+node .agents/skills/grill/scripts/validate-grill-output.mjs "<req>"
 ```
+
+If the grill validator fails, send the requirement back to `/grill`; do not plan over gaps.
+
+### Phase 1: Spec Audit
+
+Read `brief.md`, `domain.md`, `screens.md`, `stories.md`, `brd.md`, and skim `wireframe.html`. Resolve blocking OQs linked from the brief in one round of questions (headless: default them). Note the `Coverage gate` decision.
+
+### Phase 2: Module Decomposition
+
+1. Start from grill's modules. Assign every `ENT`, `SCR`, `US`, story AC, and `FLOW` to exactly one module. Shared baseline `AC-000-*` criteria are proved by every module that exposes endpoints.
+2. Order modules so that dependencies come first: a module whose entities reference another module's entities depends on it.
+3. For each module, set:
+   - `verificationCommands`: backend tests filtered to the module plus a frontend check, e.g. `cargo test --manifest-path backend/Cargo.toml <module>`, `pnpm --dir frontend check`.
+   - `e2eCommand`: e.g. `pnpm --dir frontend exec playwright test e2e/<module>.spec.ts --reporter=junit`. Set `e2eReport` to the JUnit path under `<req>/evidence/MOD-xxx/`.
+   - `e2eAcceptanceCriteria`: the ACs that need the running app. Each must end up in an E2E test name.
+4. Set the `runtime` block: seed, start, ready URL, full E2E suite, audits. Set `runtime.coverageCommand` only when the brief's coverage gate is on, with that threshold.
+
+Schema and examples: [plan-templates.md](assets/plan-templates.md).
+
+### Phase 3: Validate & Seal
+
+```bash
+node .agents/skills/plan/scripts/validate-plan-dag.mjs "<req>/plan-manifest.json" --seal
+```
+
+Fix every error and re-run until it passes. Coverage errors mean an id from the spec has no owning module.
 
 ### Phase 4: Sync & Hand-off
+
 ```bash
-node .agents/skills/plan/scripts/sync-tickets.mjs --manifest ".spec/REQ-001-BaseApp/plan-manifest.json" --provider <github|local>
+node .agents/skills/plan/scripts/check-ticketing.mjs "<req>"
+node .agents/skills/plan/scripts/sync-tickets.mjs --manifest "<req>/plan-manifest.json" --provider <github|local>
 ```
-Once tickets are synced, hand off the requirement folder to `/build`.
+
+Headless runs use `--provider local`. Present the module table (order, title, entities, screens, story count, dependencies). Then hand `<req>` to `/build`.

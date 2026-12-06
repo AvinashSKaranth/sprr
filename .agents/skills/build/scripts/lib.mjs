@@ -29,7 +29,25 @@ export const loadManifest = (manifestPath) => {
     console.error(JSON.stringify({ error: "MANIFEST_NOT_FOUND", message: `No plan manifest at ${full}. Run /plan first.` }));
     process.exit(1);
   }
-  return JSON.parse(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, ""));
+  return expandModules(JSON.parse(fs.readFileSync(full, "utf8").replace(/^\uFEFF/, "")));
+};
+
+/**
+ * v3 manifests list `modules`; each module is its own ticket AND its own feature gate.
+ * Expose them as non-enumerable `tickets`/`features` (plus per-module `featureId`/`tickets`)
+ * so every build script works unchanged and JSON.stringify still writes only `modules`.
+ * KEEP IN SYNC with skills/plan/scripts/validate-plan-dag.mjs (expandModules).
+ */
+export const expandModules = (m) => {
+  if (!Array.isArray(m.modules)) return m;
+  const hidden = (obj, key, value) => Object.defineProperty(obj, key, { value, enumerable: false, configurable: true, writable: true });
+  for (const mod of m.modules) {
+    hidden(mod, "featureId", mod.id);
+    hidden(mod, "tickets", [mod.id]);
+  }
+  hidden(m, "tickets", m.modules);
+  hidden(m, "features", m.modules);
+  return m;
 };
 
 export const saveManifest = (manifestPath, manifest) => {
@@ -45,14 +63,14 @@ export const normalizeAC = (ac) =>
 export const acId = (ac) => {
   const norm = normalizeAC(ac);
   if (norm.id) return norm.id;
-  const match = norm.text.match(/\b((?:AC|TAC)-\d{3,}-\d{2,})\b/);
+  const match = norm.text.match(/\b((?:AC|TAC)-\d{3,}-[GBD]?\d{2,})\b/);
   return match ? match[1] : null;
 };
 
 export const acText = (ac) => {
   const norm = normalizeAC(ac);
   // strip leading AC id if present in text
-  return norm.text.replace(/^\s*\[?(AC|TAC)-\d{3,}-\d{2,}\]?\s*[:.-]?\s*/, "").trim();
+  return norm.text.replace(/^\s*\[?(AC|TAC)-\d{3,}-[GBD]?\d{2,}\]?\s*[:.-]?\s*/, "").trim();
 };
 
 // ---------------------------------------------------------------------------
@@ -169,11 +187,25 @@ export const checkLock = (manifestPath, manifest) => {
 // ---------------------------------------------------------------------------
 // Touched files & fingerprinting
 // ---------------------------------------------------------------------------
-export const ticketFiles = (t) => [
-  ...(t.filesToCreate || []),
-  ...(t.filesToModify || []),
-  ...(t.filesToDelete || []),
-].map(toPosix);
+// Glob -> RegExp for module `scope` entries: `**` spans directories, `*` stays inside one segment.
+const globToRegExp = (glob) =>
+  new RegExp(
+    "^" +
+      toPosix(glob)
+        .split("**")
+        .map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
+        .join(".*") +
+      "$",
+  );
+
+/** Declared files: explicit lists plus every tracked/untracked file matching the module's `scope` globs. */
+export const ticketFiles = (t) => {
+  const explicit = [...(t.filesToCreate || []), ...(t.filesToModify || []), ...(t.filesToDelete || [])].map(toPosix);
+  if (!t.scope?.length) return explicit;
+  const patterns = t.scope.map(globToRegExp);
+  const listed = (git("ls-files -co --exclude-standard") || "").split("\n").filter(Boolean);
+  return [...new Set([...explicit, ...listed.filter((f) => patterns.some((re) => re.test(f)))])];
+};
 
 export const fingerprintFiles = (files) => {
   const h = crypto.createHash("sha256");

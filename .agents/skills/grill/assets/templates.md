@@ -1,265 +1,235 @@
-<!-- =====================================================================
-     FILE 1 TEMPLATE: brd.md
-     ===================================================================== -->
+# Grill artifact templates
 
+All files live in the requirement folder. IDs are the contract with `/plan`, `/build`, and the validators. Keep them exact.
+
+| ID | Defined in | Meaning |
+|---|---|---|
+| `FLOW-01` | brd.md | End-to-end journey with its own business outcome |
+| `FR-001`, `NFR-001` | brd.md | Requirements |
+| `ASM-001`, `OQ-001` | brief.md | Assumptions and open questions |
+| `ADR-001` | brief.md | Decisions |
+| `ENT-01` | domain.md | Entity |
+| `TR-01` | domain.md | Lifecycle transition (a button or action in the UI) |
+| `SCR-01` | screens.md | Screen or view |
+| `US-001` | stories.md | Story |
+| `AC-001-G01` / `-B01` / `-D01` | stories.md | Acceptance criterion: allowed / disallowed / default behaviour |
+
+<!-- ===================================================================== -->
+## FILE: research.md
+
+```markdown
+# Domain research — {{PROJECT}}
+
+Searches used: {{n}}/50 · Fetches used: {{n}}/500 · Tools: {{tinyfish | websearch | firecrawl}}
+
+## Comparable products
+| Product | Positioning | Notable capabilities | Source |
+|---|---|---|---|
+
+## Modules
+- [confirmed] **{{Module}}**: {{purpose}}. Sources: {{urls}}
+
+## Entities & typical fields
+- [changed: user wants X] **{{Entity}}**: {{field list}}
+
+## Lifecycles
+- [proposed] **{{Entity}}**: {{state → state → state}}
+
+## Screens & views · Workflows · Notifications · Reports & metrics · Edge cases
+(same tagged-bullet format)
+```
+
+<!-- ===================================================================== -->
+## FILE: brd.md
+
+```markdown
 ---
-
 artifact: brd.md
-project: "{{PROJECT_NAME}}"
-mode: "{{GREENFIELD_OR_BROWNFIELD}}"
-status: locked
+project: "{{PROJECT}}"
+mode: "{{GREENFIELD | BROWNFIELD}}"
 generated_by: grill
-
 ---
 
-# Business & Product Requirements Document (BRD) — {{PROJECT_NAME}}
+# BRD — {{PROJECT}}
 
-## 1. Executive Summary & Project Mode
+## 1. Summary
+- **Problem:** {{…}}
+- **Outcome & KPIs:** KPI-01 {{measurable}}, KPI-02 {{…}}
+- **Brownfield integration:** {{touched modules/routes/tables, from inspect-workspace}}
 
-- **Project Mode:** `{{GREENFIELD | BROWNFIELD}}`
-- **Problem Statement:** {{Clear statement of the core problem and business/technical driver}}
-- **Value Proposition & Success KPIs:**
-  - **KPI-01:** {{Measurable target}}
-  - **KPI-02:** {{Measurable target}}
-- **Codebase Integration Summary (Brownfield Only):**
-  - **Detected Stack & Frameworks:** {{From inspect-workspace.mjs}}
-  - **Touched Modules & Routes:** {{Exact paths}}
-  - **Database Schema Impact:** {{New tables, altered columns, backwards-compatibility constraints}}
+## 2. Personas
+| Persona | Role | Scope (tenant/workspace) | Goals | Cannot |
+|---|---|---|---|---|
+| `PER-01` | {{role}} | {{scope}} | {{…}} | {{…}} |
 
-## 2. Target Personas & Permission Matrix
+## 3. Journeys
+| Flow | Persona | Start screen | Steps (SCR / TR) | Success screen & outcome | Failure & recovery |
+|---|---|---|---|---|---|
+| `FLOW-01` {{name}} | PER-01 | SCR-01 | SCR-01 → TR-02 → SCR-04 | SCR-05, {{record state}} | {{visible state + next action}} |
 
-| Persona ID | Role Name | Description     | Auth Level / Scope | Permitted Actions | Restricted / Forbidden Actions |
-| :--------- | :-------- | :-------------- | :----------------- | :---------------- | :----------------------------- |
-| `PER-01`   | {{Role}}  | {{Description}} | {{Scope}}          | {{Allowed}}       | {{Denied}}                     |
-| `PER-02`   | {{Role}}  | {{Description}} | {{Scope}}          | {{Allowed}}       | {{Denied}}                     |
+### Edge cases
+| ID | Trigger | System behaviour | User sees |
+|---|---|---|---|
+| `EDGE-01` | {{…}} | {{…}} | {{…}} |
 
-## 3. End-to-End User Journeys
+## 4. Functional requirements
+| ID | Pri | Module | Requirement (testable) | Stories |
+|---|---|---|---|---|
+| `FR-001` | P0 | {{module}} | {{…}} | US-001 |
 
-### 3.1 Primary Happy Path Flows
+## 5. Non-functional requirements
+| ID | Category | Target | Enforcement |
+|---|---|---|---|
+| `NFR-001` | Security headers | HSTS, CSP, nosniff, X-Frame-Options DENY, Referrer-Policy, Permissions-Policy | Middleware + E2E header assertion |
+| `NFR-002` | Dependencies | No unpatched High/Critical CVEs | `cargo audit`, `npm audit --audit-level=high` |
+| `NFR-003` | SAST | Zero blocker findings | `semgrep --config=p/owasp-top-ten --error` |
+| `NFR-004` | Tests | Every AC has a named test; coverage gate per brief | OQ tests per module |
+| `NFR-005` | Performance | {{users / RPS}}, API P95 < {{ms}} | {{…}} |
 
-Every primary happy-path flow MUST carry a `FLOW-xx` id — these ids key the recorded end-to-end proof and are required by the feature/release gates.
+## 6. Scope
+- **In scope (v1):** {{…}}
+- **Out of scope:** {{…}}
+```
 
-1. **FLOW-01 ({{Name}}):** {{Step-by-step actor -> system -> persistence -> UI response flow}}
-2. **FLOW-02 ({{Name}}):** {{Step-by-step actor -> system -> persistence -> UI response flow}}
+<!-- ===================================================================== -->
+## FILE: brief.md
 
-For each user-facing flow, record where the user starts and where they land on success. Include any change to their role or active workspace.
-
-| Flow | Starting role and screen | Action | Success screen, role, and workspace | Failure and recovery |
-| --- | --- | --- | --- | --- |
-| `FLOW-01` | {{Role and route or view}} | {{User action}} | {{Route or view and resulting access}} | {{Visible state and available next action}} |
-
-### 3.2 Edge Cases & Failure Modes
-
-| Scenario ID | Trigger / Failure Condition | Expected System Behavior                 | User-Facing Recovery State               |
-| :---------- | :-------------------------- | :--------------------------------------- | :--------------------------------------- |
-| `EDGE-01`   | {{Condition}}               | {{Graceful handling / retry / rollback}} | {{Toast / inline error / fallback view}} |
-
-## 4. Functional Requirements
-
-| Req ID   | Priority | Category                    | Requirement Specification                      | Linked Stories |
-| :------- | :------- | :-------------------------- | :--------------------------------------------- | :------------- |
-| `FR-001` | `P0`     | {{Core / Auth / Data / UI}} | {{Unambiguous testable requirement statement}} | `US-001`       |
-| `FR-002` | `P0`     | {{Category}}                | {{Unambiguous testable requirement statement}} | `US-002`       |
-| `FR-003` | `P1`     | {{Category}}                | {{Unambiguous testable requirement statement}} | `US-003`       |
-
-## 5. Non-Functional Requirements & Locked Security/QA Baseline
-
-| NFR ID    | Category                             | Target / Mandatory Standard                                                                                                                                              | Verification / Enforcement Mechanism                             |
-| :-------- | :----------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
-| `NFR-001` | **HTTP Security Headers**            | Enforce `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`. | Middleware (`ADR-006`) + Automated Header Assertion in E2E tests |
-| `NFR-002` | **Dependency Vulnerability Audit**   | Zero unpatched High/Critical CVEs in direct or transitive dependencies.                                                                                                  | `{{dependencyAudit command from resolve-toolchain.mjs}}` in CI   |
-| `NFR-003` | **SAST & Code Smell Gate**           | Zero security hotspots, taint vulnerabilities, or blocker code smells.                                                                                                   | `{{sastAndCodeSmell command from resolve-toolchain.mjs}}` in CI  |
-| `NFR-004` | **Automated Test Coverage**          | Minimum **80% line and branch coverage** across core business logic and API handlers.                                                                                    | `{{coverageTool command from resolve-toolchain.mjs}}` in CI      |
-| `NFR-005` | **Scale, Throughput & Latency**      | Support `{{CONCURRENT_USERS / RPS}}` with API P95 latency under `{{LATENCY_BUDGET_MS}}ms`.                                                                               | Load profile matched to `ADR-003`                                |
-| `NFR-006` | **Availability, Backups & Recovery** | RPO: `{{RPO}}`, RTO: `{{RTO}}`, automated migrations and rollback safety.                                                                                                | Deployment & DB runbook (`ADR-003`, `ADR-004`)                   |
-
-## 6. Explicit Scope Boundaries
-
-- **In Scope (v1):**
-  - {{Item}}
-- **Explicitly Out of Scope (v2+ / Non-Goals):**
-  - {{Item}}
-
-<!-- =====================================================================
-     FILE 2 TEMPLATE: brief.md
-     ===================================================================== -->
-
+```markdown
 ---
-
 artifact: brief.md
-project: "{{PROJECT_NAME}}"
-mode: "{{GREENFIELD_OR_BROWNFIELD}}"
-status: locked
+project: "{{PROJECT}}"
 generated_by: grill
-
 ---
 
-# Requirement Brief — {{PROJECT_NAME}}
+# Brief — {{PROJECT}}
 
-- **Problem and outcome:** {{What changes for users and why}}
-- **Scope:** {{What this requirement covers}}
-- **Assumptions and open questions:** {{Assumptions and links to relevant records in qms/OQs/}}
+- **Problem and outcome:** {{…}}
+- **Scope:** {{modules in v1}}
+- **Coverage gate:** {{off | NN%}}
+- **Persistence tier:** {{Single-Instance (SQLite + memory) | Scalable (PostgreSQL + Redis)}}
 
-## Architecture Decisions
+## Assumptions
+| ID | Assumption | Source (round / research) | Risk if wrong |
+|---|---|---|---|
+| `ASM-001` | {{…}} | round-04 Q2 default | {{…}} |
 
-## ADR-001: Project Mode & Codebase Integration Strategy
+## Open questions
+| ID | Question | Blocks | Record |
+|---|---|---|---|
+| `OQ-001` | {{…}} | {{module}} | qms/OQs/OQ-001-….md |
 
-- **Status:** Accepted
-- **Context:** {{Whether Greenfield or Brownfield; summary of existing directory layout, routers, auth, and ORM schemas discovered by inspect-workspace.mjs}}
-- **Options Considered:**
-  1. {{Option 1}}
-  2. {{Option 2}}
-- **Decision:** {{Exact integration pattern, module boundaries, and shared middleware strategy}}
-- **Consequences:** {{Positive impacts, coupling risks, and migration safeguards}}
+## Architecture decisions
 
+### ADR-001: Fixed SPRR stack (not discussed)
+Rust Axum 0.8 + dbmr (`require_scope`, `version_column`, `safe_delete`), Svelte 5 runes + svelte-multistyle-ui, SQLite or PostgreSQL, memory or Redis sessions, Docker deploy. Security headers, rate limiting, ALCOA+ audit trail, gitleaks, cargo/npm audit, semgrep.
+
+### ADR-002: Integration strategy
+{{Greenfield: new modules under backend/src/modules/<module>, frontend/src/routes/<module>. Brownfield: touched modules and migration safety.}}
+
+### ADR-003: Persistence & tenancy
+{{Tier, tenant scoping column, indexes, soft delete, optimistic locking.}}
+
+### ADR-004: UI direction
+Style `{{style}}`, theme `{{theme}}`, mode `{{light|dark|adaptive}}`. Layout `{{sidebar | top nav | split pane}}`. Shared components: {{CrudView, Drawer, Kanban, …}}.
+
+### ADR-0xx: Domain-specific decisions
+Any choice made during the interviews that constrains the build (for example "order totals computed server-side only").
+```
+
+<!-- ===================================================================== -->
+## FILE: domain.md
+
+```markdown
+# Domain model — {{PROJECT}}
+
+## Module: {{Name}}
+Purpose: {{…}} · Primary roles: {{…}}
+
+### ENT-01 {{Entity}}
+Scope: {{tenant | workspace | project}} · Soft delete: {{yes/no}} · Versioned: {{yes/no}}
+
+| Field | Type | Required | Validation / default | Editable by |
+|---|---|---|---|---|
+| name | text(120) | yes | unique per {{parent}} | admin, manager |
+| status | enum | yes | default `draft` (see lifecycle) | via transitions only |
+| price_cents | integer | yes | ≥ 0 | admin |
+
+Relations: belongs to ENT-02 (many-to-one; deleting ENT-02 is blocked while ENT-01 rows exist).
+
+#### Lifecycle
+States: `draft`, `published`, `archived`
+
+| ID | From → To | Action label | Roles | Guard | Side effects |
+|---|---|---|---|---|---|
+| `TR-01` | draft → published | Publish | admin | ≥ 1 item | audit, notify followers |
+| `TR-02` | published → archived | Archive | admin | — | audit |
+
+#### Permissions
+| Role | Create | Read | Update | Delete | Transitions |
+|---|---|---|---|---|---|
+| admin | ✓ | ✓ | ✓ | ✓ | TR-01, TR-02 |
+| viewer | — | ✓ | — | — | — |
+
+## Notifications
+| Event | Trigger (TR / action) | Recipients | Channel |
+|---|---|---|---|
+
+## Reports & outcomes
+| Report | Module | Metrics / columns | Filters | Roles | Export |
+|---|---|---|---|---|---|
+```
+
+<!-- ===================================================================== -->
+## FILE: screens.md
+
+```markdown
+# Screen inventory — {{PROJECT}}
+
+### SCR-01 {{Screen name}}
+- **Module / route:** {{module}} · `/{{route}}`
+- **Type:** {{list | detail | form | board | calendar | dashboard | public | settings}}
+- **Roles:** {{…}} · **Entities:** ENT-01, ENT-02
+- **Content:** {{columns / form fields / widgets, using field names from domain.md}}
+- **Filters · search · sort:** {{…}}
+- **Actions:** Create, Edit, Delete, TR-01 Publish, bulk {{…}}
+- **States:** empty {{copy}}, loading, denied (role X), validation errors, conflict (409)
+- **Navigates to:** SCR-02 (row click), SCR-03 (create)
+```
+
+<!-- ===================================================================== -->
+## FILE: stories.md
+
+```markdown
 ---
-
-## ADR-002: Programming Language, Framework & Library Ecosystem
-
-- **Status:** Accepted
-- **Context:** {{Domain requirements and specialized library dependencies that dictated the stack}}
-- **Options Considered:**
-  1. {{Candidate 1 — Pros / Cons}}
-  2. {{Candidate 2 — Pros / Cons}}
-- **Decision:**
-  - **Backend Runtime & Framework:** `{{Backend}}`
-  - **Frontend / Client Framework:** `{{Frontend}}`
-  - **Core Domain Libraries:** `{{Key packages}}`
-- **Consequences:** {{Developer velocity, type safety, and operational characteristics}}
-
----
-
-## ADR-003: Scale, Budget, Compute & Deployment Topology
-
-- **Status:** Accepted
-- **Context:**
-  - **Traffic Shape & RPS:** `{{Spiky / Steady / High-Constant}}`
-  - **Job Duration / Stateful Needs:** `{{Short HTTP vs Long-running / WebSockets / Workers}}`
-  - **Monthly Infrastructure Budget:** `{{Budget tier}}`
-- **Options Evaluated (`recommend-infra.mjs` Matrix):**
-  | Compute Option | Fit Score | Pros | Cons |
-  | :--- | :--- | :--- | :--- |
-  | Serverless (AWS Lambda / CF Workers) | `{{Score}}` | Scale-to-zero, zero OS ops | Cold starts, execution duration limits |
-  | Managed Containers (ECS Fargate / Fly.io / Railway) | `{{Score}}` | No cold starts, supports long jobs/WS | Baseline monthly container cost |
-  | Dedicated Compute (AWS EC2 / Hetzner VPS / Bare Metal) | `{{Score}}` | Lowest cost per vCPU at high load, GPU/OS control | Higher operational & patching overhead |
-- **Decision:** {{Selected Compute Platform + CI/CD Rollout Strategy (Blue/Green, Canary, Rolling) + IaC tool}}
-- **Consequences:** {{Cost curve, scaling triggers, and operational runbook needs}}
-
----
-
-## ADR-004: Database, Caching & Persistence Topology
-
-- **Status:** Accepted
-- **Context:** {{Data relationality, read/write ratio, multi-tenancy model, and retention requirements}}
-- **Options Considered:**
-  1. {{Option 1}}
-  2. {{Option 2}}
-- **Decision:**
-  - **Primary Database:** `{{PostgreSQL / SQLite / MySQL / MongoDB / DynamoDB / None}}`
-  - **ORM / Query Layer & Migrations:** `{{Prisma / Drizzle / SQLx / SQLAlchemy / GORM}}`
-  - **Caching / Queue / Specialized Storage:** `{{Redis / Valkey / pgvector / S3 / R2}}`
-  - **Multi-Tenancy & Indexing Strategy:** {{Row-level security / tenant_id composite indexes / schema-per-tenant}}
-- **Consequences:** {{Backup schedule, connection pooling requirements, and migration lock safety}}
-
----
-
-## ADR-005: UI Architecture, Aesthetic Direction & Design Tokens
-
-- **Status:** Accepted
-- **Context:** `{{LOCKED FROM EXISTING APP (Brownfield) | NEW DESIGN SYSTEM (Greenfield)}}`
-- **Decision:**
-  - **Aesthetic Direction & Theme Polarity:** `{{Style + Dark/Light/Adaptive}}`
-  - **Google Fonts Pairing:** Heading: `{{Font 1}}`, Body: `{{Font 2}}`, Mono: `{{Font 3}}`
-  - **Style, Theme & Mode:** `{{shared preset names}}` or `{{custom theme and corresponding library tokens}}`
-  - **Shared UI:** `{{navigation, component choices, and required controls}}`
-  - **Layout Topology:** `{{Sidebar Shell / Command Bar / Split-Pane / Mobile Bottom Nav}}`
-- **Consequences:** Directly governs `wireframe.html` and frontend component implementation in `build`.
-
----
-
-## ADR-006: Locked Security, SAST, Code Smell & Testing Toolchain
-
-- **Status:** Locked (Mandatory Automated Baseline from `resolve-toolchain.mjs`)
-- **Decision Matrix:**
-  | Layer | Tool / Standard | Exact Enforcement Command / Config |
-  | :--- | :--- | :--- |
-  | **HTTP Security Headers** | `{{securityHeaders}}` | `HSTS`, `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` |
-  | **Secret Scanning** | Gitleaks | `gitleaks detect --source . -v` |
-  | **Dependency Audit (SCA)** | `{{dependencyAudit}}` | Block CI build on High/Critical vulnerabilities |
-  | **SAST & Code Smells** | `{{sastAndCodeSmell}}` | Zero warnings/errors policy in CI |
-  | **Unit & Integration Tests** | `{{unitAndIntegrationTest}}` | Mandatory per User Story (`US-xxx`) |
-  | **Code Coverage Gate** | `{{coverageTool}}` | Enforced **>= 80% line & branch coverage** |
-
-<!-- =====================================================================
-     FILE 3 TEMPLATE: stories.md
-     ===================================================================== -->
-
----
-
 artifact: stories.md
-project: "{{PROJECT_NAME}}"
-status: locked
+project: "{{PROJECT}}"
 generated_by: grill
-
 ---
 
-# User Stories, Epics & Acceptance Criteria — {{PROJECT_NAME}}
+# Stories — {{PROJECT}}
 
-## Epic 1: {{Epic Name — e.g., Foundation, Security Middleware & Core Schema}}
+## Baseline criteria (apply to every endpoint, tested once per module)
+- `AC-000-B01` Given no session, When any /api route is called, Then 401.
+- `AC-000-B02` Given a role without the permission, When a write is attempted, Then 403.
+- `AC-000-B03` Given a record in another tenant, When it is read or changed, Then 404.
+- `AC-000-B04` Given an invalid payload, When submitted, Then 422 with field errors.
+- `AC-000-B05` Given a stale version, When updated, Then 409.
+- `AC-000-B06` Given the rate limit is exceeded, Then 429 with Retry-After.
+- `AC-000-D01` Unknown body fields are stripped.
+- `AC-000-D02` Missing pagination defaults to page 0, size 30 (max 200).
+- `AC-000-D03` Missing sort defaults to newest first.
+- `AC-000-D04` Soft-deleted rows never appear in standard queries.
 
-### US-001: {{Story Title}}
+## Module: {{Name}}
 
-- **Priority:** `P0`
-- **Linked Requirements & ADRs:** `FR-001`, `NFR-001`, `ADR-001`, `ADR-004`
-- **Wireframe View ID:** `view-{{id}}`
-- **Narrative:** As a {{PERSONA}}, I want {{GOAL}}, so that {{VALUE}}.
-- **Acceptance Criteria (AC IDs are MANDATORY — these IDs become test names and E2E gate keys):**
-  - `AC-001-01` — Given {{precondition}}, When {{action}}, Then {{observable result}}.
-  - `AC-001-02` — Given {{precondition}}, When {{edge/failure condition}}, Then {{graceful behavior + recovery}}.
-- **Linked E2E Flow:** `FLOW-01` (must match a FLOW id in brd.md)
-- **Affected Files / Routes / Tables:** `{{paths}}`, `{{tables}}`
-- **Required Tests:** unit (`tests/unit/{{x}}.test.ts`), integration (`tests/integration/{{x}}.test.ts`), E2E (`tests/e2e/{{flow}}.spec.ts` — test name MUST contain the AC ids it proves, e.g. `test('AC-001-01: valid credentials establish a session', ...)`)
+### US-001: {{Title}}
+- **Priority:** P0 · **Persona:** PER-01 · **Requirements:** FR-001
+- **Screens:** SCR-01, SCR-02 · **Entities:** ENT-01 · **Transitions:** TR-01 · **Flow:** FLOW-01
+- **Narrative:** As a {{persona}}, I want {{goal}}, so that {{value}}.
+- **Acceptance criteria:**
+  - `AC-001-G01` Given {{…}}, When {{…}}, Then {{observable result + audit record}}.
+  - `AC-001-B01` Given {{story-specific disallowed case}}, When {{…}}, Then {{error + recovery}}.
+  - `AC-001-D01` Given {{omitted / unexpected input specific to this story}}, When {{…}}, Then {{bounded fallback}}.
+```
 
----
-
-## Open Questions, Risks & Assumptions
-
-Include this section in `brief.md` when applicable. Link open questions to their records in `qms/OQs/`.
-
-## 1. Open Questions (`OQ-xxx`)
-
-| ID       | Owner     | Question       | Impact        | Blocks           | Deadline    | Status |
-| :------- | :-------- | :------------- | :------------ | :--------------- | :---------- | :----- |
-| `OQ-001` | {{owner}} | {{question}}   | {{impact}}    | `TCK-xxx` / `FEAT-xxx` | {{date}} | open   |
-
-## 2. Assumptions (`ASM-xxx`)
-
-| ID        | Assumption      | Validated By    | Risk if Wrong |
-| :-------- | :-------------- | :-------------- | :------------ |
-| `ASM-001` | {{assumption}}  | {{evidence}}    | {{risk}}      |
-
-## 3. Risks (`RSK-xxx`)
-
-| ID        | Risk        | Likelihood | Impact | Mitigation      |
-| :-------- | :---------- | :--------- | :----- | :-------------- |
-| `RSK-001` | {{risk}}    | {{H/M/L}}  | {{H/M/L}} | {{mitigation}}  |
-
-## 4. Third-Party Spikes
-
-| ID         | Library/Service | Open Question       | Timebox   |
-| :--------- | :-------------- | :------------------ | :-------- |
-| `SPIKE-01` | {{library}}     | {{what to validate}} | {{days}}  |
-
-<!-- =====================================================================
-     FILE 5 TEMPLATE: traceability — FLOW ids in brd.md (MANDATORY)
-     ===================================================================== -->
-
-In `brd.md` §3 (End-to-End User Journeys), every PRIMARY happy-path flow MUST carry a FLOW id, e.g.:
-
-3.1 Primary Happy Path Flows
-
-1. **FLOW-01 ({{Name}}):** {{Step-by-step actor -> system -> persistence -> UI response flow}}
-2. **FLOW-02 ({{Name}}):** {{...}}
-
-These ids are the keys of the recorded end-to-end proof: every FLOW-xx must have a Playwright/API test whose name contains it, and verify-release fails if it does not.
-
+Test names must contain the AC ids they prove, for example `test('AC-001-G01: admin publishes a menu', …)`.

@@ -11,7 +11,7 @@ Operational runbook for building, verifying, securing, and deploying **SPRR** (`
 
 ## 1. Environment & Production Configuration
 
-SPRR supports two persistence/cache modes (configured via `.env`, see [`.env.example`](file:///C:/Workspace/eForge/sprr/.env.example) and [`backend/src/config.rs`](file:///C:/Workspace/eForge/sprr/backend/src/config.rs)):
+SPRR supports two persistence/cache modes (configured via `.env`, see [`.env.example`](../../../.env.example) and [`backend/src/config.rs`](../../../backend/src/config.rs)):
 
 - **Local development (PostgreSQL by default)**:
   - `npm run init` sets `DATABASE_TYPE=postgres` and a local URL for Compose PostgreSQL at port 5432.
@@ -36,11 +36,11 @@ SPRR supports two persistence/cache modes (configured via `.env`, see [`.env.exa
 
 ## 2. Containers & Docker Compose
 
-Orchestration is defined in [`docker-compose.yml`](file:///C:/Workspace/eForge/sprr/docker-compose.yml):
+Orchestration is defined in [`docker-compose.yml`](../../../docker-compose.yml):
 - `postgres` (`postgres:16-alpine`, persistent volume `postgres_data`, healthcheck via `pg_isready`)
 - `redis` (`redis:7-alpine`, password-protected, volume `redis_data`, healthcheck via `redis-cli ping`)
 - `backend` (`backend/Dockerfile`, exposes `3000`, mounts `uploads_data` at `/app/data/uploads`, waits for healthy `postgres` and `redis`)
-- `frontend` (`frontend/Dockerfile` + [`frontend/nginx.conf`](file:///C:/Workspace/eForge/sprr/frontend/nginx.conf), exposes `80`, serves SPA with `try_files $uri $uri/ /index.html` and proxies `/api/`, `/openapi.json`, and `/docs` to `http://backend:3000`)
+- `frontend` (`frontend/Dockerfile` + [`frontend/nginx.conf`](../../../frontend/nginx.conf), exposes `80`, serves SPA with `try_files $uri $uri/ /index.html` and proxies `/api/`, `/openapi.json`, and `/docs` to `http://backend:3000`)
 
 ### Common Commands
 ```bash
@@ -76,7 +76,7 @@ npm run docker:publish   # Build and push images to registry
 
 The full suite reads `DATABASE_TYPE` from the `.env` created by init and defaults to PostgreSQL. SQLite runs the database and cache in memory. The test Compose project runs PostgreSQL on loopback port 5433 with tmpfs storage and is started/reused automatically by `pnpm run test`.
 
-- **CI Pipeline:** [`.github/workflows/ci.yml`](file:///C:/Workspace/eForge/sprr/.github/workflows/ci.yml)
+- **CI Pipeline:** [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml)
 - **Full Deterministic Suite:**
   ```bash
   pnpm run test                                        # Runs scripts/run-full-suite.mjs (lint, audits, Trivy, backend + E2E tests)

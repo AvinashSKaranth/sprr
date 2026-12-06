@@ -70,7 +70,14 @@ switch (target) {
       if (cfg.AWS_REGION) kubeArgs.push('--region', cfg.AWS_REGION);
       run('aws', kubeArgs);
     }
-    run('kubectl', ['rollout', 'restart', `deployment/${deployment}`, '-n', namespace]);
+    if (cfg.CONTAINER_REGISTRY && cfg.IMAGE_TAG) {
+      const container = cfg.K8S_CONTAINER || cfg.IMAGE_NAME || 'sprr';
+      const registry = cfg.CONTAINER_REGISTRY.replace(/\/+$/, '');
+      const imageName = cfg.IMAGE_NAME || 'sprr';
+      run('kubectl', ['set', 'image', `deployment/${deployment}`, `${container}=${registry}/${imageName}-backend:${cfg.IMAGE_TAG}`, '-n', namespace]);
+    } else {
+      run('kubectl', ['rollout', 'restart', `deployment/${deployment}`, '-n', namespace]);
+    }
     run('kubectl', ['rollout', 'status', `deployment/${deployment}`, '-n', namespace]);
     break;
   }

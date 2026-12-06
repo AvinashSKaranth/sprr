@@ -35,6 +35,12 @@ if (!fs.existsSync(manifestPath)) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+// v3: modules are the tickets (non-enumerable view, so manifest writes keep only `modules`).
+// Each module is its own gate, so no separate feature items are synced.
+if (Array.isArray(manifest.modules)) {
+  Object.defineProperty(manifest, "tickets", { value: manifest.modules, enumerable: false });
+  for (const m of manifest.modules) Object.defineProperty(m, "wave", { value: m.order, enumerable: false });
+}
 const provider = (providerArg || manifest.ticketingProvider || "local").toLowerCase();
 const projectKey = projectKeyArg || manifest.projectKey || process.env.TICKET_PROJECT_KEY || "";
 const requirementId = path.basename(path.dirname(manifestPath)).match(/^(REQ-\d{3,})-/)?.[1];
@@ -94,47 +100,43 @@ const renderTicketMarkdown = (ticket, idToRemote = new Map()) => {
     return r.url ? `[${refLabel}](${r.url}) (\`${tckId}\`)` : `${refLabel} (\`${tckId}\`)`;
   };
 
-  const dependsOnStr = ticket.dependsOn?.length
-    ? ticket.dependsOn.map(formatRef).join(", ")
-    : "None (Ready in Wave 0)";
-  const blocksStr = ticket.blocks?.length
-    ? ticket.blocks.map(formatRef).join(", ")
-    : "None";
-  const oqBlockers = ticket.blockedByOQ?.length
-    ? ticket.blockedByOQ.map((oq) => `\`${oq}\``).join(", ")
-    : "None";
+  const list = (xs) => (xs || []).map((x) => `\`${x}\``).join(", ") || "None";
+  const check = ticket.status === "DONE" ? "x" : " ";
+  const reqDir = path.relative(process.cwd(), path.dirname(manifestPath)).split(path.sep).join("/") || ".";
 
   return [
     `# ${ticket.title}`,
     ``,
     `| Metadata | Value |`,
     `| :--- | :--- |`,
-    `| **Ticket ID** | \`${ticket.id}\` |`,
-    `| **Execution Wave** | \`Wave ${ticket.wave ?? 0}\` |`,
+    `| **Module** | \`${ticket.id}\` (${ticket.type || "module"}, build order ${ticket.order ?? "?"}) |`,
     `| **Status** | \`${ticket.status || "TODO"}\` |`,
-    `| **Type / Priority / Size** | \`${ticket.type || "task"}\` / \`${ticket.priority || "P1"}\` / \`${ticket.complexity || "M"}\` |`,
-    `| **Depends On (Blocked By)** | ${dependsOnStr} |`,
-    `| **Blocks (Downstream)** | ${blocksStr} |`,
-    `| **Blocked By OQ** | ${oqBlockers} |`,
-    `| **Linked Stories / Reqs** | ${[...(ticket.linkedStories || []), ...(ticket.linkedRequirements || [])].map((x) => `\`${x}\``).join(", ") || "N/A"} |`,
-    `| **Linked ADRs** | ${(ticket.linkedADRs || []).map((x) => `\`${x}\``).join(", ") || "N/A"} |`,
-    `| **Wireframe View** | \`${ticket.wireframeView || "N/A"}\` |`,
+    `| **Depends on** | ${ticket.dependsOn?.length ? ticket.dependsOn.map(formatRef).join(", ") : "None"} |`,
+    `| **Blocked by OQ** | ${list(ticket.blockedByOQ)} |`,
+    `| **Stories / requirements** | ${list([...(ticket.linkedStories || []), ...(ticket.linkedRequirements || [])])} |`,
+    `| **Entities** | ${list(ticket.entities)} |`,
+    `| **Screens** | ${list(ticket.screens)} |`,
+    `| **Transitions / flows** | ${list([...(ticket.transitions || []), ...(ticket.flows || [])])} |`,
     ``,
-    `## 1. Objective & Implementation Scope`,
-    ticket.description || ticket.summary || "Implement the requirements and architectural boundaries specified below.",
+    `## 1. What to build`,
+    `Build the whole module end to end: migrations, dbmr models, API routes, every listed screen, transitions, notifications, reports, and tests.`,
+    `Read the listed ids in \`${reqDir}/domain.md\`, \`screens.md\`, \`stories.md\`, and \`wireframe.html\`. The spec is the source of truth; this ticket only points to it.`,
+    ticket.notes ? `\n**Notes:** ${ticket.notes}` : null,
+    ticket.outOfScope?.length ? `\n**Out of scope:** ${ticket.outOfScope.join("; ")}` : null,
     ``,
-    `## 2. File Touchpoints`,
-    `- **Create:** ${(ticket.filesToCreate || []).map((f) => `\`${f}\``).join(", ") || "None"}`,
-    `- **Modify:** ${(ticket.filesToModify || []).map((f) => `\`${f}\``).join(", ") || "None"}`,
-    `- **Delete (CR Cleanup):** ${(ticket.filesToDelete || []).map((f) => `\`${f}\``).join(", ") || "None"}`,
+    `## 2. Scope`,
+    `- **Globs:** ${list(ticket.scope)}`,
+    `- **Shared files:** ${list(ticket.filesToModify)}`,
     ``,
-    `## 3. Acceptance Criteria`,
-    ...(ticket.acceptanceCriteria || []).map((ac) => `- [${(ticket.status === "DONE") ? "x" : " "}] ${typeof ac === "string" ? ac : ac.text}`),
+    `## 3. Acceptance criteria (test names must contain these ids)`,
+    ...(ticket.acceptanceCriteria || []).map((ac) => `- [${check}] ${typeof ac === "string" ? ac : `${ac.id ? `${ac.id} ` : ""}${ac.text}`}`),
+    `- E2E-proved: ${list(ticket.e2eAcceptanceCriteria)}`,
     ``,
-    `## 4. Mandatory Verification & Quality Gates (Definition of Done)`,
-    ...(ticket.verificationCommands || []).map((cmd) => `- [${(ticket.status === "DONE") ? "x" : " "}] \`${cmd}\``),
+    `## 4. Gates`,
+    ...(ticket.verificationCommands || []).map((cmd) => `- [${check}] \`${cmd}\``),
+    ticket.e2eCommand ? `- [${check}] E2E: \`${ticket.e2eCommand}\`` : null,
     ``,
-  ].join("\n");
+  ].filter((line) => line !== null).join("\n");
 };
 
 // ---------------------------------------------------------------------------

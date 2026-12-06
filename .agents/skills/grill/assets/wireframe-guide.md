@@ -1,17 +1,48 @@
 # Build the interactive wireframe
 
-1. Read the requirement's `brief.md`, `brd.md`, `stories.md`, and relevant linked OQs. Map each user-facing journey to its entry point, roles, screens, actions, success destination, and failure or empty states. Check the existing app's shell and shared components if they are in scope. Record discrepancies or design assumptions for review.
-2. Read the installed [`multistyle-ui` skill](../../multistyle-ui/SKILL.md) and its references for the components used. If it is missing, install it from the repository root with `npx skills add https://github.com/AvinashSKaranth/multistyle-ui --agent codex --skill multistyle-ui --yes`. Use `svelte-multistyle-ui` to interpret the application's Svelte component choices. Use `multistyle-ui` for the standalone HTML implementation.
-3. Start with [`wireframe-shell.html`](wireframe-shell.html). Use semantic HTML and the library's documented controls first. Add layout CSS using library tokens. Apply `style-*`, `theme-*`, and `mode-*` to `body`. Load MultiStyle before Alpine and use in-memory state for demo data and interactions. Keep each screen traceable with `data-flow` or `data-story` set to the corresponding spec IDs.
-4. Keep demo controls separate from product controls. Use sample data to exercise permissions and failure states. Open the prototype in a browser and exercise every mapped journey at desktop and narrow widths. Check entry and destination screens, keyboard operation, roles, and recovery from errors.
-5. When the user asks for an independent build, delegate to [`wireframe-builder`](../../../agents/wireframe-builder.md) with this guide, the scaffold, and the requirement folder. For a requirements-only build, give the agent the named spec documents and keep implementation and prior prototypes out of its inputs.
+The wireframe must let a reviewer click through **every screen, every CRUD action, every lifecycle transition, and every flow** in `screens.md`, `domain.md`, and `brd.md`. A pretty shell with three screens is a failed wireframe.
 
-Prefer the library's CrudView for standard lists. Use a library-styled native dialog when a story needs an explicit edit or recovery sequence the standard view cannot express. Verify focus when switching dialog modes and confirm the browser preserves any draft that the story requires.
+## Inputs
 
-For a wireframe-only iteration, check the HTML structure with:
+`domain.md`, `screens.md`, `stories.md`, `brd.md`, `brief.md` (ADR UI direction). Read the [`multistyle-ui` skill](../../multistyle-ui/SKILL.md) and the references for the components you use (CrudView, table, filter-bar, modal, drawer, tabs, stepper, toast). If the skill is missing, install it with `npx skills add https://github.com/AvinashSKaranth/multistyle-ui --skill multistyle-ui --yes`.
+
+## Build order
+
+1. **Shell.** Copy [`wireframe-shell.html`](wireframe-shell.html). Apply `style-*`, `theme-*`, and `mode-*` from the brief to `body`. Add navigation grouped by module, plus a separate **demo bar** with role switcher and failure toggles (simulate 403, 409, validation error, empty data).
+2. **Fixtures.** In the root `wireframe()` factory, create realistic seed data for every `ENT-xx`: 5–15 rows each, with real-looking values and every lifecycle state represented. Use field names from `domain.md`. Relations must line up.
+3. **Module by module.** For each module, build all its `SCR-xx` views before moving on, then run the smoke test:
+   - **List screens:** the columns, filters, search, sort, and bulk actions from `screens.md`. Empty state when the data is empty.
+   - **Forms:** every editable field from the entity's field table, with matching input types (`date`, `number`, `select` for enums and relations) and inline validation messages for the declared rules.
+   - **Detail screens:** all fields, related records, activity/audit list, and the transition buttons allowed for the current state and role.
+   - **Transitions:** one button per `TR-xx`, with `data-action="TR-xx"`. It changes state in memory, applies the guard (disabled with a reason when blocked), and shows the side effect (toast, notification badge, audit row).
+   - **Board, calendar, and dashboard views** when `screens.md` declares them. Dashboards compute from fixtures, never from hard-coded numbers.
+4. **Flows.** Make sure each `FLOW-xx` can be completed by clicking, from its start screen to its success screen.
+
+## Traceability attributes (validated)
+
+| Attribute | On | Example |
+|---|---|---|
+| `data-screen="SCR-03"` | The section rendering that screen | `<section data-screen="SCR-03" x-show="view==='SCR-03'">` |
+| `data-action="TR-02"` | The button performing that transition | `<button data-action="TR-02" @click="transition(order,'TR-02')">Accept</button>` |
+| `data-story="US-004 US-005"` | Screen sections (space-separated list) | |
+| `data-flow="FLOW-01"` | Start screen or step of a flow | |
+
+Form field labels must use the domain field names, humanised: `due_date` becomes "Due date". The validator matches labels against field names.
+
+## Alpine and MultiStyle rules
+
+- Load MultiStyle before Alpine. Define `wireframe()` as a classic script before deferred Alpine runs. Declare every property and handler up front, with null-safe defaults.
+- Use `x-if` for content that depends on data that is absent at startup. `x-show` still evaluates its bindings.
+- Keep all fixtures and mutations in the root component. Give each tab, dialog, or selection one owner. Run `$nextTick` before initialising DOM-dependent controls.
+- Use semantic HTML, real labels, and native dialogs with Escape handling and focus restoration. Wide tables scroll inside their own container, and the page never overflows the viewport at 390 px.
+
+## Check after each module and at the end
 
 ```bash
-node .agents/skills/grill/scripts/validate-grill-output.mjs ".spec/REQ-001-BaseApp" --wireframe-only
+node .agents/skills/grill/scripts/smoke-wireframe.mjs "<req>/wireframe.html"
+node .agents/skills/grill/scripts/validate-grill-output.mjs "<req>" --wireframe-only
 ```
 
-Run the full discovery validator before handing the requirement off to `/plan`.
+Fix the first JavaScript error before touching individual bindings: a cascade of missing-property errors usually means the root factory is broken. Write to a staging file and replace `wireframe.html` only after it passes.
+
+To have the wireframe built independently, delegate to [`wireframe-builder`](../../../agents/wireframe-builder.md) with this guide and the requirement folder.

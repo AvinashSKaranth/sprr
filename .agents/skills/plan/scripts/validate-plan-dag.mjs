@@ -1,458 +1,214 @@
 #!/usr/bin/env node
 /**
  * skills/plan/scripts/validate-plan-dag.mjs
- * Validates a requirement's plan-manifest.json:
- *  1. Checks missing fields, broken ticket references and feature links.
- *  2. Synchronizes bidirectional `dependsOn` <-> `blocks` edges.
- *  3. Detects circular dependencies (Kahn's topological sort).
- *  4. Computes execution `wave` per ticket and updates manifest in place.
- *  5. Requirement -> Story -> AC -> Ticket -> Feature coverage using specs beside the manifest by default.
- *  6. Computes feature-level build order (features execute in `order`, not in wave order).
- *  7. With `--seal`, writes plan-lock.json (v2) beside the manifest.
+ * Validates a v3 module plan (plan-manifest.json with `modules`):
+ *  1. Module structure: ids, order, scope globs, ACs, verification commands, e2e gate.
+ *  2. Dependencies exist, are acyclic, and point only at earlier modules (gates run in `order`).
+ *  3. Spec coverage: every US, non-baseline AC, FLOW, ENT, and SCR from the requirement folder
+ *     is owned by a module; module references point at ids that exist.
+ *  4. Coverage gate in brief.md matches runtime.coverageCommand.
+ *  5. With `--seal`, writes plan-lock.json beside the manifest (refuses to change DONE modules).
  *
- * Usage:
- *   node validate-plan-dag.mjs [manifest] [--seal] [--spec <specDir>]
+ * Usage: node validate-plan-dag.mjs <manifest> [--seal] [--spec <specDir>]
  */
-
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
 const argv = process.argv.slice(2);
-const args = argv.filter((a) => !a.startsWith("--"));
-const flags = argv.filter((a) => a.startsWith("--"));
-const manifestPath =
-  args[0] || path.join(process.cwd(), ".spec/plan-manifest.json");
-const seal = flags.includes("--seal");
-const specFlagIdx = argv.indexOf("--spec");
-const specDirFlag = specFlagIdx !== -1 ? argv[specFlagIdx + 1] : null;
+const manifestPath = argv.find((a) => !a.startsWith("--") && argv[argv.indexOf(a) - 1] !== "--spec") || ".spec/plan-manifest.json";
+const seal = argv.includes("--seal");
+const specDirFlag = argv.includes("--spec") ? argv[argv.indexOf("--spec") + 1] : null;
 
 if (!fs.existsSync(manifestPath)) {
   console.error(`❌ Manifest file not found at: ${manifestPath}`);
   process.exit(1);
 }
+const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^﻿/, ""));
 
-const manifest = JSON.parse(
-  fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""),
-);
-
-// --------------------------------------------------------------------------
-// Lock helpers — KEEP IN SYNC WITH skills/build/scripts/lib.mjs (computeLock)
-// --------------------------------------------------------------------------
-const normalizeAC = (ac) =>
-  typeof ac === "string" ? { text: ac } : { id: ac.id || null, text: ac.text || "" };
-const acId = (ac) => {
-  const n = normalizeAC(ac);
-  if (n.id) return n.id;
-  const m = n.text.match(/\b((?:AC|TAC)-\d{3,}-\d{2,})\b/);
-  return m ? m[1] : null;
-};
-const acText = (ac) =>
-  normalizeAC(ac)
-    .text.replace(/^\s*\[?(AC|TAC)-\d{3,}-\d{2,}\]?\s*[:.-]?\s*/, "")
-    .trim();
-
-const canonicalJSON = (value) => {
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJSON).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJSON(value[k])}`).join(",")}}`;
+// ---------------------------------------------------------------------------
+// KEEP IN SYNC with skills/build/scripts/lib.mjs (expandModules, acId, acText, computeLock)
+// ---------------------------------------------------------------------------
+const expandModules = (m) => {
+  if (!Array.isArray(m.modules)) return m;
+  const hidden = (obj, key, value) => Object.defineProperty(obj, key, { value, enumerable: false, configurable: true, writable: true });
+  for (const mod of m.modules) {
+    hidden(mod, "featureId", mod.id);
+    hidden(mod, "tickets", [mod.id]);
   }
-  return JSON.stringify(value);
+  hidden(m, "tickets", m.modules);
+  hidden(m, "features", m.modules);
+  return m;
 };
-const sha256 = (input) =>
-  crypto.createHash("sha256").update(input).digest("hex");
-
+const AC_RE = /\b((?:AC|TAC)-\d{3,}-[GBD]?\d{2,})\b/;
+const normalizeAC = (ac) => (typeof ac === "string" ? { text: ac } : { id: ac.id || null, text: ac.text || "" });
+const acId = (ac) => normalizeAC(ac).id || normalizeAC(ac).text.match(AC_RE)?.[1] || null;
+const acText = (ac) => normalizeAC(ac).text.replace(/^\s*\[?(AC|TAC)-\d{3,}-[GBD]?\d{2,}\]?\s*[:.-]?\s*/, "").trim();
+const canonicalJSON = (v) =>
+  Array.isArray(v)
+    ? `[${v.map(canonicalJSON).join(",")}]`
+    : v && typeof v === "object"
+      ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonicalJSON(v[k])}`).join(",")}}`
+      : JSON.stringify(v);
+const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const computeLock = (m) => {
   const ticketLocks = {};
   for (const t of m.tickets || []) {
-    ticketLocks[t.id] = sha256(
-      canonicalJSON({
-        id: t.id,
-        featureId: t.featureId || null,
-        acceptanceCriteria: (t.acceptanceCriteria || []).map((ac) => ({
-          id: acId(ac),
-          text: acText(ac),
-        })),
-        verificationCommands: t.verificationCommands || [],
-      }),
-    );
+    ticketLocks[t.id] = sha256(canonicalJSON({
+      id: t.id,
+      featureId: t.featureId || null,
+      acceptanceCriteria: (t.acceptanceCriteria || []).map((ac) => ({ id: acId(ac), text: acText(ac) })),
+      verificationCommands: t.verificationCommands || [],
+    }));
   }
   const featureLocks = {};
   for (const f of m.features || []) {
-    featureLocks[f.id] = sha256(
-      canonicalJSON({
-        id: f.id,
-        acceptanceCriteria: f.acceptanceCriteria || [],
-        flows: f.flows || [],
-        e2eCommand: f.e2eCommand || null,
-        e2eReport: f.e2eReport || null,
-        e2eReports: f.e2eReports || [],
-        e2eAcceptanceCriteria: f.e2eAcceptanceCriteria || [],
-      }),
-    );
+    featureLocks[f.id] = sha256(canonicalJSON({
+      id: f.id,
+      acceptanceCriteria: f.acceptanceCriteria || [],
+      flows: f.flows || [],
+      e2eCommand: f.e2eCommand || null,
+      e2eReport: f.e2eReport || null,
+      e2eReports: f.e2eReports || [],
+      e2eAcceptanceCriteria: f.e2eAcceptanceCriteria || [],
+    }));
   }
-  const runtimeLock = sha256(canonicalJSON(m.runtime || {}));
-  return { version: 2, ticketLocks, featureLocks, runtimeLock };
+  return { version: 2, ticketLocks, featureLocks, runtimeLock: sha256(canonicalJSON(m.runtime || {})) };
 };
 
+expandModules(manifest);
 const errors = [];
 const warnings = [];
+const modules = Array.isArray(manifest.modules) ? manifest.modules : [];
+const byId = new Map(modules.map((m) => [m.id, m]));
+
+// ---------------------------------------------------------------------------
+// 1. Module structure
+// ---------------------------------------------------------------------------
+if (manifest.version !== 3) errors.push(`Manifest version must be 3 (module plan); got ${manifest.version}.`);
+if (modules.length === 0) errors.push("Manifest contains zero modules.");
+if (modules.length > 12) warnings.push(`${modules.length} modules: tickets are meant to be module-sized (typically 3–8). Merge small ones.`);
+
+const orders = new Set();
+const acOwner = new Map();
+for (const m of modules) {
+  const tag = m.id || "(no id)";
+  if (!/^MOD-\d{3}$/.test(m.id || "")) errors.push(`Invalid module id ${JSON.stringify(m.id)} (expected MOD-001).`);
+  if (modules.filter((x) => x.id === m.id).length > 1) errors.push(`Duplicate module id ${tag}.`);
+  if (!m.title) errors.push(`${tag}: missing title.`);
+  if (!Number.isInteger(m.order)) errors.push(`${tag}: missing integer 'order'.`);
+  else if (orders.has(m.order)) errors.push(`${tag}: order ${m.order} is used by another module.`);
+  else orders.add(m.order);
+  if (!["foundation", "module", "integration"].includes(m.type)) errors.push(`${tag}: type must be foundation | module | integration.`);
+  if (m.type === "module" && !(m.linkedStories || []).length) errors.push(`${tag}: a business module must link at least one story.`);
+  if (!Array.isArray(m.scope) || m.scope.length === 0) errors.push(`${tag}: 'scope' must list path globs (e.g. backend/src/modules/<name>/**).`);
+  if (!(m.verificationCommands || []).length) errors.push(`${tag}: verificationCommands is empty.`);
+  if (manifest.runtime?.startCommand && !m.e2eCommand) errors.push(`${tag}: missing e2eCommand (runtime.startCommand is declared).`);
+  if (!(m.acceptanceCriteria || []).length) errors.push(`${tag}: no acceptanceCriteria.`);
+  for (const ac of m.acceptanceCriteria || []) {
+    const id = acId(ac);
+    if (!id) { errors.push(`${tag}: acceptance criterion without AC/TAC id: ${JSON.stringify(acText(ac).slice(0, 60))}`); continue; }
+    if (id.startsWith("AC-000-")) continue; // baseline criteria are proved by every module
+    if (acOwner.has(id) && acOwner.get(id) !== m.id) errors.push(`${id} is claimed by both ${acOwner.get(id)} and ${m.id}.`);
+    acOwner.set(id, m.id);
+  }
+  for (const id of m.e2eAcceptanceCriteria || []) {
+    if (!(m.acceptanceCriteria || []).some((ac) => acId(ac) === id)) errors.push(`${tag}: e2eAcceptanceCriteria ${id} is not in its acceptanceCriteria.`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Dependencies: exist, earlier order, acyclic
+// ---------------------------------------------------------------------------
+for (const m of modules) {
+  for (const dep of m.dependsOn || []) {
+    const d = byId.get(dep);
+    if (dep === m.id) errors.push(`${m.id} depends on itself.`);
+    else if (!d) errors.push(`${m.id} depends on unknown module ${dep}.`);
+    else if (d.order >= m.order) errors.push(`${m.id} (order ${m.order}) depends on ${dep} (order ${d.order}); dependencies must come earlier or the gate starves.`);
+  }
+}
+const visiting = new Set();
+const done = new Set();
+const visit = (id, trail) => {
+  if (done.has(id)) return;
+  if (visiting.has(id)) { errors.push(`Circular dependency: ${[...trail, id].join(" -> ")}`); return; }
+  visiting.add(id);
+  for (const dep of byId.get(id)?.dependsOn || []) if (byId.has(dep)) visit(dep, [...trail, id]);
+  visiting.delete(id);
+  done.add(id);
+};
+modules.forEach((m) => visit(m.id, []));
+
+const oqDeleted = new Set((manifest.oqDelta?.toDelete || []).map((o) => o.id));
+for (const m of modules) for (const oq of m.blockedByOQ || []) if (oqDeleted.has(oq)) errors.push(`${m.id} is blocked by ${oq}, which oqDelta marks for deletion.`);
+
+// ---------------------------------------------------------------------------
+// 3. Spec coverage
+// ---------------------------------------------------------------------------
 const specDir = specDirFlag || manifest.specDir || path.dirname(manifestPath);
 const readSpec = (name) => {
-  const full = path.resolve(specDir, name);
-  return fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+  const p = path.resolve(specDir, name);
+  if (fs.existsSync(p)) return fs.readFileSync(p, "utf8");
+  warnings.push(`${name} not found in ${specDir}; its coverage was not checked.`);
+  return null;
 };
+const ids = (text, re) => [...new Set(text?.match(re) || [])];
+const owned = (field) => new Set(modules.flatMap((m) => m[field] || []));
 
-// ---------------------------------------------------------------------------
-// 1. Basic structure
-// ---------------------------------------------------------------------------
-const tickets = Array.isArray(manifest.tickets) ? manifest.tickets : [];
-if (tickets.length === 0) {
-  errors.push("Manifest contains zero tickets.");
+const coverage = [
+  ["stories.md", /US-\d{3,}/g, "linkedStories", "user story"],
+  ["brd.md", /FLOW-\d{2,}/g, "flows", "flow"],
+  ["domain.md", /ENT-\d{2,}/g, "entities", "entity"],
+  ["screens.md", /SCR-\d{2,}/g, "screens", "screen"],
+];
+for (const [file, re, field, label] of coverage) {
+  const text = readSpec(file);
+  if (!text) continue;
+  const defined = ids(text, re);
+  const claimed = owned(field);
+  for (const id of defined) if (!claimed.has(id)) errors.push(`${label} ${id} (${file}) is not owned by any module (${field}).`);
+  for (const id of claimed) if (!defined.includes(id)) errors.push(`A module references ${id} in ${field}, but ${file} does not define it.`);
 }
-
-const features = Array.isArray(manifest.features) ? manifest.features : [];
-const featureMap = new Map();
-for (const f of features) {
-  if (!f.id || !/^FEAT-\d{3,}$/.test(f.id)) {
-    errors.push(`Invalid or missing feature ID: ${JSON.stringify(f.id)} (expected FEAT-001 format)`);
-  }
-  if (featureMap.has(f.id)) errors.push(`Duplicate feature ID detected: ${f.id}`);
-  featureMap.set(f.id, f);
-  if (!f.title) errors.push(`${f.id}: feature is missing a title.`);
-  if (!Number.isInteger(f.order)) errors.push(`${f.id}: feature is missing an integer 'order'.`);
-  f.tickets = Array.isArray(f.tickets) ? [...new Set(f.tickets)] : [];
-  f.flows = Array.isArray(f.flows) ? [...new Set(f.flows)] : [];
-  f.commands = Array.isArray(f.commands) ? f.commands : [];
-  f.acceptanceCriteria = Array.isArray(f.acceptanceCriteria) ? f.acceptanceCriteria : [];
-  // Default e2eReport to a single canonical report file if only e2eReports given
-  if (!f.e2eReport && Array.isArray(f.e2eReports) && f.e2eReports.length === 1) {
-    f.e2eReport = f.e2eReports[0];
-  }
-  if (manifest.runtime && !f.e2eCommand) {
-    errors.push(`${f.id}: feature is missing 'e2eCommand' (required when runtime.app is declared).`);
-  }
-  if (!Array.isArray(f.reports) && !f.e2eReport && !Array.isArray(f.e2eReports)) {
-    // not an error; verify-feature will fail at runtime with a clear message
-  }
-}
-
-const ticketMap = new Map();
-for (const t of tickets) {
-  if (!t.id || !/^TCK-\d{3,}$/.test(t.id)) {
-    errors.push(`Invalid or missing ticket ID: ${JSON.stringify(t.id)} (expected TCK-001 format)`);
-  }
-  if (ticketMap.has(t.id)) {
-    errors.push(`Duplicate ticket ID detected: ${t.id}`);
-  }
-  t.dependsOn = Array.isArray(t.dependsOn) ? [...new Set(t.dependsOn)] : [];
-  t.blocks = Array.isArray(t.blocks) ? [...new Set(t.blocks)] : [];
-  t.blockedByOQ = Array.isArray(t.blockedByOQ) ? [...new Set(t.blockedByOQ)] : [];
-  ticketMap.set(t.id, t);
-}
-
-// ---------------------------------------------------------------------------
-// 2. Feature <-> ticket wiring
-// ---------------------------------------------------------------------------
-const ticketFeatures = new Map();
-for (const f of features) {
-  for (const tid of f.tickets) {
-    const t = ticketMap.get(tid);
-    if (!t) {
-      errors.push(`${f.id}: references non-existent ticket ${tid}.`);
-      continue;
-    }
-    if (ticketFeatures.has(tid)) {
-      errors.push(`${tid} belongs to both ${ticketFeatures.get(tid)} and ${f.id}. A ticket can only belong to one feature.`);
-    }
-    ticketFeatures.set(tid, f.id);
-    if (t.featureId && t.featureId !== f.id) {
-      errors.push(`${tid}: featureId is '${t.featureId}' but it is listed in ${f.id}.tickets.`);
-    }
-    t.featureId = f.id;
-  }
-}
-for (const t of tickets) {
-  if (features.length > 0 && !ticketFeatures.has(t.id)) {
-    errors.push(`${t.id}: ticket is not assigned to any feature (features are mandatory once any feature exists).`);
-  } else if (features.length === 0) {
-    warnings.push(`${t.id}: no features defined in manifest. Feature-level gating is disabled.`);
-  }
-  if (!t.context || typeof t.context !== "object" || Object.keys(t.context).length === 0) {
-    errors.push(`${t.id}: missing 'context' pack (self-contained ticket contract). See plan-templates.md FILE 3.`);
-  }
-  if (!Array.isArray(t.acceptanceCriteria) || t.acceptanceCriteria.length === 0) {
-    errors.push(`${t.id}: no acceptanceCriteria. Slice requirements into AC-xxx-xx IDs.`);
-  } else {
-    const acs = t.acceptanceCriteria.map((ac) => {
-      if (typeof ac === "string") return { id: acId(ac), text: acText(ac) };
-      return { id: ac.id || acId(ac), text: ac.text || "" };
-    });
-    const bad = acs.filter((a) => !a.id);
-    if (bad.length > 0) {
-      errors.push(`${t.id}: acceptance criteria are missing AC/TAC ids: ${bad.map((b) => JSON.stringify(b.text.slice(0, 60))).join(", ")}`);
-    }
-    const seen = new Set();
-    for (const a of acs) {
-      if (!a.id) continue;
-      if (seen.has(a.id)) errors.push(`${t.id}: duplicate acceptance criterion id ${a.id}.`);
-      seen.add(a.id);
-    }
-    t.acceptanceCriteria = acs;
-  }
-  if (!Array.isArray(t.verificationCommands) || t.verificationCommands.length === 0) {
-    errors.push(`${t.id}: verificationCommands is empty. A ticket cannot be sealed without a verification contract.`);
-  }
-}
-
-// Feature ordering guard: a ticket must not depend on a later feature's ticket
-const featureOrder = new Map(features.map((f) => [f.id, f.order ?? 0]));
-for (const t of tickets) {
-  const tFeat = ticketFeatures.get(t.id);
-  if (!tFeat) continue;
-  const tOrder = featureOrder.get(tFeat);
-  for (const depId of t.dependsOn) {
-    const depFeat = ticketFeatures.get(depId);
-    if (depFeat && featureOrder.get(depFeat) > tOrder) {
-      errors.push(`${t.id} (${tFeat}, order ${tOrder}) depends on ${depId} (${depFeat}, order ${featureOrder.get(depFeat)}), which belongs to a LATER feature. Feature gates would starve. Move the dependency or re-order features.`);
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 3. Edges & waves
-// ---------------------------------------------------------------------------
-for (const t of tickets) {
-  for (const depId of t.dependsOn) {
-    if (depId === t.id) {
-      errors.push(`${t.id} cannot depend on itself.`);
-      continue;
-    }
-    const upstream = ticketMap.get(depId);
-    if (!upstream) {
-      errors.push(`${t.id} dependsOn non-existent ticket ${depId}.`);
-      continue;
-    }
-    if (!upstream.blocks.includes(t.id)) upstream.blocks.push(t.id);
-  }
-
-  for (const blockedId of t.blocks) {
-    const downstream = ticketMap.get(blockedId);
-    if (!downstream) {
-      errors.push(`${t.id} blocks non-existent ticket ${blockedId}.`);
-      continue;
-    }
-    if (!downstream.dependsOn.includes(t.id)) downstream.dependsOn.push(t.id);
-  }
-}
-
-const inDegree = new Map();
-const waveMap = new Map();
-for (const t of tickets) {
-  inDegree.set(t.id, t.dependsOn.length);
-  waveMap.set(t.id, 0);
-}
-const queue = [];
-for (const [id, deg] of inDegree.entries()) if (deg === 0) queue.push(id);
-let visitedCount = 0;
-while (queue.length > 0) {
-  const currentId = queue.shift();
-  visitedCount++;
-  const currentTicket = ticketMap.get(currentId);
-  const currentWave = waveMap.get(currentId);
-  currentTicket.wave = currentWave;
-  for (const downstreamId of currentTicket.blocks) {
-    if (!ticketMap.has(downstreamId)) continue;
-    const nextWave = Math.max(waveMap.get(downstreamId), currentWave + 1);
-    waveMap.set(downstreamId, nextWave);
-    const newDeg = inDegree.get(downstreamId) - 1;
-    inDegree.set(downstreamId, newDeg);
-    if (newDeg === 0) queue.push(downstreamId);
-  }
-}
-if (visitedCount !== tickets.length) {
-  const cycleNodes = tickets
-    .filter((t) => inDegree.get(t.id) > 0)
-    .map((t) => t.id);
-  errors.push(`Circular dependency detected in DAG involving tickets: ${cycleNodes.join(" <-> ")}`);
-}
-
-// ---------------------------------------------------------------------------
-// 4. OQ delta consistency
-// ---------------------------------------------------------------------------
-const oqsToDelete = new Set((manifest.oqDelta?.toDelete || []).map((o) => o.id));
-for (const t of tickets) {
-  for (const oqId of t.blockedByOQ) {
-    if (oqsToDelete.has(oqId)) {
-      errors.push(`Ticket ${t.id} is marked blockedByOQ "${oqId}", but "${oqId}" is marked for deletion in oqDelta.toDelete.`);
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 5. Coverage: BRD -> Stories -> ACs -> Tickets -> Features
-// ---------------------------------------------------------------------------
-const extractIds = (text, re) =>
-  text ? [...new Set((text.match(re) || []).map((s) => s.toUpperCase()))] : [];
-
-const brd = readSpec("brd.md");
 const stories = readSpec("stories.md");
-const frIds = extractIds(brd, /FR-\d{3,}/gi);
-const usIds = extractIds(stories, /US-\d{3,}/gi);
-const flowIds = extractIds(brd, /FLOW-\d{3,}/gi);
-
-const ticketStoryLinks = new Set();
-const ticketFrLinks = new Set();
-const claimedAcs = new Set();
-for (const t of tickets) {
-  for (const s of t.linkedStories || []) ticketStoryLinks.add(String(s).toUpperCase());
-  for (const r of t.linkedRequirements || []) ticketFrLinks.add(String(r).toUpperCase());
-  for (const ac of t.acceptanceCriteria || []) {
-    const id = acId(ac);
-    if (id) claimedAcs.add(id);
-  }
-}
-for (const f of features) {
-  for (const ac of f.acceptanceCriteria || []) claimedAcs.add(String(ac).toUpperCase());
-  for (const flow of f.flows || []) {
-    if (!flowIds.includes(flow) && flowIds.length > 0) {
-      errors.push(`${f.id}: flow ${flow} is not defined in brd.md (known flows: ${flowIds.join(", ") || "none"}).`);
-    }
-  }
-}
-
-if (stories) {
-  for (const us of usIds) {
-    if (!ticketStoryLinks.has(us)) {
-      errors.push(`User story ${us} in stories.md is not linked by any ticket (linkedStories).`);
-    }
-  }
-} else {
-  warnings.push(`stories.md not found in ${specDir} — user story coverage not checked.`);
-}
-if (brd) {
-  for (const fr of frIds) {
-    if (!ticketFrLinks.has(fr)) {
-      warnings.push(`Functional requirement ${fr} in brd.md is not linked by any ticket (linkedRequirements). Treat as deliberately deferred; otherwise link it.`);
-    }
-  }
-} else {
-  warnings.push("brd.md not found — FR coverage not checked.");
-}
-
-// Every AC id appearing in stories.md must be implemented by some ticket or feature
-if (stories) {
-  const storyAcIds = extractIds(stories, /AC-\d{3,}-\d{2,}/gi);
-  for (const id of storyAcIds) {
-    const upper = id.toUpperCase();
-    if (!claimedAcs.has(upper) && !claimedAcs.has(id)) {
-      errors.push(`Acceptance criterion ${id} in stories.md is not implemented by any ticket or feature.`);
-    }
-  }
+for (const id of ids(stories, /AC-\d{3,}-[GBD]?\d{2,}/g)) {
+  if (!id.startsWith("AC-000-") && !acOwner.has(id)) errors.push(`Acceptance criterion ${id} (stories.md) is not owned by any module.`);
 }
 
 // ---------------------------------------------------------------------------
-// Seal computation (actual write happens AFTER the error check, only on success)
+// 4. Coverage gate decision (brief.md) vs runtime.coverageCommand
+// ---------------------------------------------------------------------------
+const gate = readSpec("brief.md")?.match(/Coverage gate:\s*\**\s*([^\s*|]+)/i)?.[1];
+if (gate && /^\d+%?$/.test(gate) && !manifest.runtime?.coverageCommand) errors.push(`brief.md sets Coverage gate: ${gate}, but runtime.coverageCommand is missing.`);
+if (gate && /^off$/i.test(gate) && manifest.runtime?.coverageCommand) warnings.push("brief.md says Coverage gate: off, but runtime.coverageCommand is set.");
+
+// ---------------------------------------------------------------------------
+// 5. Seal
 // ---------------------------------------------------------------------------
 const lockPath = path.join(path.dirname(path.resolve(manifestPath)), "plan-lock.json");
-const existingLock = fs.existsSync(lockPath)
-  ? JSON.parse(fs.readFileSync(lockPath, "utf8").replace(/^\uFEFF/, ""))
-  : null;
+const existingLock = fs.existsSync(lockPath) ? JSON.parse(fs.readFileSync(lockPath, "utf8").replace(/^﻿/, "")) : null;
 const computed = computeLock(manifest);
-
 if (existingLock && seal) {
-  const doneChanged = [];
-  for (const t of tickets) {
-    if (t.status === "DONE") {
-      const before = (existingLock.ticketLocks || {})[t.id];
-      if (before && before !== computed.ticketLocks[t.id]) doneChanged.push(t.id);
-    }
-  }
-  if (doneChanged.length > 0) {
-    errors.push(
-      `Refusing to re-seal: DONE ticket contracts changed (${doneChanged.join(", ")}). ` +
-        `DONE tickets are immutable. Split the new work into NEW tickets instead of editing completed ones.`,
-    );
-  }
+  const changed = modules.filter((m) => m.status === "DONE" && existingLock.ticketLocks?.[m.id] && existingLock.ticketLocks[m.id] !== computed.ticketLocks[m.id]).map((m) => m.id);
+  if (changed.length) errors.push(`Refusing to re-seal: DONE module contracts changed (${changed.join(", ")}). Add new modules instead of editing completed ones.`);
 }
 
-// ---------------------------------------------------------------------------
-// Exit on any error — BEFORE sealing or persisting
-// ---------------------------------------------------------------------------
-if (errors.length > 0) {
-  console.error(
-    "❌ plan DAG Validation Failed:\n" + errors.map((e) => `  - ${e}`).join("\n"),
-  );
-  if (warnings.length) {
-    console.error("\nWarnings:\n" + warnings.map((w) => `  - ${w}`).join("\n"));
-  }
+if (warnings.length) console.warn("Warnings:\n" + warnings.map((w) => `  - ${w}`).join("\n"));
+if (errors.length) {
+  console.error("❌ Plan validation failed:\n" + errors.map((e) => `  - ${e}`).join("\n"));
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// Success: persist waves, and seal if requested
-// ---------------------------------------------------------------------------
-const writeSeal = () => {
-  fs.writeFileSync(
-    lockPath,
-    JSON.stringify(
-      {
-        version: 2,
-        sealedAt: new Date().toISOString(),
-        ...computed,
-        planHash: sha256(
-          canonicalJSON({
-            ticketLocks: computed.ticketLocks,
-            featureLocks: computed.featureLocks,
-            runtimeLock: computed.runtimeLock,
-          }),
-        ),
-      },
-      null,
-      2,
-    ) + "\n",
-    "utf8",
-  );
-  console.log(`🔒 ${existingLock ? "Re-sealed" : "Sealed"} plan (v2) at ${lockPath}.`);
-};
-if (seal) writeSeal();
-
-// Sort tickets by wave, then ID, and persist updated waves back to manifest
-tickets.sort((a, b) => a.wave - b.wave || a.id.localeCompare(b.id));
-const wavesSummary = {};
-for (const t of tickets) {
-  const key = `wave-${t.wave}`;
-  if (!wavesSummary[key]) wavesSummary[key] = [];
-  wavesSummary[key].push(t.id);
-}
-manifest.executionWaves = wavesSummary;
-if (features.length > 0) {
-  const forder = [...features].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-  manifest.featureOrder = forder.map((f) => f.id);
+if (seal) {
+  const lock = {
+    version: 2,
+    sealedAt: new Date().toISOString(),
+    ...computed,
+    planHash: sha256(canonicalJSON({ ticketLocks: computed.ticketLocks, featureLocks: computed.featureLocks, runtimeLock: computed.runtimeLock })),
+  };
+  fs.writeFileSync(lockPath, JSON.stringify(lock, null, 2) + "\n", "utf8");
+  console.log(`🔒 ${existingLock ? "Re-sealed" : "Sealed"} plan at ${lockPath}.`);
 }
 
-fs.writeFileSync(
-  manifestPath,
-  JSON.stringify(manifest, null, 2) + "\n",
-  "utf8",
-);
-
-console.log(
-  "✅ DAG Validation Passed (Acyclic, Bidirectional Links Synced, Waves Computed" +
-    (features.length > 0 ? ", Feature Order Resolved" : "") +
-    ").",
-);
-console.log(
-  JSON.stringify(
-    {
-      totalTickets: tickets.length,
-      totalFeatures: features.length,
-      executionWaves: wavesSummary,
-      featureOrder: manifest.featureOrder || [],
-      warnings,
-    },
-    null,
-    2,
-  ),
-);
+const order = [...modules].sort((a, b) => a.order - b.order).map((m) => m.id);
+console.log(`✅ Plan valid: ${modules.length} module(s), build order ${order.join(" → ")}.`);

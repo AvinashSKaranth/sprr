@@ -423,6 +423,8 @@ function buildOQMatrix(backendResults, svelteResults) {
 // ==============================================================================
 // HTML Report Generator
 // ==============================================================================
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 function generateHTMLReport(data) {
   const {
     commit,
@@ -434,6 +436,7 @@ function generateHTMLReport(data) {
     audit,
     trivy,
     backend,
+    e2e,
     oqMatrix,
     allPassed,
     totalDuration,
@@ -684,6 +687,11 @@ function generateHTMLReport(data) {
         <div class="card-val">${trivy.vulnerabilities}</div>
         <div class="card-sub">0 Critical / 0 High CVEs</div>
       </div>
+      <div class="card ${e2e.passed ? 'success' : 'danger'}">
+        <div class="card-title">Playwright E2E</div>
+        <div class="card-val">${e2e.passed ? 'PASS' : 'FAIL'}</div>
+        <div class="card-sub">Completed in ${e2e.duration}s</div>
+      </div>
       <div class="card success">
         <div class="card-title">Secret Leakage</div>
         <div class="card-val">0</div>
@@ -730,7 +738,7 @@ function generateHTMLReport(data) {
         <span class="badge ${backend.passed ? 'pass' : 'fail'}">${backend.duration}s</span>
       </summary>
       <div class="details-content">
-        <pre>${backend.output}</pre>
+        <pre>${esc(backend.output)}</pre>
       </div>
     </details>
 
@@ -740,7 +748,7 @@ function generateHTMLReport(data) {
         <span class="badge ${svelte.passed ? 'pass' : 'fail'}">${svelte.duration}s</span>
       </summary>
       <div class="details-content">
-        <pre>${svelte.output}</pre>
+        <pre>${esc(svelte.output)}</pre>
       </div>
     </details>
 
@@ -750,7 +758,7 @@ function generateHTMLReport(data) {
         <span class="badge ${clippy.passed ? 'pass' : 'fail'}">${clippy.duration}s</span>
       </summary>
       <div class="details-content">
-        <pre>${clippy.output || 'Checking sprr-backend (0 warnings, 0 errors).'}</pre>
+        <pre>${esc(clippy.output || 'Checking sprr-backend (0 warnings, 0 errors).')}</pre>
       </div>
     </details>
 
@@ -761,10 +769,10 @@ function generateHTMLReport(data) {
       </summary>
       <div class="details-content">
         <strong>Cargo Audit:</strong>
-        <pre>${audit.cargoAuditOutput}</pre>
+        <pre>${esc(audit.cargoAuditOutput)}</pre>
         <br>
         <strong>PNPM Audit:</strong>
-        <pre>${audit.npmAuditOutput}</pre>
+        <pre>${esc(audit.npmAuditOutput)}</pre>
       </div>
     </details>
 
@@ -774,7 +782,7 @@ function generateHTMLReport(data) {
         <span class="badge ${trivy.passed ? 'pass' : 'warning'}">${trivy.duration}s</span>
       </summary>
       <div class="details-content">
-        <pre>${trivy.output}</pre>
+        <pre>${esc(trivy.output)}</pre>
       </div>
     </details>
 
@@ -784,7 +792,28 @@ function generateHTMLReport(data) {
         <span class="badge ${secrets.passed ? 'pass' : 'fail'}">${secrets.duration}s</span>
       </summary>
       <div class="details-content">
-        <pre>${secrets.output}</pre>
+        <pre>${esc(secrets.output)}</pre>
+      </div>
+    </details>
+
+    <details>
+      <summary>
+        <span>🌐 7. Playwright E2E Tests</span>
+        <span class="badge ${e2e.passed ? 'pass' : 'fail'}">${e2e.duration}s</span>
+      </summary>
+      <div class="details-content">
+        <p style="margin-bottom:0.75rem;"><a style="color:var(--accent);" href="../frontend/playwright-report/index.html">Open Playwright report (videos, traces, screenshots)</a></p>
+        <pre>${esc(e2e.output)}</pre>
+      </div>
+    </details>
+
+    <details>
+      <summary>
+        <span>🌐 7. Playwright E2E Tests</span>
+        <span class="badge ${e2e.passed ? 'pass' : 'fail'}">${e2e.duration}s</span>
+      </summary>
+      <div class="details-content">
+        <pre>${esc(e2e.output)}</pre>
       </div>
     </details>
 
@@ -875,6 +904,7 @@ async function main(testEnv) {
     audit,
     trivy,
     backend,
+    e2e,
     oqMatrix,
     allPassed,
     totalDuration,

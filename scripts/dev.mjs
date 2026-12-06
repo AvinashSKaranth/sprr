@@ -91,7 +91,7 @@ const child = spawn(
     '-c',
     'yellow,cyan',
     'node scripts/dev-backend.mjs',
-    `pnpm --dir frontend dev --port ${frontendPort}`,
+    `pnpm --dir frontend dev --port ${frontendPort} --strictPort`,
   ],
   { cwd: root, stdio: 'inherit' },
 );

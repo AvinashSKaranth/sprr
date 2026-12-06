@@ -2,8 +2,8 @@
 /**
  * Postgres backup / restore.
  *
- *   npm run db:backup                    # → backups/sprr-<UTC timestamp>.dump
- *   npm run db:restore -- backups/x.dump # restores into DATABASE_URL (asks to confirm)
+ *   node scripts/db-backup.mjs backup                    # → backups/sprr-<UTC timestamp>.dump
+ *   node scripts/db-backup.mjs restore -- backups/x.dump # restores into DATABASE_URL (asks to confirm)
  *
  * Uses DATABASE_URL (from env or .env) with local pg_dump/pg_restore. When those
  * aren't installed, or with --compose, runs them inside the compose `postgres`
@@ -59,7 +59,7 @@ if (mode === 'backup') {
   }
   console.log(`✔ Backup written to ${path.relative(root, out)} (${fs.statSync(out).size} bytes)`);
 } else if (mode === 'restore') {
-  if (!file || !fs.existsSync(file)) throw new Error('Usage: npm run db:restore -- <file.dump> [--yes] [--compose]');
+  if (!file || !fs.existsSync(file)) throw new Error('Usage: node scripts/db-backup.mjs restore -- <file.dump> [--yes] [--compose]');
   const target = useCompose ? `${env('PG_CONTAINER') ?? 'compose postgres'}/${env('POSTGRES_DB') ?? 'sprr_db'}` : env('DATABASE_URL')?.replace(/:[^:@/]+@/, ':***@');
   if (!yes) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

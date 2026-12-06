@@ -184,7 +184,7 @@ const runFeatureE2e = (feat, isRegression) => {
   }
 
   // Evidence completeness: videos/traces for UI features (any ticket with wireframeView)
-  const uiFeature = (feature.tickets || []).some((id) => tickets.find((t) => t.id === id)?.wireframeView);
+  const uiFeature = (feature.tickets || []).some((id) => { const t = tickets.find((x) => x.id === id); return t?.wireframeView || t?.screens?.length; });
   copyIfExists("test-results", "test-results");
   copyIfExists("playwright-report", "playwright-report");
   const hasVideoOrTrace = ["test-results", "playwright-report"].some((d) => fs.existsSync(path.join(evDir, d)));
