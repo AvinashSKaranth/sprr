@@ -2,9 +2,9 @@
 /**
  * SPRR Migration File Generator
  * Usage:
- *   npm run migration-add <migration_name>
+ *   node scripts/migration-add.mjs <migration_name>
  * Example:
- *   npm run migration-add create_table_projects
+ *   node scripts/migration-add.mjs create_table_projects
  *
  * Creates:
  *   migrations/up/<timestamp>_<name>.sql
@@ -25,9 +25,9 @@ const rawName = args[0];
 if (!rawName) {
   console.error('❌ Error: Migration name is required.');
   console.log('\nUsage:');
-  console.log('  npm run migration-add <migration_name>');
+  console.log('  node scripts/migration-add.mjs <migration_name>');
   console.log('\nExample:');
-  console.log('  npm run migration-add create_table_projects');
+  console.log('  node scripts/migration-add.mjs create_table_projects');
   process.exit(1);
 }
 

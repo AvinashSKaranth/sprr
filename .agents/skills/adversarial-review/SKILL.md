@@ -55,9 +55,9 @@ Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) an
 ## 3. Adversarial Review Checklist
 
 1. **Allowed vs Not-Allowed (OQ Coverage):**
-   - Does every route, handler, and UI action have OQ tests for **Good Cases** (`G-AC-*`) AND **known Bad Cases** (`B-AC-*`: unauthenticated `401`, wrong role `403`, cross-tenant `404`, malformed input `400`/`422`, stale version `409`, rate limit `429`)?
+   - Does every route, handler, and UI action have OQ tests for **Good Cases** (`AC-nnn-Gnn`) AND **known Bad Cases** (`AC-nnn-Bnn` and shared `AC-000-Bnn`: unauthenticated `401`, wrong role `403`, cross-tenant `404`, malformed input `400`/`422`, stale version `409`, rate limit `429`)?
    - Can any handler be reached without `Guard` or `Scope::new([("tenant_id", ...)])`?
-2. **Defensive Default Behavior (`D-AC-*`):**
+2. **Defensive Default Behavior (`AC-nnn-Dnn`, shared `AC-000-Dnn`):**
    - What happens when optional fields, query params, headers, or settings are **omitted, empty, null, negative, or huge**?
    - Does every authorization/configuration check **fail closed** (deny by default) rather than failing open?
    - Are limits/pagination clamped (e.g. `.clamp(1, 500)`) and undeclared fields stripped?

@@ -19,25 +19,26 @@ Welcome to **SPRR** (**S**velte 5 + **P**ostgres/SQLite + **R**ust dbmr + **R**e
 
 This repository adopts the official **Antigravity Custom Agents** specification ([Introducing Custom Agents](https://antigravity.google/blog/introducing-custom-agents/)), separating first-class conversational personas from on-demand procedural skills:
 
-### A. Custom Agents ([`.agents/agents/`](file:///C:/Workspace/eForge/sprr/.agents/agents))
+### A. Custom Agents ([`.agents/agents/`](.agents/agents))
 Specialized personas configured with YAML frontmatter supporting **Execution Symmetry** (`mainAgent: true` and `subagent: true`):
 
-- [`fullstack-agent.md`](file:///C:/Workspace/eForge/sprr/.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), persistence dual-mode, and deployment.
+- [`fullstack-agent.md`](.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), persistence dual-mode, and deployment.
 - [`wireframe-builder.md`](.agents/agents/wireframe-builder.md) builds standalone requirements prototypes with MultiStyle and Alpine. The [Codex agent definition](.codex/agents/wireframe-builder.toml) uses the same instructions.
 
-### B. Agent Skills ([`.agents/skills/`](file:///C:/Workspace/eForge/sprr/.agents/skills))
+### B. Agent Skills ([`.agents/skills/`](.agents/skills))
 On-demand procedural workflows and reference manuals progressively disclosed to agents:
 
-- [`dbmr`](file:///C:/Workspace/eForge/sprr/.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
-- [`svelte-multistyle-ui`](file:///C:/Workspace/eForge/sprr/.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 13 visual styles, 10 color themes, component props, and YAML generator CLI.
-- [`ux-design`](file:///C:/Workspace/eForge/sprr/.agents/skills/ux-design/SKILL.md): SaaS UX/UI principles — single-outcome pages, Material Symbols icons (no emojis), minimal required inputs, and multi-step `<Stepper>` workflows.
-- [`grill`](file:///C:/Workspace/eForge/sprr/.agents/skills/grill/SKILL.md): Runbook for interrogating requirements, uncovering implicit assumptions, and probing edge cases.
-- [`plan`](file:///C:/Workspace/eForge/sprr/.agents/skills/plan/SKILL.md): Runbook for architectural decomposition, RFCs, and dependency-ordered task breakdown.
-- [`build`](file:///C:/Workspace/eForge/sprr/.agents/skills/build/SKILL.md): Runbook for test-driven code synthesis, error handling, and verification.
-- [`adversarial-review`](file:///C:/Workspace/eForge/sprr/.agents/skills/adversarial-review/SKILL.md): Independent adversarial review checklist runnable via Claude, Codex, AGY, OpenCode, Pi, etc.
-- [`devops`](file:///C:/Workspace/eForge/sprr/.agents/skills/devops/SKILL.md): Runbook for Docker Compose, CI/CD, production config, backups/migrations, health probes, and observability.
-- [`gh-cli`](file:///C:/Workspace/eForge/sprr/.agents/skills/gh-cli/SKILL.md): GitHub CLI (`gh`) guide for issues, PRs, CI workflow logs, releases, and secrets.
-- [`token-efficiency`](file:///C:/Workspace/eForge/sprr/.agents/skills/token-efficiency/SKILL.md): Token-saving practices using RTK (`rtk`), CodeGraph/targeted search, and Ponytail (YAGNI/minimal diffs).
+- [`dbmr`](.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
+- [`svelte-multistyle-ui`](.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 13 visual styles, 10 color themes, component props, and YAML generator CLI.
+- [`ux-design`](.agents/skills/ux-design/SKILL.md): SaaS UX/UI principles — single-outcome pages, Material Symbols icons (no emojis), minimal required inputs, and multi-step `<Stepper>` workflows.
+- [`grill`](.agents/skills/grill/SKILL.md): Web-researched, module-by-module discovery producing research, BRD, domain model, screen inventory, stories, and a fully traceable wireframe.
+- [`plan`](.agents/skills/plan/SKILL.md): Turns a requirement into 3–8 sealed module-sized tickets (MOD-xxx), each a full vertical module.
+- [`build`](.agents/skills/build/SKILL.md): Builds, verifies, and reviews one module at a time, then runs the release gate and opens a PR.
+- [`adversarial-review`](.agents/skills/adversarial-review/SKILL.md): Independent adversarial review checklist runnable via Claude, Codex, AGY, OpenCode, Pi, etc.
+- [`devops`](.agents/skills/devops/SKILL.md): Runbook for Docker Compose, CI/CD, production config, backups/migrations, health probes, and observability.
+- [`gh-cli`](.agents/skills/gh-cli/SKILL.md): GitHub CLI (`gh`) guide for issues, PRs, CI workflow logs, releases, and secrets.
+- [`doctor`](.agents/skills/doctor/SKILL.md): Workspace readiness check (research tools, playwright, cargo, rtk, codegraph, ctx7, skills) run at the start of grill, plan, and build.
+- [`token-efficiency`](.agents/skills/token-efficiency/SKILL.md): Token-saving practices using RTK (`rtk`), CodeGraph/targeted search, and Ponytail (YAGNI/minimal diffs).
 
 ---
 
@@ -48,7 +49,7 @@ sprr/
 ├── package.json                   # Workspace scripts (dev, start, docker:publish, deploy)
 ├── .agents/
 │   ├── AGENTS.md                  # Pointer to repository AGENTS.md
-│   ├── agents/                    # Antigravity Custom Agents (fullstack, grill, plan, build)
+│   ├── agents/                    # Antigravity Custom Agents (fullstack, wireframe-builder)
 │   └── skills/                    # Antigravity On-Demand Skills (dbmr, svelte-multistyle-ui, etc.)
 ├── backend/
 │   ├── Cargo.toml                 # Backend dependencies (dbmr, axum, sqlx, redis, p256, totp-rs)
@@ -197,7 +198,7 @@ Always author forward migrations in standard PostgreSQL DDL:
 - Use `JSONB` for JSON payloads.
 - Use `NOW()` for default current timestamps.
 
-The migration runner ([`backend/src/db/migrations.rs`](file:///C:/Workspace/eForge/sprr/backend/src/db/migrations.rs)) automatically translates these statements when running against SQLite:
+The migration runner ([`backend/src/db/migrations.rs`](backend/src/db/migrations.rs)) automatically translates these statements when running against SQLite:
 - `SERIAL PRIMARY KEY` / `BIGSERIAL PRIMARY KEY` -> `INTEGER PRIMARY KEY AUTOINCREMENT`
 - `TIMESTAMPTZ` -> `TEXT`
 - `JSONB` -> `TEXT`
@@ -219,7 +220,7 @@ The migration runner ([`backend/src/db/migrations.rs`](file:///C:/Workspace/eFor
 ## 7. Background Jobs & Checkpointing (`backend/src/modules/jobs/`)
 
 ### How to Add a New Job
-1. Open [`backend/src/modules/jobs/handlers.rs`](file:///C:/Workspace/eForge/sprr/backend/src/modules/jobs/handlers.rs).
+1. Open [`backend/src/modules/jobs/handlers.rs`](backend/src/modules/jobs/handlers.rs).
 2. Define a `#[derive(Deserialize)]` payload struct (or use `serde_json::Value`).
 3. Write an `async fn my_job(payload: MyPayload, ctx: JobCtx) -> JobOutcome`.
 4. Register it in `registry()`:

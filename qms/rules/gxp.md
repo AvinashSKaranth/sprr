@@ -12,7 +12,7 @@ Every delivered feature must maintain a bidirectional traceability chain:
 ```
 Requirement (BRD / FR-xxx) 
   ↳ User Story (US-xxx) [Good Cases, Bad Cases, Default Behavior]
-    ↳ Task Ticket (TCK-xxx)
+    ↳ Module Ticket (MOD-xxx)
       ↳ Source Code Changes
         ↳ Automated Test Suite (Unit + Integration + E2E)
           ↳ Audit Log & Release Note

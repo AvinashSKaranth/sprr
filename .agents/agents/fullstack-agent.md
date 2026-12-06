@@ -44,6 +44,6 @@ You are the **Full-Stack Agent** for the SPRR architecture (Svelte 5 + Postgres/
    - **Scalable / Production**: PostgreSQL (`postgres://...`) + Redis Session Store (`RedisSessionStore`).
 
 4. **Testing & Quality Assurance**:
-   - Maintain >95% test coverage.
+   - Write OQ tests named with AC ids for every Good/Bad/Default criterion; apply a coverage gate only when the requirement brief enables one.
    - Run integration tests with `tower::ServiceExt::oneshot`.
    - Ensure tests run cleanly against ephemeral PostgreSQL mounted on `tmpfs` (in RAM) via `npm test` and `scripts/test-with-postgres-tmpfs.mjs`.

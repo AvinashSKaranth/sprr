@@ -12,7 +12,9 @@ export default defineConfig({
   testDir: 'e2e',
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
-  use: { baseURL, trace: 'retain-on-failure' },
+  // Videos + traces land in test-results/ and are embedded in playwright-report/index.html.
+  reporter: [['list'], ['html', { open: 'never' }]],
+  use: { baseURL, trace: 'retain-on-failure', video: 'on', screenshot: 'only-on-failure' },
   webServer: [
     {
       command: 'cargo run --manifest-path ../backend/Cargo.toml',
