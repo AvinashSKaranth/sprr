@@ -125,7 +125,7 @@ As a maintainer, I want reproducible deployment, versioned schema operations, an
 - **G-AC-015-01.** Given a local or container configuration, when the maintainer boots or migrates the app, then pending migrations run in order and recorded migrations are skipped. CLI commands report status, roll back the latest migration, and back up and restore PostgreSQL.
 - **G-AC-015-02.** Given an extension resource or API change, when the maintainer runs the relevant generators and verification commands, then migration pairs and client artifacts can be produced or refreshed and checks report their results.
 - **B-AC-015-21.** Given invalid production configuration, a failed migration, or a stale OpenAPI snapshot, when startup or the relevant verification runs, then it fails visibly.
-- **D-AC-015-41.** Given the local defaults, when the app starts, then it uses SQLite, in-memory rate limiting, and local upload storage. Docker Compose supplies the scalable database and cache profile.
+- **D-AC-015-41.** Given the local defaults, when the app starts, then it uses PostgreSQL, in-memory rate limiting, and local upload storage. SQLite remains selectable for local development.
 
 ## US-016 · Deliver account and invitation mail
 

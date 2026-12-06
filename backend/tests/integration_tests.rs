@@ -283,7 +283,7 @@ async fn openapi_snapshot() {
         std::fs::write(path, &pretty).unwrap();
     } else {
         let current = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
-        assert!(current == pretty, "frontend/openapi.json is stale: run `npm run gen:api`");
+        assert!(current == pretty, "frontend/openapi.json is stale: run `node scripts/gen-api.mjs`");
     }
 }
 

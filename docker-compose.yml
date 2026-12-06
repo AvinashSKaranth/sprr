@@ -1,24 +1,4 @@
 services:
-  postgres-test:
-    image: postgres:16-alpine
-    container_name: sprr-postgres-test
-    profiles: ["test"]
-    restart: "no"
-    tmpfs:
-      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
-      POSTGRES_DB: sprr_test
-    ports:
-      - "127.0.0.1:5433:5432"
-    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d sprr_test"]
-      interval: 1s
-      timeout: 2s
-      retries: 20
-
   postgres:
     image: postgres:16-alpine
     container_name: sprr-postgres

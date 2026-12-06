@@ -3,11 +3,32 @@ import { existsSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFi
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = process.cwd();
-const rawName = process.argv[2] || basename(root);
+const args = process.argv.slice(2);
+
+if (args.includes('--help') || args.includes('-h')) {
+  console.log('Usage: pnpm run init -- [project-name] [--db=postgres|sqlite] [--registry=<url>] [--deploy=compose|ssh|ecs|eks]');
+  process.exit(0);
+}
+
+const argValue = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length);
+const database = argValue('--db=') ?? 'postgres';
+const registry = argValue('--registry=');
+const deployTarget = argValue('--deploy=') ?? 'compose';
+
+if (!['postgres', 'sqlite'].includes(database)) {
+  console.error('Invalid --db value. Use --db=postgres or --db=sqlite.');
+  process.exit(1);
+}
+if (!['compose', 'ssh', 'ecs', 'eks'].includes(deployTarget)) {
+  console.error('Invalid --deploy value. Use compose, ssh, ecs, or eks.');
+  process.exit(1);
+}
+
+const rawName = args.find((a) => !a.startsWith('--')) || basename(root);
 const slug = rawName
   .toLowerCase()
   .replace(/[^a-z0-9-_]+/g, '-')
@@ -18,43 +39,43 @@ function run(cmd, cwd = root) {
   execSync(cmd, { cwd, stdio: 'inherit' });
 }
 
-function hasCommand(cmd) {
-  try {
-    execSync(`${cmd} --version`, { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 console.log(`\nInitializing SPRR project "${slug}" in ${root}\n`);
 
-// 1. Copy .env.example -> .env if missing
+// 1. Create .env from .env.example if not already customized
 const envExample = resolve(root, '.env.example');
 const envFile = resolve(root, '.env');
 if (existsSync(envExample) && !existsSync(envFile)) {
-  copyFileSync(envExample, envFile);
-  console.log('Created .env from .env.example');
-}
+  let config = readFileSync(envExample, 'utf8')
+    .replace(/^# SESSION_SECRET=$/m, () => `SESSION_SECRET=${randomBytes(32).toString('hex')}`)
+    .replace(/^# IMAGE_NAME=.*$/m, `IMAGE_NAME=${slug}`)
+    .replace(/^# DEPLOY_TARGET=.*$/m, `DEPLOY_TARGET=${deployTarget}`);
 
-// 2. Update package.json names if still template defaults
-const rootPkgPath = resolve(root, 'package.json');
-if (existsSync(rootPkgPath)) {
-  const pkg = JSON.parse(readFileSync(rootPkgPath, 'utf8'));
-  if (pkg.name === 'sprr') {
-    pkg.name = slug;
-    writeFileSync(rootPkgPath, JSON.stringify(pkg, null, 2) + '\n');
-    console.log(`Updated package.json name -> "${slug}"`);
+  if (database === 'sqlite') {
+    config = config
+      .replace(/^DATABASE_TYPE=.*$/m, 'DATABASE_TYPE=sqlite')
+      .replace(/^DATABASE_URL=.*$/m, 'DATABASE_URL=sqlite://./data/app.db');
   }
+  if (registry) {
+    config = config.replace(/^# CONTAINER_REGISTRY=.*$/m, `CONTAINER_REGISTRY=${registry.replace(/\/+$/, '')}`);
+  }
+  writeFileSync(envFile, config, { flag: 'wx' });
+  console.log(`Created .env (db: ${database}, deploy: ${deployTarget}${registry ? `, registry: ${registry}` : ''})`);
+} else if (existsSync(envFile)) {
+  console.log('.env already exists; keeping existing customization.');
 }
 
-const fePkgPath = resolve(root, 'frontend/package.json');
-if (existsSync(fePkgPath)) {
-  const fePkg = JSON.parse(readFileSync(fePkgPath, 'utf8'));
-  if (fePkg.name === 'sprr-frontend' || fePkg.name === 'frontend') {
-    fePkg.name = `${slug}-frontend`;
-    writeFileSync(fePkgPath, JSON.stringify(fePkg, null, 2) + '\n');
-    console.log(`Updated frontend/package.json name -> "${slug}-frontend"`);
+// 2. Rename template package.json files if still defaults
+for (const [relPath, defaults, nextName] of [
+  ['package.json', ['sprr'], slug],
+  ['frontend/package.json', ['sprr-frontend', 'frontend'], `${slug}-frontend`],
+]) {
+  const pkgPath = resolve(root, relPath);
+  if (!existsSync(pkgPath)) continue;
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  if (defaults.includes(pkg.name)) {
+    pkg.name = nextName;
+    writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+    console.log(`Updated ${relPath} name -> "${nextName}"`);
   }
 }
 
@@ -67,7 +88,7 @@ if (existsSync(resolve(root, '.git')) && existsSync(resolve(root, '.githooks')))
   }
 }
 
-// 4. Generate initial migration if migrations/up has no .sql files yet
+// 4. Generate initial migration if migrations/up has no baseline file yet
 const upDir = resolve(root, 'migrations/up');
 const downDir = resolve(root, 'migrations/down');
 const hasMigrations =
@@ -77,11 +98,7 @@ if (!hasMigrations) {
   const upTemplatePath = resolve(__dirname, 'templates/initial_up.sql');
   const downTemplatePath = resolve(__dirname, 'templates/initial_down.sql');
   if (existsSync(upTemplatePath) && existsSync(downTemplatePath)) {
-    const now = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const timestamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
-    const filename = `${timestamp}_create_initial_schema.sql`;
-
+    const filename = '20261121000000_create_initial_schema.sql';
     mkdirSync(upDir, { recursive: true });
     mkdirSync(downDir, { recursive: true });
     copyFileSync(upTemplatePath, resolve(upDir, filename));
@@ -90,13 +107,15 @@ if (!hasMigrations) {
   }
 }
 
-// 5. Install JS dependencies (prefer pnpm if available, fallback to npm)
-const pm = hasCommand('pnpm') ? 'pnpm' : 'npm';
-run(`${pm} install`, root);
-run(`${pm} install`, resolve(root, 'frontend'));
+// 5. Install JS dependencies with pnpm
+run('pnpm install', root);
+run('pnpm install', resolve(root, 'frontend'));
 
 console.log(`
-Done! Next steps:
-  npm run dev     # Start Rust backend (SQLite + Memory) & Svelte 5 frontend
-  npm test        # Run full verification suite (Clippy, svelte-check, audits, Postgres tmpfs)
+Done! Core commands:
+  pnpm run dev     # Start DB (if needed), backend, and frontend
+  pnpm run test    # Run lint, audits, unit, integration, and E2E tests
+  pnpm run start   # Start full stack via Docker Compose
+  pnpm run build   # Run full gate, build images, and push to registry
+  pnpm run deploy  # Deploy to target (${deployTarget})
 `);

@@ -11,12 +11,12 @@ test('register, manage workspace, inspect team role, switch language, sign out',
   await page.locator('#auth-tenant-name').fill('E2E Co');
   await page.locator('button.submit-btn').click();
 
-  await expect(page.getByText('E2E Co')).toBeVisible();
+  await expect(page.getByText('Active workspace: E2E Co', { exact: true })).toBeVisible();
 
   // Admin sees the team page with Tenant Admin role.
   await page.getByRole('link', { name: 'Team & Roles' }).click();
   await page.getByRole('tab', { name: 'Roles' }).click();
-  await expect(page.getByText('Tenant Admin')).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Tenant Admin\b/ })).toBeVisible();
 
   await page.getByLabel('Language').selectOption('de');
   await page.getByRole('button', { name: 'Abmelden' }).click();

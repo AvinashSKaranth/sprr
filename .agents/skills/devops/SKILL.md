@@ -13,8 +13,9 @@ Operational runbook for building, verifying, securing, and deploying **SPRR** (`
 
 SPRR supports two persistence/cache modes (configured via `.env`, see [`.env.example`](file:///C:/Workspace/eForge/sprr/.env.example) and [`backend/src/config.rs`](file:///C:/Workspace/eForge/sprr/backend/src/config.rs)):
 
-- **Local / Single-Instance Dev (Default):**
-  - `DATABASE_TYPE=sqlite`, `DATABASE_URL=sqlite://./app.db` (or `sqlite://./data/app.db`)
+- **Local development (PostgreSQL by default)**:
+  - `npm run init` sets `DATABASE_TYPE=postgres` and a local URL for Compose PostgreSQL at port 5432.
+  - `npm run init -- --db=sqlite` configures a local SQLite file instead.
   - `CACHE_STORE=memory`
   - `NODE_ENV=development`
 - **Scalable Production:**
@@ -73,14 +74,17 @@ npm run docker:publish   # Build and push images to registry
 
 ## 4. CI/CD & Verification Gates
 
+The full suite reads `DATABASE_TYPE` from the `.env` created by init and defaults to PostgreSQL. SQLite runs the database and cache in memory. The test Compose project runs PostgreSQL on loopback port 5433 with tmpfs storage and is started/reused automatically by `pnpm run test`.
+
 - **CI Pipeline:** [`.github/workflows/ci.yml`](file:///C:/Workspace/eForge/sprr/.github/workflows/ci.yml)
 - **Full Deterministic Suite:**
   ```bash
-  npm test                 # Runs scripts/run-full-suite.mjs (tmpfs Postgres tests, Clippy, svelte-check, audits, OQ report)
-  npm run test:postgres    # Runs backend tests against ephemeral tmpfs Postgres (docker-compose profile "test")
-  npm run test:sqlite      # Runs cargo test against SQLite
-  npm run test:frontend    # svelte-check + vitest
-  npm run security:check   # Runs .githooks/pre-push checks
+  pnpm run test                                        # Runs scripts/run-full-suite.mjs (lint, audits, Trivy, backend + E2E tests)
+  node scripts/test-with-postgres-tmpfs.mjs            # Runs backend tests on the dedicated tmpfs Postgres server
+  node scripts/test-with-postgres-tmpfs.mjs --sqlite   # Runs cargo test against in-memory SQLite
+  pnpm --dir frontend run check && pnpm --dir frontend run test
+  pnpm run build                                       # Runs full gate, builds images, and pushes to CONTAINER_REGISTRY
+  pnpm run deploy                                      # Deploys to DEPLOY_TARGET (compose | ssh | ecs | eks)
   ```
 - **API Client Sync:** After any backend route or OpenAPI change, always run `npm run gen:api` and commit updated `frontend/openapi.json` and `frontend/src/lib/api/schema.d.ts`.
 

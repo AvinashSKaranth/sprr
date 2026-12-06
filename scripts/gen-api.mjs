@@ -5,4 +5,4 @@ import { execSync } from 'node:child_process';
 
 const run = (cmd, env = {}) => execSync(cmd, { stdio: 'inherit', env: { ...process.env, ...env } });
 run('cargo test --manifest-path backend/Cargo.toml --test integration_tests openapi_snapshot', { UPDATE_OPENAPI: '1' });
-run('npx --prefix frontend openapi-typescript frontend/openapi.json -o frontend/src/lib/api/schema.d.ts');
+run('pnpm --dir frontend exec openapi-typescript openapi.json -o src/lib/api/schema.d.ts');

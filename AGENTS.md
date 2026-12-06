@@ -87,43 +87,45 @@ sprr/
 
 ## 4. Development & Testing Commands
 
-### Unified NPM / PNPM Workspace Commands (Root)
+### Core PNPM Workspace Commands (Root)
 ```bash
-# Start both backend (auto-restarts on .rs/.toml/.sql changes) and frontend concurrently for local dev
-npm run dev
+# Initialize project (.env, git hooks, initial migration, pnpm install)
+pnpm run init
+
+# Check/start DB if needed, print URLs, and run backend + frontend concurrently
+pnpm run dev
 
 # Start scalable production stack via Docker Compose
-npm run start
+pnpm run start
 
-# Database migrations
-npm run migration-add <name>   # Create a timestamped up/down migration pair
-npm run migrate                # Run all pending migrations
-npm run migrate:status         # Show migration history and pending status
-npm run migrate:down           # Rollback the latest applied migration
+# Run the full verification suite (lint, audits, Trivy, unit, integration, E2E)
+pnpm run test
 
-# Build and publish Docker containers
-npm run docker:publish
+# Run full gate, build Docker images, and push to CONTAINER_REGISTRY (if configured)
+pnpm run build
 
-# Deploy stack
-npm run deploy
+# Deploy to configured DEPLOY_TARGET (compose | ssh | ecs | eks)
+pnpm run deploy
+```
 
-# Demo data, CRUD scaffolding, backups
-npm run seed                   # demo workspace + one user per system role
-npm run gen:crud -- <table> <field:type[!]>...   # see README "CRUD Generator"
-npm run gen:api                # after any backend route change
-npm run db:backup / db:restore -- <file>
-
-# Run full deterministic verification suite (tmpfs Postgres tests, Clippy, Svelte diagnostics, Audit, Trivy, OQs, and docs/report.html)
-npm test
+### Utility Scripts
+```bash
+node scripts/migration-add.mjs <name>
+cargo run --manifest-path backend/Cargo.toml --bin migrate -- up
+cargo run --manifest-path backend/Cargo.toml --bin seed
+node scripts/gen-crud.mjs <table> <field:type[!]>...
+node scripts/gen-api.mjs
+node scripts/db-backup.mjs backup
 ```
 
 ### Backend (Rust)
 ```bash
-# Run backend with SQLite and In-Memory session store (default zero-dependency)
+# Run backend with PostgreSQL and the in-memory cache (configure .env from the repo root)
 cd backend && cargo run
 
-# Run tests
-cd backend && cargo test
+# Run tests using tmpfs PostgreSQL, or select in-memory SQLite explicitly
+node scripts/test-with-postgres-tmpfs.mjs
+node scripts/test-with-postgres-tmpfs.mjs --sqlite
 
 # Run with PostgreSQL and Redis
 DATABASE_TYPE=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432/app CACHE_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
@@ -139,7 +141,7 @@ pnpm check    # Svelte TypeScript check
 pnpm test     # vitest unit tests
 pnpm test:e2e # Playwright end-to-end (boots backend + Vite)
 ```
-After adding or changing a backend route: describe it in `backend/src/openapi.rs` (custom routes) and run `npm run gen:api` (root) to refresh the typed client. Call the API only through `$lib/api` (`api.*` or `client.GET/POST…`), never raw `fetch`.
+After adding or changing a backend route: describe it in `backend/src/openapi.rs` (custom routes) and run `node scripts/gen-api.mjs` (root) to refresh the typed client. Call the API only through `$lib/api` (`api.*` or `client.GET/POST…`), never raw `fetch`.
 
 ---
 
@@ -175,7 +177,7 @@ Every applied migration file name (e.g. `20261121000000_create_initial_schema.sq
 ### Creating New Migrations
 To create a new migration pair:
 ```bash
-npm run migration-add create_table_projects
+node scripts/migration-add.mjs create_table_projects
 ```
 This automatically scaffolds:
 - `migrations/up/<timestamp>_create_table_projects.sql`
@@ -183,10 +185,10 @@ This automatically scaffolds:
 
 ### Running Migrations
 - **On Server Startup**: The backend server automatically detects and applies all unapplied migrations from `migrations/up/` before `Model::builder` registers any routes or models.
-- **Via CLI / NPM Script**:
-  - `npm run migrate` runs all pending forward migrations.
-  - `npm run migrate:status` inspects migration history and displays `[APPLIED]` vs `[PENDING]`.
-  - `npm run migrate:down` rolls back the most recent applied migration.
+- **Via CLI**:
+  - `cargo run --manifest-path backend/Cargo.toml --bin migrate -- up` runs all pending forward migrations.
+  - `cargo run --manifest-path backend/Cargo.toml --bin migrate -- status` inspects migration history and displays `[APPLIED]` vs `[PENDING]`.
+  - `cargo run --manifest-path backend/Cargo.toml --bin migrate -- down` rolls back the most recent applied migration.
 
 ### Multi-Database Dialect Compatibility
 Always author forward migrations in standard PostgreSQL DDL:
@@ -205,11 +207,11 @@ The migration runner ([`backend/src/db/migrations.rs`](file:///C:/Workspace/eFor
 
 ## 6. Rules Agents Must Never Violate
 1. **Tables must exist before models**: `dbmr` never issues DDL. Migrations in `migrations/up/` must run on startup before `Model::builder` is called.
-2. **Always create matching up and down migrations**: Use `npm run migration-add <name>` so schema changes are fully reversible.
+2. **Always create matching up and down migrations**: Use `node scripts/migration-add.mjs <name>` so schema changes are fully reversible.
 3. **Never wrap `db` in `Arc::new`**: `SqliteAdapter::connect` and `PostgresAdapter::connect` return `Arc<Self>`.
 4. **Always use row-level scopes for tenant resources**: Never manually filter tenant IDs in handlers; use `req.extensions_mut().insert(Scope::new([("tenant_id", json!(t))]))`.
 5. **Optimistic Locking**: When updating versioned models, pass the version in the body or via `If-Match` header. Re-fetch on `409 Conflict`.
-6. **New resources go through `npm run gen:crud`** (or copy its output): every tenant table needs a `modules` row, role permissions, and the RBAC `Guard`. Don't delete the `gen:crud` marker comments.
+6. **New resources go through `node scripts/gen-crud.mjs`** (or copy its output): every tenant table needs a `modules` row, role permissions, and the RBAC `Guard`. Don't delete the `gen:crud` marker comments.
 7. **Styling with `svelte-multistyle-ui`**: Never hardcode colors; use `--t-*` CSS tokens so components respond to user-selected styles and themes.
 
 ---
@@ -243,3 +245,73 @@ Each job row stores a JSON `step_state` column (initialized to `{}` on enqueue),
 - **Cron schedules (`job_schedules` table):** Manage per-workspace 5-field cron schedules via `POST /api/jobs/schedules`, `GET /api/jobs/schedules`, `PATCH /api/jobs/schedules/{schedule_id}`, and `DELETE /api/jobs/schedules/{schedule_id}`. Expressions are validated with `croner` and fired once per due slot by `JobRunner::fire_schedules`.
 - **Worker loops (`JobRunner::spawn`):** `build_app` spawns `JOB_WORKERS` (default `2`) Tokio loops polling every `1s` (recovering expired `processing` leases, firing cron schedules, claiming due jobs with `SKIP LOCKED`, and draining the email outbox) until graceful shutdown.
 - **Custom loops:** Use `JobOutcome::Wait` for self-rescheduling job loops, or spawn a `tokio::time::interval` + `shutdown_rx.changed()` loop in `build_app` for non-job system tasks.
+
+---
+
+## 8. Testing Architecture & How to Add Test Cases
+
+### Test Tiers & Run Modes
+
+| Mode | Command | When to Run | What Runs |
+|---|---|---|---|
+| **Fast (Lint + OQ)** | `pnpm run test -- --fast` | Between tickets & automatically in `pnpm run build` | `cargo clippy`, `svelte-check`, and **only** backend tests linked in `OQ_DEFINITIONS` (against `tmpfs` Postgres or in-memory SQLite). Skips coverage/regression tests, Vitest, Playwright E2E, audits, and Trivy. |
+| **Full (Pre-Push)** | `pnpm run test` | Before pushing (enforced by `.githooks/pre-push`) & in CI | `cargo clippy`, `svelte-check` + Vitest, secret scan, `cargo audit` + `pnpm audit`, Trivy, **all** backend unit & integration tests (OQ + coverage + regression), Playwright E2E, and generates `docs/report.html`. |
+
+- **Build cycle (`pnpm run build`):** Runs `pnpm run test -- --fast` (lint + OQ smoke check of landed tickets) before building and pushing Docker images.
+- **Pre-push gate (`.githooks/pre-push`):** Runs the full `pnpm run test` suite plus `pnpm --dir frontend run build`.
+
+### Test Categories
+
+1. **OQ-Linked Tests (`OQ-001`..`OQ-NNN`):** Tests listed in `OQ_DEFINITIONS` inside [`scripts/run-full-suite.mjs`](scripts/run-full-suite.mjs). These verify core Operational Qualification requirements and run in both Fast and Full modes.
+2. **Coverage & Regression Tests:** All other unit, integration, Vitest, and Playwright E2E tests. These are **excluded** from `--fast` and `pnpm run build`, and run only in the Full suite.
+
+### How to Add a New Test Case
+
+#### 1. Backend Unit Test (Pure Logic / Helpers)
+- **Where:** `#[cfg(test)] mod tests` at the bottom of the relevant module in `backend/src/`.
+- **Rules:** Keep tests deterministic and database-free.
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_expected_input() {
+        assert_eq!(parse_value("ok").unwrap(), Expected::Ok);
+    }
+}
+```
+
+#### 2. Backend Integration Test (HTTP, Auth, RBAC, DB, Jobs)
+- **Where:** [`backend/tests/integration_tests.rs`](backend/tests/integration_tests.rs).
+- **Rules:**
+  - Always boot via `let t = setup(Opts::default()).await;`.
+  - Generate unique emails/identifiers via `uniq("prefix")` so tests are idempotent on the shared PostgreSQL test database.
+  - Never hardcode tenant IDs or rely on execution order across tests.
+  - Verify both status codes and response/side-effect assertions (e.g., tenant isolation `403`/`404`, optimistic locking `409`).
+```rust
+#[tokio::test]
+async fn my_feature_enforces_tenant_scope() {
+    let t = setup(Opts::default()).await;
+    let email = uniq("owner");
+    // Register / authenticate and assert behavior via t.call(...)
+}
+```
+
+#### 3. Frontend Unit Test (Vitest)
+- **Where:** `frontend/src/**/*.test.ts` (co-located with the module under test).
+- **Rules:** Test pure TypeScript logic, formatters, and store helpers without requiring a live backend.
+
+#### 4. End-to-End Test (Playwright)
+- **Where:** `frontend/e2e/*.spec.ts`.
+- **Rules:** Reserve for critical cross-layer user flows (auth, workspace switching, core CRUD). Use accessible locators (`getByRole`, `getByLabel`) and unique test data.
+
+#### 5. Linking a Test to an OQ (Optional — Only for OQ Requirements)
+If the new test verifies a formal Operational Qualification requirement (and should run in `--fast` / `pnpm run build` smoke runs):
+1. Open [`scripts/run-full-suite.mjs`](scripts/run-full-suite.mjs) and locate `OQ_DEFINITIONS`.
+2. Add the exact Rust test function name (e.g., `'my_feature_enforces_tenant_scope'` or `'module::tests::test_name'`) to an existing `OQ-NNN` entry's `tests` array, or add a new `{ id, title, story, req, gxp, tests }` object.
+3. Verify both modes:
+   - `pnpm run test -- --fast` runs your new OQ test.
+   - `pnpm run test` marks the OQ as `QUALIFIED` in `docs/report.html`.
+
+If the test is for regression or edge-case coverage, **do not** add it to `OQ_DEFINITIONS`—it will automatically run in the Full suite (`pnpm run test`) without slowing down `--fast` or `pnpm run build`.

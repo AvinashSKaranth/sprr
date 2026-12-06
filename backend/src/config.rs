@@ -85,7 +85,7 @@ impl Config {
         let mut errors = Vec::new();
 
         let is_development = var("NODE_ENV").as_deref() != Some("production");
-        let database_kind = match var("DATABASE_TYPE").unwrap_or_else(|| "sqlite".into()).to_lowercase().as_str() {
+        let database_kind = match var("DATABASE_TYPE").unwrap_or_else(|| "postgres".into()).to_lowercase().as_str() {
             "sqlite" => DatabaseKind::Sqlite,
             "postgres" | "postgresql" => DatabaseKind::Postgres,
             other => {
@@ -95,7 +95,7 @@ impl Config {
         };
         let database_url_set = var("DATABASE_URL").is_some();
         let database_url = var("DATABASE_URL").unwrap_or_else(|| match database_kind {
-            DatabaseKind::Postgres => "postgres://postgres:postgres@localhost:5432/sprr_db".into(),
+            DatabaseKind::Postgres => "postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db".into(),
             DatabaseKind::Sqlite => "sqlite://./app.db".into(),
         });
         // SESSION_STORE is the pre-v2 name of CACHE_STORE.

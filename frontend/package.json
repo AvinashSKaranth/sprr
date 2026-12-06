@@ -15,7 +15,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "gen": "svelte-multistyle-ui generate",
-    "test:e2e": "playwright test"
+    "test:e2e": "node ../scripts/test-with-postgres-tmpfs.mjs --e2e"
   },
   "dependencies": {
     "chart.js": "^4.4.8",

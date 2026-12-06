@@ -78,65 +78,68 @@ See [AGENTS.md](file:///AGENTS.md) for agent operating rules and conventions.
 # Option A: Scaffold into a new directory
 npx degit AvinashSKaranth/sprr my-app
 cd my-app
-npm run init
+pnpm run init
 
 # Option B: Download into an existing empty git repo (already has .git/)
-npx degit AvinashSKaranth/sprr . --force
-npm run init
+pnpm dlx degit AvinashSKaranth/sprr . --force
+pnpm run init
 ```
 
-`npm run init` copies `.env.example` to `.env`, sets your project name in `package.json`, configures `.githooks`, and installs root + frontend dependencies.
+`pnpm run init` creates `.env` with PostgreSQL, the in-memory cache, and a generated session secret. It sets your project name, configures Git hooks, and installs dependencies with `pnpm`. Keep an existing `.env` to preserve your database settings.
 
-### Root Scripts
+| Optional argument | Effect |
+| --- | --- |
+| `pnpm run init -- my-app` | Use `my-app` as the project name. |
+| `pnpm run init -- --db=sqlite` | Configure a local SQLite file and the in-memory cache. |
+| `pnpm run init -- my-app --db=postgres --registry=ghcr.io/org --deploy=ssh` | Configure PostgreSQL, container registry, and deploy target. |
 
-Root `package.json` provides unified project scripts:
+For an existing project, edit `DATABASE_TYPE` and `DATABASE_URL` in `.env`, using [`.env.example`](.env.example) as a reference.
+
+### Core Commands
+
+Root `package.json` exposes 6 core commands:
 
 ```bash
-# 1. Start both backend (auto-restarts on backend/migration changes) and frontend concurrently for local dev
-npm run dev
+# 1. Initialize project (.env, hooks, initial migration, pnpm dependencies)
+pnpm run init
 
-# 2. Start full production stack via Docker Compose
-npm run start
+# 2. Check/start DB, print app URLs, and run backend + frontend concurrently
+pnpm run dev
 
-# 3. Database migrations
-npm run migration-add <name>   # Create timestamped up/down migration files
-npm run migrate                # Run all pending migrations
-npm run migrate:status         # Check migration history
-npm run migrate:down           # Rollback latest migration
+# 3. Run full test suite (lint, audits, unit, integration, E2E) using in-memory test DB
+pnpm run test
 
-# 4. Build and publish Docker images
-npm run docker:publish
+# 4. Start full production stack via Docker Compose
+pnpm run start
 
-# 5. Deploy stack
-npm run deploy
+# 5. Run full test/lint/audit/Trivy gate, build Docker images, and push to CONTAINER_REGISTRY
+pnpm run build
 
-# 6. Run full test suite (Postgres tmpfs integration tests + Svelte check)
-npm test
-npm run test:e2e               # Playwright against a throwaway SQLite backend
+# 6. Deploy to the configured target (compose | ssh | ecs | eks)
+pnpm run deploy
+```
 
-# 7. Demo data: workspace "Acme Demo" with admin/manager/member/viewer@example.com
-#    (password Password123!). Idempotent; refuses NODE_ENV=production.
-npm run seed
+Utility scripts (migrations, seeding, CRUD/API generation, backups) live in `scripts/` and `backend/src/bin/`:
 
-# 8. Scaffold a CRUD feature (table, migrations, RBAC module, API, page)
-npm run gen:crud -- projects name:string! budget:numeric notes:text done:boolean due:datetime
-npm run gen:api                # refresh OpenAPI snapshot + typed client
-
-# 9. Postgres backup / restore (pg_dump custom format; uses the compose
-#    `postgres` service when pg_dump isn't installed)
-npm run db:backup              # → backups/sprr-<timestamp>.dump
-npm run db:restore -- backups/sprr-<timestamp>.dump
+```bash
+node scripts/migration-add.mjs <name>
+cargo run --manifest-path backend/Cargo.toml --bin migrate -- up
+cargo run --manifest-path backend/Cargo.toml --bin seed
+node scripts/gen-crud.mjs projects name:string! budget:numeric notes:text done:boolean due:datetime
+node scripts/gen-api.mjs
+node scripts/db-backup.mjs backup
 ```
 
 For production, start from `.env.production.example` (every required variable, with notes).
 
 ### Manual Individual Commands
 
-#### Mode A: Zero-Dependency Local Dev (SQLite + In-Memory Store)
-Zero external databases or Docker containers required.
+#### Mode A: Local development
+
+PostgreSQL on port 5432 is the default. Start the Compose `postgres` service or set `DATABASE_URL` to your own server. Compose reads `SESSION_SECRET` from the `.env` created by init. If you create `.env` manually, provide a random value of at least 32 characters. Choose SQLite in `.env` for development without an external database.
 
 ```bash
-# Terminal 1: Start Rust backend (uses SQLite and Memory Session by default)
+# Terminal 1: Start Rust backend using .env
 cd backend && cargo run
 
 # Terminal 2: Start Svelte frontend
@@ -251,24 +254,22 @@ Types: `string`, `text`, `integer`, `numeric`, `boolean`, `datetime`; `!` marks 
 
 ## 6. Testing & Quality Verification
 
-Tests run against an **ephemeral in-memory PostgreSQL database mounted on `tmpfs`** (RAM) with `fsync=off`, ensuring true database engine parity with zero disk writes. If Docker is not active, the runner automatically falls back to an in-memory SQLite store:
+`pnpm run test` reads `DATABASE_TYPE` from `.env` (defaulting to PostgreSQL). With SQLite, the suite uses an in-memory database and cache. With PostgreSQL, `docker-compose.test.yml` starts (or reuses) an in-memory `tmpfs` PostgreSQL server on `127.0.0.1:5433` and creates/drops an isolated database per run.
 
 ```bash
-# Run backend tests (ephemeral PostgreSQL on tmpfs or in-memory SQLite fallback)
-npm run test:backend
+# Run full unified verification suite (Clippy, svelte-check, Vitest, audits, Trivy, backend + E2E tests)
+pnpm run test
 
-# Run tests explicitly against in-memory PostgreSQL on tmpfs
-npm run test:postgres
+# Run backend tests directly on tmpfs PostgreSQL or in-memory SQLite
+node scripts/test-with-postgres-tmpfs.mjs
+node scripts/test-with-postgres-tmpfs.mjs --sqlite
 
-# Run tests directly against SQLite in-memory
-npm run test:sqlite
+# Run Playwright E2E directly
+node scripts/test-with-postgres-tmpfs.mjs --e2e
+node scripts/test-with-postgres-tmpfs.mjs --e2e --sqlite
 
-# Run frontend typecheck and production build
-npm run test:frontend
-npm run build:frontend
-
-# Run full unified test suite
-npm test
+# Stop the reusable test PostgreSQL container when done
+docker compose -f docker-compose.test.yml stop
 ```
 
 ---

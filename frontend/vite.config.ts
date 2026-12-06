@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import path from 'path';
 
+const apiTarget = `http://127.0.0.1:${process.env.SPRR_E2E_API_PORT || 3000}`;
+
 export default defineConfig({
   plugins: [svelte()],
   resolve: {
@@ -19,15 +21,15 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api/': {
-        target: 'http://127.0.0.1:3000',
+        target: apiTarget,
         changeOrigin: true
       },
       '/openapi.json': {
-        target: 'http://127.0.0.1:3000',
+        target: apiTarget,
         changeOrigin: true
       },
       '/docs': {
-        target: 'http://127.0.0.1:3000',
+        target: apiTarget,
         changeOrigin: true
       }
     }

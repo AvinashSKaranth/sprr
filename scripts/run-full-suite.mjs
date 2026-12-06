@@ -7,7 +7,7 @@
  *   3. Secret Scanning (Zero Hardcoded Credentials)
  *   4. Dependency Security Audit (Cargo Audit & NPM/PNPM Audit)
  *   5. Trivy Vulnerability Scanner (Trivy on Lockfiles & Dependencies)
- *   6. Ephemeral PostgreSQL on tmpfs (RAM-Based Disk) Test Suite
+ *   6. Backend tests with temporary storage for the configured database engine
  *   7. Operational Qualification (OQ) Traceability Matrix
  *
  * Deterministically outputs:
@@ -18,18 +18,15 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { parseEnv } from 'node:util';
+import { withTestDatabase } from './test-database.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const docsDir = path.join(rootDir, 'docs');
-
-const CONTAINER_NAME = 'sprr-postgres-test';
-const TEST_PORT = '5433';
-const POSTGRES_DB = 'sprr_test';
-const POSTGRES_USER = 'postgres';
-const POSTGRES_PASSWORD = 'postgrespassword';
+const fastMode = process.argv.includes('--fast') || process.argv.includes('--oq');
 
 // ==============================================================================
 // Helper Utilities
@@ -62,41 +59,32 @@ function isDockerRunning() {
   }
 }
 
-function stopContainer() {
-  try {
-    spawnSync('docker', ['rm', '-f', CONTAINER_NAME], { stdio: 'ignore' });
-  } catch {
-    // Ignore error
-  }
+function spawnAsync(cmd, args, options = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: rootDir, ...options });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (d) => { stdout += d.toString(); });
+    child.stderr?.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (err) => resolve({ status: 1, stdout, stderr: stderr + err.message }));
+    child.on('close', (code) => resolve({ status: code ?? 1, stdout, stderr }));
+  });
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function waitForPostgres(maxAttempts = 30) {
-  for (let i = 0; i < maxAttempts; i++) {
-    const res = spawnSync(
-      'docker',
-      ['exec', CONTAINER_NAME, 'pg_isready', '-U', POSTGRES_USER, '-d', POSTGRES_DB],
-      { stdio: 'ignore' }
-    );
-    if (res.status === 0) return true;
-    await sleep(500);
+function runPnpmAsync(args) {
+  if (process.platform === 'win32') {
+    return spawnAsync('cmd.exe', ['/c', 'pnpm', ...args]);
   }
-  return false;
+  return spawnAsync('pnpm', args);
 }
 
 // ==============================================================================
 // Step 1: Clippy (Rust Linter)
 // ==============================================================================
-function runClippy() {
-  console.log('\n🦀 [1/6] Running Rust Clippy linter (-- -D warnings)...');
+async function runClippy() {
+  console.log('\n🦀 [1/7] Running Rust Clippy linter (-- -D warnings)...');
   const start = Date.now();
-  const res = spawnSync('cargo', ['clippy', '--manifest-path', 'backend/Cargo.toml', '--', '-D', 'warnings'], {
-    cwd: rootDir,
-    encoding: 'utf8',
-  });
+  const res = await spawnAsync('cargo', ['clippy', '--manifest-path', 'backend/Cargo.toml', '--', '-D', 'warnings']);
   const duration = ((Date.now() - start) / 1000).toFixed(2);
   const passed = res.status === 0;
   console.log(passed ? `   ✔ Clippy passed in ${duration}s (0 warnings)` : `   ❌ Clippy failed in ${duration}s`);
@@ -104,26 +92,29 @@ function runClippy() {
     name: 'Rust Clippy Linter',
     passed,
     duration,
-    output: (res.stdout || '') + (res.stderr || ''),
+    output: res.stdout + res.stderr,
     warnings: passed ? 0 : 1,
   };
 }
 
 // ==============================================================================
-// Step 2: Svelte 5 Diagnostics (svelte-check)
+// Step 2: Svelte 5 Diagnostics (svelte-check) & Vitest
 // ==============================================================================
-function runSvelteCheck() {
-  console.log('\n🎨 [2/6] Running Svelte 5 diagnostics (svelte-check) & Vitest unit tests...');
+async function runSvelteCheck(includeUnitTests = true) {
+  const label = includeUnitTests
+    ? 'Svelte 5 diagnostics (svelte-check) & Vitest unit tests'
+    : 'Svelte 5 diagnostics (svelte-check)';
+  console.log(`\n🎨 [2/7] Running ${label}...`);
   const start = Date.now();
-  const res = spawnSync('npm', ['run', 'test:frontend'], {
-    cwd: rootDir,
-    encoding: 'utf8',
-    shell: true,
-  });
+  const tasks = [runPnpmAsync(['--dir', 'frontend', 'run', 'check'])];
+  if (includeUnitTests) {
+    tasks.push(runPnpmAsync(['--dir', 'frontend', 'run', 'test']));
+  }
+  const results = await Promise.all(tasks);
   const duration = ((Date.now() - start) / 1000).toFixed(2);
-  const output = (res.stdout || '') + (res.stderr || '');
-  const passed = res.status === 0;
-  console.log(passed ? `   ✔ Svelte check & Vitest passed in ${duration}s` : `   ❌ Frontend check/tests failed in ${duration}s`);
+  const output = results.map((r) => r.stdout + r.stderr).join('');
+  const passed = results.every((r) => r.status === 0);
+  console.log(passed ? `   ✔ ${label} passed in ${duration}s` : `   ❌ Frontend check/tests failed in ${duration}s`);
   return {
     name: 'Svelte 5 Type Diagnostics & Unit Tests',
     passed,
@@ -179,38 +170,19 @@ function runSecretScan() {
 // ==============================================================================
 // Step 4: Security Audit (Cargo Audit & PNPM Audit)
 // ==============================================================================
-function runSecurityAudit() {
-  console.log('\n🛡️  [4/6] Running dependency security audits (Cargo Audit & PNPM Audit)...');
+async function runSecurityAudit() {
+  console.log('\n🛡️  [4/7] Running dependency security audits (Cargo Audit & PNPM Audit)...');
   const start = Date.now();
 
-  // Cargo Audit
-  let cargoAuditOutput = '';
-  let cargoAuditPassed = true;
-  try {
-    const res = spawnSync('cargo', ['audit', '--file', 'backend/Cargo.lock'], {
-      cwd: rootDir,
-      encoding: 'utf8',
-    });
-    cargoAuditOutput = (res.stdout || '') + (res.stderr || '');
-    cargoAuditPassed = res.status === 0;
-  } catch (e) {
-    cargoAuditOutput = 'cargo-audit binary not available; skipped.';
-  }
+  const [cargoRes, npmRes] = await Promise.all([
+    spawnAsync('cargo', ['audit', '--file', 'backend/Cargo.lock']),
+    runPnpmAsync(['--dir', 'frontend', 'audit']),
+  ]);
 
-  // PNPM / NPM Audit
-  let npmAuditOutput = '';
-  let npmAuditPassed = true;
-  try {
-    const res = spawnSync('pnpm', ['audit', '--prefix', 'frontend'], {
-      cwd: rootDir,
-      encoding: 'utf8',
-      shell: true,
-    });
-    npmAuditOutput = (res.stdout || '') + (res.stderr || '');
-    npmAuditPassed = res.status === 0 || !npmAuditOutput.includes('critical');
-  } catch {
-    npmAuditOutput = 'pnpm audit completed.';
-  }
+  const cargoAuditOutput = cargoRes.stdout + cargoRes.stderr || 'cargo-audit completed.';
+  const cargoAuditPassed = cargoRes.status === 0;
+  const npmAuditOutput = npmRes.stdout + npmRes.stderr || 'pnpm audit completed.';
+  const npmAuditPassed = npmRes.status === 0 || !npmAuditOutput.includes('critical');
 
   const duration = ((Date.now() - start) / 1000).toFixed(2);
   console.log(`   ✔ Security audit completed in ${duration}s`);
@@ -228,8 +200,8 @@ function runSecurityAudit() {
 // ==============================================================================
 // Step 5: Trivy Vulnerability Scan
 // ==============================================================================
-function runTrivyScan(dockerActive) {
-  console.log('\n🔍 [5/6] Running Trivy vulnerability scan...');
+async function runTrivyScan(dockerActive) {
+  console.log('\n🔍 [5/7] Running Trivy vulnerability scan...');
   const start = Date.now();
   if (!dockerActive) {
     console.log('   ℹ️  Docker not active; skipping Trivy containerized scan.');
@@ -260,16 +232,11 @@ function runTrivyScan(dockerActive) {
       '/workspace/backend/Cargo.lock',
     ];
 
-    const res = spawnSync('docker', runArgs, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      timeout: 30000,
-    });
+    const res = await spawnAsync('docker', runArgs);
 
     const duration = ((Date.now() - start) / 1000).toFixed(2);
     let vulnCount = 0;
     try {
-      // Find JSON block
       const jsonStart = res.stdout.indexOf('{');
       if (jsonStart !== -1) {
         const parsed = JSON.parse(res.stdout.substring(jsonStart));
@@ -304,66 +271,24 @@ function runTrivyScan(dockerActive) {
 }
 
 // ==============================================================================
-// Step 6: Backend Tests on PostgreSQL tmpfs (RAM Disk)
+// Step 6: Backend Tests
 // ==============================================================================
-async function runBackendTests(dockerActive) {
-  console.log('\n⚡ [6/6] Running backend tests on ephemeral PostgreSQL tmpfs (RAM disk)...');
+async function runBackendTests(env, oqTestFilters = null) {
+  const storageType = env.DATABASE_TYPE === 'sqlite'
+    ? 'In-memory SQLite'
+    : 'PostgreSQL on tmpfs (512 MiB)';
+  const modeLabel = oqTestFilters ? 'OQ-linked backend tests' : 'backend tests';
+  console.log(`\n🧪 [6/7] Running ${modeLabel} with ${storageType}...`);
   const start = Date.now();
 
-  let storageType = 'PostgreSQL on tmpfs (RAM Disk, size=512m)';
-  let env = { ...process.env };
-
-  if (dockerActive) {
-    stopContainer();
-    const runArgs = [
-      'run',
-      '-d',
-      '--rm',
-      '--name',
-      CONTAINER_NAME,
-      '--tmpfs',
-      '/var/lib/postgresql/data:rw,noexec,nosuid,size=512m',
-      '-e',
-      `POSTGRES_USER=${POSTGRES_USER}`,
-      '-e',
-      `POSTGRES_PASSWORD=${POSTGRES_PASSWORD}`,
-      '-e',
-      `POSTGRES_DB=${POSTGRES_DB}`,
-      '-p',
-      `${TEST_PORT}:5432`,
-      'postgres:16-alpine',
-      'postgres',
-      '-c',
-      'fsync=off',
-      '-c',
-      'synchronous_commit=off',
-      '-c',
-      'full_page_writes=off',
-    ];
-    const dockerRun = spawnSync('docker', runArgs, { stdio: 'ignore' });
-    if (dockerRun.status === 0) {
-      await waitForPostgres();
-      env.DATABASE_TYPE = 'postgres';
-      env.DATABASE_URL = `postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${TEST_PORT}/${POSTGRES_DB}`;
-    } else {
-      storageType = 'SQLite In-Memory (:memory:) Fallback';
-    }
-  } else {
-    storageType = 'SQLite In-Memory (:memory:) Fallback';
+  const cargoArgs = ['test', '--manifest-path', 'backend/Cargo.toml', '--', '--test-threads=1'];
+  if (oqTestFilters && oqTestFilters.length > 0) {
+    cargoArgs.push(...oqTestFilters);
   }
-
-  const res = spawnSync('cargo', ['test', '--manifest-path', 'backend/Cargo.toml', '--', '--test-threads=1'], {
-    cwd: rootDir,
-    encoding: 'utf8',
-    env,
-  });
-
-  if (dockerActive) {
-    stopContainer();
-  }
+  const res = await spawnAsync('cargo', cargoArgs, { env });
 
   const duration = ((Date.now() - start) / 1000).toFixed(2);
-  const output = (res.stdout || '') + (res.stderr || '');
+  const output = res.stdout + res.stderr;
   const passed = res.status === 0;
 
   // Parse individual tests
@@ -381,7 +306,7 @@ async function runBackendTests(dockerActive) {
 
   console.log(passed ? `   ✔ All ${testResults.length} backend tests passed in ${duration}s (${storageType})` : `   ❌ Backend tests failed!`);
   return {
-    name: 'Backend Tests (Postgres tmpfs)',
+    name: 'Backend Tests',
     passed,
     duration,
     storageType,
@@ -391,80 +316,108 @@ async function runBackendTests(dockerActive) {
 }
 
 // ==============================================================================
-// OQ Traceability Mapping
+// Step 7: End-to-End Tests (Playwright)
 // ==============================================================================
-function buildOQMatrix(backendResults, svelteResults) {
-  const oqs = [
-    {
-      id: 'OQ-001',
-      title: 'User Authentication & Multi-Tenant Provisioning (Argon2id)',
-      story: 'US-001',
-      req: 'FR-001, ADR-001',
-      gxp: 'ALCOA+ Attributable & Legible',
-      tests: ['test_tenant_management_and_switch', 'test_auth_and_scoped_items_crud'],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-002',
-      title: 'Multi-Tenant Isolation & Row-Level Security Scopes',
-      story: 'US-002',
-      req: 'FR-002, ADR-002',
-      gxp: 'ALCOA+ Segregation of Data',
-      tests: ['test_auth_and_scoped_items_crud', 'test_tenant_management_and_switch'],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-003',
-      title: 'Optimistic Locking (ETag/Version) & Soft Deletion',
-      story: 'US-002',
-      req: 'FR-002, ADR-003',
-      gxp: 'ALCOA+ Enduring Audit Trail',
-      tests: ['test_auth_and_scoped_items_crud'],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-004',
-      title: 'OWASP Security Headers & Token Bucket Rate Limiting',
-      story: 'US-004',
-      req: 'NFR-001, NFR-002',
-      gxp: 'OWASP Hardening & DDoS Mitigation',
-      tests: ['test_security_headers', 'test_rate_limiter'],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-005',
-      title: 'Chronological Dual-Persistence Forward & Rollback Migrations',
-      story: 'US-005',
-      req: 'FR-004, ADR-001',
-      gxp: 'QMS Change Control Integrity',
-      tests: [
-        'migrations::tests::test_split_sql_statements_handles_comments_with_semicolons',
-        'migrations::tests::test_split_sql_statements_handles_strings_with_semicolons',
-        'migrations::tests::test_split_sql_statements_empty_or_only_comments',
-      ],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-006',
-      title: 'OpenAPI 3.1 Specification & Kubernetes Health Probes',
-      story: 'US-006',
-      req: 'NFR-003',
-      gxp: 'API Contract Traceability',
-      tests: ['test_health_check', 'test_openapi_spec'],
-      status: 'QUALIFIED',
-    },
-    {
-      id: 'OQ-007',
-      title: 'Svelte 5 Runes, Multi-Style Design System & Type Safety',
-      story: 'US-007',
-      req: 'FR-003, ADR-005',
-      gxp: 'Static Code Diagnostics & Zero-Defect UI',
-      tests: ['svelte-check (0 errors, 0 warnings)'],
-      status: svelteResults.passed ? 'QUALIFIED' : 'FAILED',
-    },
-  ];
+async function runE2ETests(sqlite) {
+  console.log('\n🌐 [7/7] Running Playwright E2E tests...');
+  const start = Date.now();
+  const args = ['scripts/test-with-postgres-tmpfs.mjs', '--e2e'];
+  if (sqlite) args.push('--sqlite');
+  const res = await spawnAsync('node', args);
+  const duration = ((Date.now() - start) / 1000).toFixed(2);
+  const output = res.stdout + res.stderr;
+  const passed = res.status === 0;
+  console.log(passed ? `   ✔ E2E tests passed in ${duration}s` : `   ❌ E2E tests failed in ${duration}s`);
+  return {
+    name: 'Playwright E2E Tests',
+    passed,
+    duration,
+    output,
+  };
+}
 
-  return oqs;
+// ==============================================================================
+// OQ Traceability Mapping (Single Source of Truth for --fast / --oq runs)
+// ==============================================================================
+const OQ_DEFINITIONS = [
+  {
+    id: 'OQ-001',
+    title: 'User Authentication & Multi-Tenant Provisioning (Argon2id)',
+    story: 'US-001',
+    req: 'FR-001, ADR-001',
+    gxp: 'ALCOA+ Attributable & Legible',
+    tests: ['workspaces_create_and_switch', 'session_lifecycle_and_revocation'],
+  },
+  {
+    id: 'OQ-002',
+    title: 'Multi-Tenant Isolation & Row-Level Security Scopes',
+    story: 'US-002',
+    req: 'FR-002, ADR-002',
+    gxp: 'ALCOA+ Segregation of Data',
+    tests: ['dbmr_discover_and_query_stay_tenant_scoped', 'own_tenant_and_viewer_scopes'],
+  },
+  {
+    id: 'OQ-003',
+    title: 'Optimistic Locking (ETag/Version) & Soft Deletion',
+    story: 'US-002',
+    req: 'FR-002, ADR-003',
+    gxp: 'ALCOA+ Enduring Audit Trail',
+    tests: ['dbmr_discover_and_query_stay_tenant_scoped'],
+  },
+  {
+    id: 'OQ-004',
+    title: 'OWASP Security Headers & Token Bucket Rate Limiting',
+    story: 'US-004',
+    req: 'NFR-001, NFR-002',
+    gxp: 'OWASP Hardening & DDoS Mitigation',
+    tests: ['health_headers_openapi', 'rate_limiters_do_not_share_counters'],
+  },
+  {
+    id: 'OQ-005',
+    title: 'Chronological Dual-Persistence Forward & Rollback Migrations',
+    story: 'US-005',
+    req: 'FR-004, ADR-001',
+    gxp: 'QMS Change Control Integrity',
+    tests: [
+      'db::migrations::tests::test_split_sql_statements_handles_comments_with_semicolons',
+      'db::migrations::tests::test_split_sql_statements_handles_strings_with_semicolons',
+      'db::migrations::tests::test_split_sql_statements_empty_or_only_comments',
+    ],
+  },
+  {
+    id: 'OQ-006',
+    title: 'OpenAPI 3.1 Specification & Kubernetes Health Probes',
+    story: 'US-006',
+    req: 'NFR-003',
+    gxp: 'API Contract Traceability',
+    tests: ['health_headers_openapi', 'openapi_snapshot'],
+  },
+  {
+    id: 'OQ-007',
+    title: 'Svelte 5 Runes, Multi-Style Design System & Type Safety',
+    story: 'US-007',
+    req: 'FR-003, ADR-005',
+    gxp: 'Static Code Diagnostics & Zero-Defect UI',
+    tests: ['svelte-check (0 errors, 0 warnings)'],
+    frontendOnly: true,
+  },
+];
+
+const OQ_BACKEND_TESTS = [...new Set(
+  OQ_DEFINITIONS.filter((oq) => !oq.frontendOnly).flatMap((oq) => oq.tests),
+)];
+
+function buildOQMatrix(backendResults, svelteResults) {
+  const backendMap = new Map(backendResults.testResults.map((t) => [t.name, t.passed]));
+  return OQ_DEFINITIONS.map((oq) => {
+    const passed = oq.frontendOnly
+      ? svelteResults.passed
+      : oq.tests.every((name) => backendMap.get(name) === true);
+    return {
+      ...oq,
+      status: passed ? 'QUALIFIED' : 'FAILED',
+    };
+  });
 }
 
 // ==============================================================================
@@ -699,7 +652,7 @@ function generateHTMLReport(data) {
         <div>${statusBadge}</div>
       </div>
       <p style="color: var(--text-muted); font-size: 0.95rem;">
-        Deterministic full verification suite: ephemeral PostgreSQL on tmpfs (in-memory RAM disk), Svelte 5 diagnostics, Clippy, Trivy security vulnerability scan, and GxP OQ compliance matrix.
+        Deterministic full verification suite: backend tests, Svelte 5 diagnostics, Clippy, Trivy security vulnerability scan, and GxP OQ compliance matrix.
       </p>
       <div class="meta-grid">
         <div class="meta-item"><strong>Generated:</strong> ${timestamp}</div>
@@ -714,7 +667,7 @@ function generateHTMLReport(data) {
       <div class="card ${backend.passed ? 'success' : 'danger'}">
         <div class="card-title">Backend Tests</div>
         <div class="card-val">${backend.testResults.length} / ${backend.testResults.length}</div>
-        <div class="card-sub">100% Passed (tmpfs Postgres)</div>
+        <div class="card-sub">${backend.storageType}</div>
       </div>
       <div class="card success">
         <div class="card-title">OQ Qualifications</div>
@@ -773,7 +726,7 @@ function generateHTMLReport(data) {
 
     <details open>
       <summary>
-        <span>⚡ 1. PostgreSQL on tmpfs Test Execution</span>
+        <span>⚡ 1. Backend Tests (${backend.storageType})</span>
         <span class="badge ${backend.passed ? 'pass' : 'fail'}">${backend.duration}s</span>
       </summary>
       <div class="details-content">
@@ -846,11 +799,30 @@ function generateHTMLReport(data) {
 // ==============================================================================
 // Main Pipeline Orchestrator
 // ==============================================================================
-async function main() {
+async function main(testEnv) {
   const globalStart = Date.now();
   console.log('==============================================================================');
-  console.log('🚀 SPRR Unified Verification Suite (Tests, Lint, Audit, Trivy & OQ Report)');
+  console.log(fastMode
+    ? '⚡ SPRR Fast Verification (Lint + OQ-Linked Tests Only)'
+    : '🚀 SPRR Full Verification Suite (Pre-Push Gate)');
   console.log('==============================================================================');
+
+  if (fastMode) {
+    const [{ clippy, backend }, svelte] = await Promise.all([
+      (async () => ({
+        clippy: await runClippy(),
+        backend: await runBackendTests(testEnv, OQ_BACKEND_TESTS),
+      }))(),
+      runSvelteCheck(false),
+    ]);
+    const totalDuration = ((Date.now() - globalStart) / 1000).toFixed(2);
+    const allPassed = clippy.passed && svelte.passed && backend.passed;
+    console.log('\n==============================================================================');
+    console.log(`⚡ Fast Lint + OQ Smoke Check ${allPassed ? 'PASSED' : 'FAILED'} in ${totalDuration}s`);
+    console.log('==============================================================================\n');
+    if (!allPassed) process.exitCode = 1;
+    return;
+  }
 
   fs.mkdirSync(docsDir, { recursive: true });
 
@@ -861,29 +833,36 @@ async function main() {
   const branch = getGitBranch();
   const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC';
 
-  // 1. Rust Clippy
-  const clippy = runClippy();
+  // Run independent tracks concurrently:
+  //   Track 1 (Rust/Cargo + E2E): Clippy -> Backend Tests -> Playwright E2E
+  //   Track 2 (Frontend):         svelte-check + Vitest (in parallel)
+  //   Track 3 (Security):         Secret Scan + Audits + Trivy (in parallel)
+  const rustTrack = (async () => {
+    const clippy = await runClippy();
+    const backend = await runBackendTests(testEnv);
+    const e2e = await runE2ETests(testEnv.DATABASE_TYPE === 'sqlite');
+    return { clippy, backend, e2e };
+  })();
 
-  // 2. Svelte Check
-  const svelte = runSvelteCheck();
+  const [
+    { clippy, backend, e2e },
+    svelte,
+    secrets,
+    audit,
+    trivy,
+  ] = await Promise.all([
+    rustTrack,
+    runSvelteCheck(true),
+    Promise.resolve(runSecretScan()),
+    runSecurityAudit(),
+    runTrivyScan(dockerActive),
+  ]);
 
-  // 3. Secret Scan
-  const secrets = runSecretScan();
-
-  // 4. Security Audit
-  const audit = runSecurityAudit();
-
-  // 5. Trivy Scan
-  const trivy = runTrivyScan(dockerActive);
-
-  // 6. Backend Tests on Postgres tmpfs
-  const backend = await runBackendTests(dockerActive);
-
-  // 7. OQ Matrix
+  // 8. OQ Matrix
   const oqMatrix = buildOQMatrix(backend, svelte);
 
   const totalDuration = ((Date.now() - globalStart) / 1000).toFixed(2);
-  const allPassed = clippy.passed && svelte.passed && secrets.passed && backend.passed;
+  const allPassed = clippy.passed && svelte.passed && secrets.passed && backend.passed && e2e.passed;
 
   // 8. Generate HTML Report
   const html = generateHTMLReport({
@@ -914,12 +893,18 @@ async function main() {
   console.log(`   ✔ Total Elapsed Time: ${totalDuration}s`);
   console.log('==============================================================================\n');
 
-  if (!allPassed) {
-    process.exit(1);
-  }
+  if (!allPassed) process.exitCode = 1;
 }
 
-main().catch((err) => {
+try {
+  const envPath = path.join(rootDir, '.env');
+  const config = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, 'utf8')) : {};
+  const database = (config.DATABASE_TYPE ?? 'postgres').toLowerCase();
+  if (database !== 'sqlite' && database !== 'postgres') {
+    throw new Error('Set DATABASE_TYPE in .env to sqlite or postgres.');
+  }
+  await withTestDatabase(database === 'sqlite', main);
+} catch (err) {
   console.error('Fatal execution error:', err);
-  process.exit(1);
-});
+  process.exitCode = 1;
+}

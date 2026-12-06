@@ -8,7 +8,7 @@ Rust, Axum 0.8, Tokio, and dbmr 0.0.5 power the backend. The Svelte 5 client use
 
 ## ADR-002 · Persistence, deployment, and recovery
 
-`DATABASE_TYPE` selects SQLite or PostgreSQL. SQLite with in-memory rate limiting serves local development. PostgreSQL and Redis support the container deployment, where Redis supplies distributed rate-limit counters via `CACHE_STORE`. Sessions are database records in both modes. Startup applies versioned migrations before constructing models. Matching up/down migrations, PostgreSQL backup and restore scripts, and environment validation support operations. [Configuration](../../backend/src/config.rs) · [Compose](../../docker-compose.yml) · [Migrations](../../backend/src/db/migrations.rs) · [Backup and restore](../../scripts/db-backup.mjs)
+`DATABASE_TYPE` defaults to PostgreSQL for local development with in-memory rate limiting. SQLite is available as a local option. PostgreSQL and Redis support the container deployment, where Redis supplies distributed rate-limit counters via `CACHE_STORE`. Sessions are database records in both modes. Startup applies versioned migrations before constructing models. Matching up/down migrations, PostgreSQL backup and restore scripts, and environment validation support operations. [Configuration](../../backend/src/config.rs) · [Compose](../../docker-compose.yml) · [Migrations](../../backend/src/db/migrations.rs) · [Backup and restore](../../scripts/db-backup.mjs)
 
 ## ADR-003 · Principal, tenant, and role scopes
 
