@@ -3,12 +3,6 @@
 use std::env;
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DatabaseKind {
-    Sqlite,
-    Postgres,
-}
-
 /// Backing store for shared counters (rate limits). Sessions live in the database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CacheKind {
@@ -21,7 +15,6 @@ pub const MIN_SECRET_LEN: usize = 32;
 
 #[derive(Clone)]
 pub struct Config {
-    pub database_kind: DatabaseKind,
     pub database_url: String,
     /// `true` when DATABASE_URL was set explicitly (production must not use the default).
     pub database_url_set: bool,
@@ -49,7 +42,6 @@ pub struct Config {
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
-            .field("database_kind", &self.database_kind)
             .field("cache_kind", &self.cache_kind)
             .field("port", &self.port)
             .field("host", &self.host)
@@ -85,19 +77,9 @@ impl Config {
         let mut errors = Vec::new();
 
         let is_development = var("NODE_ENV").as_deref() != Some("production");
-        let database_kind = match var("DATABASE_TYPE").unwrap_or_else(|| "postgres".into()).to_lowercase().as_str() {
-            "sqlite" => DatabaseKind::Sqlite,
-            "postgres" | "postgresql" => DatabaseKind::Postgres,
-            other => {
-                errors.push(format!("DATABASE_TYPE='{other}' is not one of sqlite|postgres"));
-                DatabaseKind::Sqlite
-            }
-        };
         let database_url_set = var("DATABASE_URL").is_some();
-        let database_url = var("DATABASE_URL").unwrap_or_else(|| match database_kind {
-            DatabaseKind::Postgres => "postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db".into(),
-            DatabaseKind::Sqlite => "sqlite://./app.db".into(),
-        });
+        let database_url = var("DATABASE_URL")
+            .unwrap_or_else(|| "postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db".into());
         // SESSION_STORE is the pre-v2 name of CACHE_STORE.
         let cache_kind = match var("CACHE_STORE").or_else(|| var("SESSION_STORE")).unwrap_or_else(|| "memory".into()).to_lowercase().as_str() {
             "redis" => CacheKind::Redis,
@@ -121,7 +103,6 @@ impl Config {
         };
         let secret = var("SESSION_SECRET");
         let config = Self {
-            database_kind,
             database_url,
             database_url_set,
             cache_kind,
@@ -173,16 +154,14 @@ impl Config {
             }
             _ => {}
         }
-        if self.database_kind == DatabaseKind::Postgres {
-            if !self.database_url_set {
-                e.push("DATABASE_URL must be set when DATABASE_TYPE=postgres in production".into());
-            }
-            if self.cache_kind == CacheKind::Memory {
-                e.push(
-                    "CACHE_STORE=memory with Postgres: rate limits would be per-replica. Set CACHE_STORE=redis and REDIS_URL"
-                        .into(),
-                );
-            }
+        if !self.database_url_set {
+            e.push("DATABASE_URL must be set in production".into());
+        }
+        if self.cache_kind == CacheKind::Memory {
+            e.push(
+                "CACHE_STORE=memory with Postgres: rate limits would be per-replica. Set CACHE_STORE=redis and REDIS_URL"
+                    .into(),
+            );
         }
         e
     }
@@ -194,7 +173,6 @@ mod tests {
 
     fn prod() -> Config {
         Config {
-            database_kind: DatabaseKind::Postgres,
             database_url: "postgres://x".into(),
             database_url_set: true,
             cache_kind: CacheKind::Redis,

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { E2E_PASSWORD } from './helpers';
 
 test('register, manage workspace, inspect team role, switch language, sign out', async ({ page }) => {
   const email = `e2e-${Date.now()}@example.com`;
@@ -7,7 +8,7 @@ test('register, manage workspace, inspect team role, switch language, sign out',
 
   await page.getByRole('button', { name: 'Create Account' }).click();
   await page.locator('#auth-email').fill(email);
-  await page.locator('#auth-password').fill('correct-horse-battery');
+  await page.locator('#auth-password').fill(E2E_PASSWORD);
   await page.locator('#auth-tenant-name').fill('E2E Co');
   await page.locator('button.submit-btn').click();
 

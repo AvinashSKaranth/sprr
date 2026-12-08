@@ -1,6 +1,6 @@
 ---
 name: ux-design
-description: SaaS UX/UI design principles and interaction rules for SPRR. Enforces single-outcome pages, tabs/separate pages/workflows instead of inline hide/show clutter, Material Symbols icons (no emojis), minimal required inputs, multi-step Stepper workflows to reduce cognitive load, and svelte-multistyle-ui token discipline. Use whenever designing, building, or reviewing any frontend page, form, modal, or navigation flow.
+description: SaaS UX/UI rules for SPRR screens - one outcome per page, tabs/separate pages/modals instead of inline hide/show forms, Material Symbols icons (no emojis), minimal required inputs, Stepper workflows, no raw IDs, `--t-*` tokens only. Use whenever designing, building, or reviewing any frontend page, form, modal, navigation flow or wireframe. For component props load svelte-multistyle-ui (Svelte app) or multistyle-ui (HTML wireframe).
 ---
 
 # SaaS UX & UI Design Principles (SPRR)
@@ -19,6 +19,9 @@ Design and build clean, professional, low-friction B2B SaaS interfaces on top of
     2. **A dedicated tab** (`<Tabs>`) when a workspace area has 2–3 distinct sub-tasks (e.g., *Members* / *Invites* / *Roles* on `/admin`).
     3. **A `<Modal>` or `<Drawer>`** for focused, short tasks (e.g., assigning roles to one user).
     4. **`<CrudView>` subpages** (`editPage` / `viewPage` snippets) for standard CRUD resources.
+- **Navigation & Shell Layout:**
+  - Platform configuration & operations (**Jobs**, **Audit Trail**, **API Keys**, **Team & Roles**, **Identity Providers**, **Health**, **Profile**) live in the tabbed `/settings` page, reachable from the topbar **Settings** link.
+  - The default sidebar only shows **Dashboard** and **Tenants** for **Superadmin**. **Tenant Admins** have no sidebar by default unless product modules add routes at `// gen:crud nav`.
 
 ---
 
@@ -68,21 +71,21 @@ Working memory is limited. Minimize **Hick's Law** decision fatigue and **form f
 
 ## 4. Visual Hierarchy & Design Token Discipline
 
-- **One Primary Action Per View:** Show at most one `variant="contained"` primary button per screen/card. Secondary actions use `variant="outlined"`; destructive actions require confirmation.
+- **One Primary Action Per View:** Show at most one primary button per screen/card: `<Button>` with the default `variant="filled"`. Secondary actions use `variant="outlined"` or `variant="text"`; destructive actions require confirmation. `variant="contained"` is not a valid value (no CSS matches it); do not copy it from older pages.
 - **Contextual Labels & Icon Placement:** Inside a scoped section, keep button labels concise (`Add` rather than repeating the section noun like `Add 2FA Device`) and place the `+` / `add` icon on the right (`Add <i class={iconClass}>add</i>`).
 - **No Duplicate Copy or Redundant CTAs:** Never repeat the same sentence, explanation, or action button in multiple places on the same view (e.g., if `Add` is already in the section header, do not duplicate it in the empty state).
 - **Never Show Internal IDs or GUIDs:** Never display raw database IDs, GUIDs, or random identifiers (such as `tenant_id`, `#123`, `job_id`, `audit_log_id`) in the UI; always display human-readable names or slugs.
 - **Use `svelte-multistyle-ui` Components & `--t-*` Tokens:**
-  - Use `CrudView`, `Tabs`, `Modal`, `Drawer`, `Stepper`, `Input`, `Select`, `Textarea`, `Checkbox`, `Button`, `Alert`, `Card`.
+  - Use `CrudView`, `Tabs`, `Modal`, `Drawer`, `Stepper`, `Input`, `Select`, `Textarea`, `Checkbox`, `Button`, `Alert`, `Card`. Props and the full component list are in the [svelte-multistyle-ui](../svelte-multistyle-ui/SKILL.md) skill; read the component's reference page before using it.
   - Never hardcode hex colors in page `<style>` blocks—use `--t-surface`, `--t-surface-bg`, `--t-card-surface`, `--t-text`, `--t-text-hint`, `--t-primary`, `--t-border`, `--t-success`, `--t-warning`, `--t-error`.
-  - Maintain calm contrast: light surfaces (`#f8fafc` / `#ffffff`) paired with muted dark-slate text (`#334155`), never harsh `#000000` on stark grey.
+  - Text uses `--t-text` (secondary text `--t-text-muted` / `--t-text-hint`) on `--t-surface`; never pure black on grey.
 - **Tables & Lists:**
   - Use `<CrudView>` (with search, `FilterBar`, sorting, pagination, and CSV export) for any list that grows over time (items, audit logs, workspaces, generated CRUD resources).
   - Show contextual/bulk actions only when relevant (e.g., when rows are selected or based on permissions).
 - **Selecting the Right Select Component (`Select` vs `QueryableSelect` vs `MultiSelect`):**
   - **Regular `<Select>`:** Use only for small, bounded, static/low-cardinality single-choice lists (<= 15–20 options, e.g. status, billing plan, visual style, theme, font).
-  - **Searchable / Queryable Single Select (`<QueryableSelect>`):** Use for any single-choice list that can grow large (> 15–20 items, e.g. workspace switcher with hundreds/thousands of workspaces). It **must** query a backend search/limit endpoint (`?q=...&limit=...`) rather than loading all rows into a native `<select>`.
-  - **Searchable / Queryable Multi-Select (`<MultiSelect searchable>` or `<QueryableSelect multiple>`):** Use when multiple selections are needed on medium-to-large lists; use `onQuery` when the dataset is unbounded/server-paginated.
+  - **Searchable / Queryable Single Select (`<QueryableSelect>`, the app component `import QueryableSelect from '$lib/components/QueryableSelect.svelte'`, not a library export; server search via its `onQuery` prop):** Use for any single-choice list that can grow large (> 15–20 items, e.g. workspace switcher with hundreds/thousands of workspaces). It **must** query a backend search/limit endpoint (`?q=...&limit=...`) rather than loading all rows into a native `<select>`.
+  - **Searchable Multi-Select:** `<MultiSelect searchable>` (library; filters the `options` already loaded) for medium lists; `<QueryableSelect multiple>` with `onQuery` when the dataset is unbounded/server-paginated.
 
 ---
 

@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::authz::{principal, Action, Level, Perm, Principal};
 use crate::db::Db;
-use crate::modules::audit::log_audit_event;
+use crate::modules::audit::record;
 use crate::modules::auth::{password::hash_password, tokens};
 use crate::modules::outbox;
 use crate::modules::auth::providers::AuthProvidersConfig;
@@ -295,19 +295,6 @@ async fn ensure_admin_remains(db: &Db, tenant_id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-async fn audit(st: &RbacState, p: &Principal, tenant: &str, action: &str, resource: &str, id: &str, details: Value) {
-    let _ = log_audit_event(
-        &st.audit,
-        tenant,
-        &p.user_id.to_string(),
-        action,
-        resource,
-        id,
-        Some(details),
-    )
-    .await;
-}
-
 // ---------------------------------------------------------------------------
 // Modules & roles
 // ---------------------------------------------------------------------------
@@ -450,7 +437,7 @@ async fn create_role(
     write_permissions(&txdb, role_id, &perms).await?;
     drop(txdb);
     tx.commit().await?;
-    audit(&st, &p, &tenant, "ROLE_CREATE", "roles", &role_id.to_string(), json!({ "name": name, "permissions": perms })).await;
+    record(&st.audit, &p, &tenant, "ROLE_CREATE", "roles", &role_id.to_string(), json!({ "name": name, "permissions": perms })).await;
     let role = fetch_roles(&st.db, &tenant, Some(role_id)).await?.pop();
     Ok((StatusCode::CREATED, Json(role)))
 }
@@ -498,7 +485,7 @@ async fn update_role(
     if let Some(perms) = body.permissions {
         apply_permissions(&st, &p, &tenant, &role, perms).await?;
     }
-    audit(&st, &p, &tenant, "ROLE_UPDATE", "roles", &role_id.to_string(), json!({ "name": body.name, "description": body.description })).await;
+    record(&st.audit, &p, &tenant, "ROLE_UPDATE", "roles", &role_id.to_string(), json!({ "name": body.name, "description": body.description })).await;
     Ok(Json(fetch_roles(&st.db, &tenant, Some(role_id)).await?.pop()))
 }
 
@@ -519,7 +506,7 @@ async fn apply_permissions(
     write_permissions(&txdb, role_id, &perms).await?;
     drop(txdb);
     tx.commit().await?;
-    audit(st, p, tenant, "ROLE_PERMISSIONS", "roles", &role_id.to_string(), json!({ "permissions": perms })).await;
+    record(&st.audit, p, tenant, "ROLE_PERMISSIONS", "roles", &role_id.to_string(), json!({ "permissions": perms })).await;
     Ok(())
 }
 
@@ -552,7 +539,7 @@ async fn delete_role(
     st.db
         .query("DELETE FROM roles WHERE role_id = ?", &[DbValue::from(role_id)])
         .await?;
-    audit(&st, &p, &tenant, "ROLE_DELETE", "roles", &role_id.to_string(), json!({ "name": get_str(&role, "name") })).await;
+    record(&st.audit, &p, &tenant, "ROLE_DELETE", "roles", &role_id.to_string(), json!({ "name": get_str(&role, "name") })).await;
     Ok(Json(json!({ "message": "Role deleted", "type": "success" })))
 }
 
@@ -634,7 +621,7 @@ async fn set_member_roles(
     ensure_admin_remains(&txdb, &tenant).await?;
     drop(txdb);
     tx.commit().await?;
-    audit(&st, &p, &tenant, "MEMBER_ROLES", "users", &user_id.to_string(), json!({ "role_ids": role_ids })).await;
+    record(&st.audit, &p, &tenant, "MEMBER_ROLES", "users", &user_id.to_string(), json!({ "role_ids": role_ids })).await;
     Ok(Json(json!({ "message": "Roles updated", "type": "success", "role_ids": role_ids })))
 }
 
@@ -653,7 +640,7 @@ async fn remove_member(
     ensure_admin_remains(&txdb, &tenant).await?;
     drop(txdb);
     tx.commit().await?;
-    audit(&st, &p, &tenant, "MEMBER_REMOVE", "users", &user_id.to_string(), json!({})).await;
+    record(&st.audit, &p, &tenant, "MEMBER_REMOVE", "users", &user_id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "Member removed", "type": "success" })))
 }
 
@@ -720,7 +707,7 @@ async fn create_member(
             reset_token = Some(raw);
         }
     }
-    audit(&st, &p, &tenant, "MEMBER_CREATE", "users", &user_id.to_string(), json!({ "email": email, "role_ids": role_ids })).await;
+    record(&st.audit, &p, &tenant, "MEMBER_CREATE", "users", &user_id.to_string(), json!({ "email": email, "role_ids": role_ids })).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "user_id": user_id, "email": email, "role_ids": role_ids, "reset_token": reset_token })),
@@ -810,7 +797,7 @@ async fn create_invite(
     let invite_id = rows.first().and_then(|r| get_i64(r, "invite_id"));
     let link = format!("{}/accept-invite?token={raw}", st.providers.public_base_url);
     outbox::queue(&st.db, Some(&tenant), &email, "invite", &[("inviter", &p.email), ("link", &link)]).await?;
-    audit(&st, &p, &tenant, "INVITE_MEMBER", "invites", &email, json!({ "role_ids": role_ids })).await;
+    record(&st.audit, &p, &tenant, "INVITE_MEMBER", "invites", &email, json!({ "role_ids": role_ids })).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -842,7 +829,7 @@ async fn revoke_invite(
     if rows.is_empty() {
         return Err(not_found("Pending invite not found."));
     }
-    audit(&st, &p, &tenant, "INVITE_REVOKE", "invites", &invite_id.to_string(), json!({})).await;
+    record(&st.audit, &p, &tenant, "INVITE_REVOKE", "invites", &invite_id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "Invite revoked", "type": "success" })))
 }
 

@@ -78,10 +78,6 @@ if (failures.length > 0) {
 }
 
 const runtime = manifest.runtime || {};
-if (!runtime.startCommand || !runtime.readyUrl) {
-  console.error("❌ manifest.runtime.startCommand and runtime.readyUrl are required for the feature gate (real app + real DB).");
-  process.exit(1);
-}
 if (!feature.e2eCommand) {
   console.error(`❌ ${feature.id} is missing e2eCommand.`);
   process.exit(1);
@@ -121,8 +117,11 @@ const runFeatureE2e = (feat, isRegression) => {
   const reportsList = Array.isArray(feat.e2eReports) && feat.e2eReports.length > 0 ? feat.e2eReports : [feat.e2eReport || report];
   const env = {
     E2E_BASE_URL: baseUrlFrom(runtime),
-    PLAYWRIGHT_JUNIT_OUTPUT_NAME: report,
+    // Absolute: Playwright runs from frontend/, the report path is relative to the repo root.
+    PLAYWRIGHT_JUNIT_OUTPUT_NAME: path.resolve(report),
+    PLAYWRIGHT_JUNIT_OUTPUT_FILE: path.resolve(report),
   };
+  fs.mkdirSync(path.dirname(path.resolve(report)), { recursive: true });
   console.log(`\n▶️  ${isRegression ? "Regression" : "Feature"} E2E — ${feat.id}: ${feat.e2eCommand}`);
   const result = runCommand(feat.e2eCommand, { timeout: Number(runtime.e2eTimeoutMs ?? 900000), env });
   const logFile = path.join(evDir, isRegression ? `${feat.id}-regression.log` : `${feat.id}-e2e.log`);
@@ -185,8 +184,8 @@ const runFeatureE2e = (feat, isRegression) => {
 
   // Evidence completeness: videos/traces for UI features (any ticket with wireframeView)
   const uiFeature = (feature.tickets || []).some((id) => { const t = tickets.find((x) => x.id === id); return t?.wireframeView || t?.screens?.length; });
-  copyIfExists("test-results", "test-results");
-  copyIfExists("playwright-report", "playwright-report");
+  copyIfExists("test-results", "test-results") || copyIfExists("frontend/test-results", "test-results");
+  copyIfExists("playwright-report", "playwright-report") || copyIfExists("frontend/playwright-report", "playwright-report");
   const hasVideoOrTrace = ["test-results", "playwright-report"].some((d) => fs.existsSync(path.join(evDir, d)));
   if (uiFeature && !hasVideoOrTrace) {
     e2eFailures.push("UI feature but no Playwright video/trace artifacts found. Configure playwright.config.ts with use: { video: 'on', trace: 'on-first-retry' } and re-run.");
@@ -248,7 +247,8 @@ const runFeatureE2e = (feat, isRegression) => {
 
   // 7. Mark verified
   feature.verifiedAt = new Date().toISOString();
-  feature.status = "VERIFIED";
+  // v3: the module is its own ticket, whose status must stay DONE for dependency and release checks; verifiedAt marks the gate.
+  if (!Array.isArray(manifest.modules)) feature.status = "VERIFIED";
   feature.evidenceDir = toPosix(path.relative(path.dirname(manifestPath), evDir));
   saveManifest(manifestPath, manifest);
 

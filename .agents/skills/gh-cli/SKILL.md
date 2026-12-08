@@ -18,7 +18,7 @@ gh repo view --json nameWithOwner,defaultBranchRef
 
 In SPRR, `plan` and `build` automatically check `gh` connectivity via:
 ```bash
-node .agents/skills/plan/scripts/check-ticketing.mjs
+node .agents/skills/plan/scripts/check-ticketing.mjs [.spec/<REQ-dir>]
 ```
 
 ---
@@ -31,7 +31,9 @@ gh issue list --state open --limit 30
 gh issue view <number> --json title,state,labels,assignees,body
 
 # Create / update / comment / close
-gh issue create --title "<title>" --body "<markdown>" --label "feature,FEAT-001"
+#   (plan tickets are created by .agents/skills/plan/scripts/sync-tickets.mjs; do not create them by hand)
+#   --label fails on a label that does not exist: run `gh label create <name> --force` first
+gh issue create --title "<title>" --body "<markdown>" --label "plan,P1"
 gh issue edit <number> --add-label "in-progress" --remove-label "blocked"
 gh issue comment <number> --body "Status update"
 gh issue close <number> --comment "Verified and merged"
@@ -45,7 +47,7 @@ gh label create "in-progress" --force
 ## 3. Pull Requests & Code Review
 
 ```bash
-# Create PR (or use build/scripts/raise-pr.mjs after verify-release.mjs & adversarial-review)
+# Create PR by hand. Inside the build skill, do not: it runs .agents/skills/build/scripts/raise-pr.mjs after verify-release.mjs
 gh pr create --title "feat: ..." --body-file pr_body.md --base main
 
 # Inspect PR, diff, and CI status

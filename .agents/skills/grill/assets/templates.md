@@ -13,6 +13,31 @@ All files live in the requirement folder. IDs are the contract with `/plan`, `/b
 | `SCR-01` | screens.md | Screen or view |
 | `US-001` | stories.md | Story |
 | `AC-001-G01` / `-B01` / `-D01` | stories.md | Acceptance criterion: allowed / disallowed / default behaviour |
+| `AC-001-R01` | stories.md | Regression criterion: existing behaviour that must not change |
+
+<!-- ===================================================================== -->
+## FILE: as-is.md
+
+```markdown
+# As-is — {{PROJECT}}
+
+Ask type: {{new product | new module | change}} · Inventory: `node .agents/skills/grill/scripts/inspect-workspace.mjs`
+
+## Platform reuse
+| Concept (glossary) | Table / module | Existing screen | Used by this requirement for |
+|---|---|---|---|
+| Workspace | `tenants` / tenants | /tenants | {{scope of every product record}} |
+| Member, Role | `memberships`, `roles` / rbac | /admin | {{product roles seeded as Roles}} |
+
+## Existing areas this requirement touches
+| Area | Current behaviour (fact) | Source | Planned change |
+|---|---|---|---|
+| {{Task status}} | {{todo → doing → done; members may move own tasks}} | `backend/src/modules/tasks/mod.rs`, REQ-002 US-007 | {{add blocked}} |
+
+## Conflicts found
+| Topic | Spec says | Code does | Resolution (round) |
+|---|---|---|---|
+```
 
 <!-- ===================================================================== -->
 ## FILE: research.md
@@ -23,7 +48,7 @@ All files live in the requirement folder. IDs are the contract with `/plan`, `/b
 Searches used: {{n}}/50 · Fetches used: {{n}}/500 · Tools: {{tinyfish | websearch | firecrawl}}
 
 ## Comparable products
-| Product | Positioning | Notable capabilities | Source |
+| Product (named here only; never in other artifacts or the wireframe) | Positioning | Notable capabilities | Source |
 |---|---|---|---|
 
 ## Modules
@@ -113,10 +138,17 @@ generated_by: grill
 |---|---|---|---|
 | `ASM-001` | {{…}} | round-04 Q2 default | {{…}} |
 
+## Impact (new module or change)
+- **Existing data:** {{backfill / default / null for existing rows}}
+- **API and screens:** {{additive | breaking (ADR-0xx)}}
+- **Roles:** {{existing Roles that gain or lose module permissions}}
+- **Audit and notifications:** {{new events}}
+- **Rollout:** {{migration order, flag, data fix Job}}
+
 ## Open questions
 | ID | Question | Blocks | Record |
 |---|---|---|---|
-| `OQ-001` | {{…}} | {{module}} | qms/OQs/OQ-001-….md |
+| `OQ-0nn` | {{…}} | {{module}} | qms/OQs/OQ-0nn-….md (number after the highest existing file in `qms/OQs/`) |
 
 ## Architecture decisions
 
@@ -142,10 +174,20 @@ Any choice made during the interviews that constrains the build (for example "or
 ```markdown
 # Domain model — {{PROJECT}}
 
+## Platform reuse
+Platform concepts are not redefined here (see `.spec/GLOSSARY.md`).
+
+| Concept | Table | How this product uses it |
+|---|---|---|
+| Workspace | `tenants` | every product entity carries `tenant_id` |
+| User | `users` | assignee, author (`*_user_id`) |
+| Audit record | `audit_logs` | activity feed on detail screens |
+
 ## Module: {{Name}}
 Purpose: {{…}} · Primary roles: {{…}}
 
 ### ENT-01 {{Entity}}
+Status: {{new | changed}} · Platform: {{none | extends `<table>` | reuses `<table>`}}
 Scope: {{tenant | workspace | project}} · Soft delete: {{yes/no}} · Versioned: {{yes/no}}
 
 | Field | Type | Required | Validation / default | Editable by |

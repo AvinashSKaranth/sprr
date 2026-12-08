@@ -14,11 +14,8 @@ function compose(args) {
   }
 }
 
-export async function withTestDatabase(sqlite, run) {
+export async function withTestDatabase(run) {
   const env = { ...process.env, CACHE_STORE: 'memory', NODE_ENV: 'development' };
-  if (sqlite) {
-    return await run({ ...env, DATABASE_TYPE: 'sqlite', DATABASE_URL: 'sqlite::memory:' });
-  }
 
   compose(['up', '--wait', '--wait-timeout', '60']);
   const name = `sprr_test_${randomUUID().replaceAll('-', '')}`;
@@ -27,7 +24,6 @@ export async function withTestDatabase(sqlite, run) {
   try {
     return await run({
       ...env,
-      DATABASE_TYPE: 'postgres',
       DATABASE_URL: `postgres://postgres:postgrespassword@127.0.0.1:5433/${name}`,
     });
   } finally {

@@ -1,6 +1,6 @@
 # Agent Guide: SPRR Full-Stack Webapp Template
 
-Welcome to **SPRR** (**S**velte 5 + **P**ostgres/SQLite + **R**ust dbmr + **R**edis/Memory Store). This repository is engineered **Agent-First**: every directory, skill, model, and workflow is designed for autonomous AI agents and human collaborators to navigate, build, and extend with zero friction.
+Welcome to **SPRR** (**S**velte 5 + **P**ostgres + **R**ust dbmr + **R**edis/Memory Store). This repository is engineered **Agent-First**: every directory, skill, model, and workflow is designed for autonomous AI agents and human collaborators to navigate, build, and extend with zero friction.
 
 ---
 
@@ -10,8 +10,8 @@ Welcome to **SPRR** (**S**velte 5 + **P**ostgres/SQLite + **R**ust dbmr + **R**e
 |---|---|---|---|
 | **Backend** | Rust + Axum 0.8 | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio, Tower |
 | **Frontend** | Svelte 5 (Vite) | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
-| **Database** | PostgreSQL | SQLite | `PostgresAdapter` / `SqliteAdapter` |
-| **Session** | Redis | In-Memory Store | `RedisSessionStore` / `MemorySessionStore` |
+| **Database** | PostgreSQL | PostgreSQL (Docker) | `PostgresAdapter` |
+| **Session / cache** | Redis | In-Memory Store | `CACHE_STORE=redis` / `CACHE_STORE=memory` |
 
 ---
 
@@ -29,7 +29,7 @@ Specialized personas configured with YAML frontmatter supporting **Execution Sym
 On-demand procedural workflows and reference manuals progressively disclosed to agents:
 
 - [`dbmr`](.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
-- [`svelte-multistyle-ui`](.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 13 visual styles, 10 color themes, component props, and YAML generator CLI.
+- [`svelte-multistyle-ui`](.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 12 visual styles, 10 color themes, component props, and YAML generator CLI.
 - [`ux-design`](.agents/skills/ux-design/SKILL.md): SaaS UX/UI principles — single-outcome pages, Material Symbols icons (no emojis), minimal required inputs, and multi-step `<Stepper>` workflows.
 - [`grill`](.agents/skills/grill/SKILL.md): Web-researched, module-by-module discovery producing research, BRD, domain model, screen inventory, stories, and a fully traceable wireframe.
 - [`plan`](.agents/skills/plan/SKILL.md): Turns a requirement into 3–8 sealed module-sized tickets (MOD-xxx), each a full vertical module.
@@ -59,8 +59,8 @@ sprr/
 │   │   ├── config.rs              # Env parsing + startup validation (fails fast in production)
 │   │   ├── authz.rs               # DB-backed sessions, API keys, CSRF & RBAC Guard/Scope
 │   │   ├── openapi.rs             # Hand-written OpenAPI paths/schemas merged with dbmr
-│   │   ├── db/                    # DB adapters (SQLite & Postgres) & DDL migrations
-│   │   └── modules/               # Feature modules (auth/mfa/passkey/idp, rbac, tenants, items, jobs, outbox, files, audit, api_keys, health)
+│   │   ├── db/                    # Postgres DB adapter & DDL migrations
+│   │   └── modules/               # Feature modules (auth/mfa/passkey/idp, rbac, tenants, jobs, outbox, files, audit, api_keys, health; product modules are added by `gen-crud`)
 │   └── tests/                     # Integration tests (tower::ServiceExt::oneshot)
 ├── frontend/
 │   ├── package.json               # Svelte 5, svelte-multistyle-ui, vite, qrcode
@@ -68,16 +68,12 @@ sprr/
 │   │   ├── main.ts                # App entry
 │   │   ├── App.svelte             # Root shell mounting <Router />
 │   │   ├── routes/                # Client-Side File-Based Routing (SvelteKit convention)
-│   │   │   ├── +layout.svelte     # Root shell layout, sidebar, auth gate
+│   │   │   ├── +layout.svelte     # Root shell layout, topbar Settings link, Superadmin sidebar, auth gate
 │   │   │   ├── +page.svelte       # Public landing page / authenticated dashboard (/)
+│   │   │   ├── settings/+page.svelte # Tabbed Settings (Jobs, Audit Trail, API Keys, Team & Roles, Identity Providers, Health, Profile)
 │   │   │   ├── login/+page.svelte # Password login, registration, MFA (TOTP / Passkey), SSO (/login)
-│   │   │   ├── items/+page.svelte # Scoped items CRUD via CrudView (/items)
-│   │   │   ├── jobs/+page.svelte  # Durable async jobs queue & cron schedules (/jobs)
-│   │   │   ├── audit/+page.svelte # GxP / ALCOA+ Audit Trail via CrudView (/audit)
 │   │   │   ├── tenants/+page.svelte # Workspaces CrudView: switch, billing, lock/archive (/tenants)
-│   │   │   ├── api-keys/+page.svelte # Role-bound API keys (/api-keys)
-│   │   │   ├── admin/             # Tabbed Members, Invites, Roles (/admin), Role Editor (/admin/roles/[id]), Superadmin SSO (/admin/providers)
-│   │   │   ├── profile/+page.svelte # Password, QR 2FA, Passkey MFA & active sessions (/profile)
+│   │   │   ├── admin/roles/[id]/  # Role permissions editor (/admin/roles/[id])
 │   │   │   └── +error.svelte      # 404 Not Found error view
 │   │   └── lib/                   # Typed OpenAPI client (api/), passkey.ts, session, i18n, router + guards
 ├── docker-compose.yml             # Full stack (Postgres + Redis + App)
@@ -124,12 +120,11 @@ node scripts/db-backup.mjs backup
 # Run backend with PostgreSQL and the in-memory cache (configure .env from the repo root)
 cd backend && cargo run
 
-# Run tests using tmpfs PostgreSQL, or select in-memory SQLite explicitly
+# Run tests using tmpfs PostgreSQL
 node scripts/test-with-postgres-tmpfs.mjs
-node scripts/test-with-postgres-tmpfs.mjs --sqlite
 
 # Run with PostgreSQL and Redis
-DATABASE_TYPE=postgres DATABASE_URL=postgres://postgres:postgres@localhost:5432/app CACHE_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/app CACHE_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
 ```
 
 ### Frontend (Svelte 5)
@@ -148,7 +143,7 @@ After adding or changing a backend route: describe it in `backend/src/openapi.rs
 
 ## 5. Database Migrations Workflow
 
-The database schema is managed through file-based chronological migrations supporting dual persistence (PostgreSQL for production & SQLite for zero-dependency local dev).
+The database schema is managed through file-based chronological PostgreSQL migrations.
 
 ### Directory & File Structure
 ```
@@ -168,9 +163,9 @@ migrations/
 The migration engine automatically creates and maintains a `_migrations` tracking table:
 ```sql
 CREATE TABLE IF NOT EXISTS _migrations (
-    id SERIAL PRIMARY KEY, -- or INTEGER PRIMARY KEY AUTOINCREMENT in SQLite
+    id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW() -- or TEXT / datetime in SQLite
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
 Every applied migration file name (e.g. `20261121000000_create_initial_schema.sql`) is recorded upon successful execution.
@@ -191,25 +186,19 @@ This automatically scaffolds:
   - `cargo run --manifest-path backend/Cargo.toml --bin migrate -- status` inspects migration history and displays `[APPLIED]` vs `[PENDING]`.
   - `cargo run --manifest-path backend/Cargo.toml --bin migrate -- down` rolls back the most recent applied migration.
 
-### Multi-Database Dialect Compatibility
+### PostgreSQL DDL Conventions
 Always author forward migrations in standard PostgreSQL DDL:
 - Use `SERIAL PRIMARY KEY` or `BIGSERIAL PRIMARY KEY`.
 - Use `TIMESTAMPTZ` for timestamps with timezone.
 - Use `JSONB` for JSON payloads.
 - Use `NOW()` for default current timestamps.
 
-The migration runner ([`backend/src/db/migrations.rs`](backend/src/db/migrations.rs)) automatically translates these statements when running against SQLite:
-- `SERIAL PRIMARY KEY` / `BIGSERIAL PRIMARY KEY` -> `INTEGER PRIMARY KEY AUTOINCREMENT`
-- `TIMESTAMPTZ` -> `TEXT`
-- `JSONB` -> `TEXT`
-- `NOW()` -> `datetime('now', 'utc')`
-
 ---
 
 ## 6. Rules Agents Must Never Violate
 1. **Tables must exist before models**: `dbmr` never issues DDL. Migrations in `migrations/up/` must run on startup before `Model::builder` is called.
 2. **Always create matching up and down migrations**: Use `node scripts/migration-add.mjs <name>` so schema changes are fully reversible.
-3. **Never wrap `db` in `Arc::new`**: `SqliteAdapter::connect` and `PostgresAdapter::connect` return `Arc<Self>`.
+3. **Never wrap `db` in `Arc::new`**: `PostgresAdapter::connect` returns `Arc<Self>`.
 4. **Always use row-level scopes for tenant resources**: Never manually filter tenant IDs in handlers; use `req.extensions_mut().insert(Scope::new([("tenant_id", json!(t))]))`.
 5. **Optimistic Locking**: When updating versioned models, pass the version in the body or via `If-Match` header. Re-fetch on `409 Conflict`.
 6. **New resources go through `node scripts/gen-crud.mjs`** (or copy its output): every tenant table needs a `modules` row, role permissions, and the RBAC `Guard`. Don't delete the `gen:crud` marker comments.
@@ -255,7 +244,7 @@ Each job row stores a JSON `step_state` column (initialized to `{}` on enqueue),
 
 | Mode | Command | When to Run | What Runs |
 |---|---|---|---|
-| **Fast (Lint + OQ)** | `pnpm run test -- --fast` | Between tickets & automatically in `pnpm run build` | `cargo clippy`, `svelte-check`, and **only** backend tests linked in `OQ_DEFINITIONS` (against `tmpfs` Postgres or in-memory SQLite). Skips coverage/regression tests, Vitest, Playwright E2E, audits, and Trivy. |
+| **Fast (Lint + OQ)** | `pnpm run test -- --fast` | Between tickets & automatically in `pnpm run build` | `cargo clippy`, `svelte-check`, and **only** backend tests linked in `OQ_DEFINITIONS` (against `tmpfs` Postgres). Skips coverage/regression tests, Vitest, Playwright E2E, audits, and Trivy. |
 | **Full (Pre-Push)** | `pnpm run test` | Before pushing (enforced by `.githooks/pre-push`) & in CI | `cargo clippy`, `svelte-check` + Vitest, secret scan, `cargo audit` + `pnpm audit`, Trivy, **all** backend unit & integration tests (OQ + coverage + regression), Playwright E2E, and generates `docs/report.html`. |
 
 - **Build cycle (`pnpm run build`):** Runs `pnpm run test -- --fast` (lint + OQ smoke check of landed tickets) before building and pushing Docker images.

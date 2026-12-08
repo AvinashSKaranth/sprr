@@ -5,7 +5,17 @@ description: Explore indexed code using a tree-sitter knowledge graph. Use for c
 
 # codegraph
 
-Local code graph exposed as 8 MCP tools. Accelerates exploration with O(1) SQLite lookups and FTS5 search — slashing the grep + Read loops needed to *orient* in a codebase.
+Local code graph exposed as MCP tools (`codegraph_explore`, `codegraph_callers`, ...) and an identical CLI. Accelerates exploration with O(1) SQLite lookups and FTS5 search — slashing the grep + Read loops needed to *orient* in a codebase.
+
+No MCP server in your harness? Use the CLI from the repo root; it prints the same output:
+
+```bash
+codegraph status                      # is there an index? (no .codegraph/ -> ask the user before `codegraph init`)
+codegraph explore "<question or symbol names>"
+codegraph callers <symbol>            # also: callees, node, query
+codegraph impact <symbol> --depth 1
+codegraph sync                        # after edits, before querying again
+```
 
 It does **not** replace grep. Codegraph is a tree-sitter *approximation* of the call graph, not a compiler-grade one: it is fast and low-token but **unsound** (it has false negatives). Treat it as the accelerator for orientation and traversal, and keep grep as the source of truth for completeness. See **Soundness & limits** below — this distinction is load-bearing, not a footnote.
 
@@ -52,13 +62,14 @@ The three failure modes (measured on a ~580-file Rust+TS repo):
 ## Prerequisites
 
 - Node 18+ on PATH
-- Project has `.codegraph/` (run `codegraph init` if not)
+- `codegraph --version` works (else see `references/install.md`)
+- Project has `.codegraph/` (if not, fall back to grep; run `codegraph init` only when the user agrees — indexing is their decision)
 - For cloud sessions: cold-start cost verified via `references/spike.md` for the target repo
 
 ## Files
 
 - `references/install.md` — installation for local / Claude Code Cloud / devcontainer
-- `references/usage.md` — which of the 8 MCP tools to use when, with main-session vs subagent rules
+- `references/usage.md` — which MCP tool to use when, with main-session vs subagent rules
 - `references/spike.md` — cold-start measurement protocol; run once per new target repo before relying on codegraph in cloud sessions
 
 Read [integration targets](references/integration-targets.md) when assessing measured cold-start costs for known repositories.

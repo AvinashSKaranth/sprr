@@ -15,14 +15,16 @@ node .agents/skills/doctor/scripts/doctor.mjs --need <grill|plan|build|all> [--h
 - Pass `--has-websearch` when your harness has a native web search tool (Claude `WebSearch`, opencode `websearch`, Codex web search). A script cannot detect that tool itself.
 - Exit `1` means a **required** capability is missing. Stop and show the user the printed install hint.
 - `WARN` rows are recommended or optional. Continue in reduced mode and tell the user what is degraded.
-- The script never installs anything.
+- `--need` defaults to `all`. `pnpm run doctor -- --need build` is the same command.
+- The script never installs anything. Do not install a missing tool yourself; show the hint and let the user decide.
 
 | Capability | Required for | Notes |
 |---|---|---|
 | node, git | all | |
-| research | grill | At least one of: harness web search, `tinyfish` CLI (recommended), `firecrawl` CLI |
+| research | grill | At least one of: harness web search, `tinyfish` CLI (recommended, npm `@tiny-fish/cli`), `firecrawl` CLI (npm `firecrawl-cli`) |
 | playwright | grill, build | `frontend/node_modules/@playwright/test` or PATH, plus Chromium installed |
 | cargo, pnpm/npm | build | |
-| docker, gh | optional | Postgres/Redis mode; GitHub ticket sync and PRs |
+| docker | optional (build) | Postgres/Redis mode and the default test database; without it use `--sqlite` |
+| gh | optional (plan, build) | GitHub ticket sync and PRs |
 | rtk, codegraph, ctx7, locked skills | recommended | Token savings, code navigation, library docs |
 | MCP config | info | Lists configured servers by name; does not test connectivity. Prefer CLIs: they behave the same in every harness |

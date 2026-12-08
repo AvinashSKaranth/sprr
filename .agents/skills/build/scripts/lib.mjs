@@ -63,14 +63,14 @@ export const normalizeAC = (ac) =>
 export const acId = (ac) => {
   const norm = normalizeAC(ac);
   if (norm.id) return norm.id;
-  const match = norm.text.match(/\b((?:AC|TAC)-\d{3,}-[GBD]?\d{2,})\b/);
+  const match = norm.text.match(/\b((?:AC|TAC)-\d{3,}-[GBDR]?\d{2,})\b/);
   return match ? match[1] : null;
 };
 
 export const acText = (ac) => {
   const norm = normalizeAC(ac);
   // strip leading AC id if present in text
-  return norm.text.replace(/^\s*\[?(AC|TAC)-\d{3,}-[GBD]?\d{2,}\]?\s*[:.-]?\s*/, "").trim();
+  return norm.text.replace(/^\s*\[?(AC|TAC)-\d{3,}-[GBDR]?\d{2,}\]?\s*[:.-]?\s*/, "").trim();
 };
 
 // ---------------------------------------------------------------------------
@@ -202,7 +202,8 @@ const globToRegExp = (glob) =>
 export const ticketFiles = (t) => {
   const explicit = [...(t.filesToCreate || []), ...(t.filesToModify || []), ...(t.filesToDelete || [])].map(toPosix);
   if (!t.scope?.length) return explicit;
-  const patterns = t.scope.map(globToRegExp);
+  // Shared helper homes are open to every module, so reusing code is easier than copying it.
+  const patterns = [...t.scope, "backend/src/util.rs", "frontend/src/lib/**"].map(globToRegExp);
   const listed = (git("ls-files -co --exclude-standard") || "").split("\n").filter(Boolean);
   return [...new Set([...explicit, ...listed.filter((f) => patterns.some((re) => re.test(f)))])];
 };
@@ -357,6 +358,7 @@ export const acStatus = (tests, id) => {
 // ---------------------------------------------------------------------------
 export const baseUrlFrom = (runtime) => {
   if (runtime?.appUrl) return runtime.appUrl;
+  if (!runtime?.readyUrl) return "";
   try { return new URL(runtime.readyUrl).origin; } catch { return runtime?.readyUrl; }
 };
 
@@ -389,6 +391,8 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Fails if something is already responding on readyUrl (stale server) or the app never becomes ready.
  */
 export const withApp = async (runtime, fn) => {
+  // No startCommand: the E2E command boots the app itself (SPRR: Playwright's webServer starts backend + Vite on an isolated test DB).
+  if (!runtime?.startCommand) return await fn({ appLog: () => "", appLogPath: null, appendLog: () => {} });
   if (!runtime?.readyUrl) throw new Error("runtime.readyUrl is required.");
   if (await httpProbe(runtime.readyUrl)) {
     throw new Error(`Something is already responding at ${runtime.readyUrl}. Stop the stale server first (the gate refuses to test a stale process).`);

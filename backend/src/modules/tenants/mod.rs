@@ -97,8 +97,7 @@ async fn list_mine(
         return Err(forbidden("Listing workspace memberships requires a user session."));
     }
     let search = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let limit = query.limit.unwrap_or(50).clamp(1, 500);
-    let offset = query.offset.unwrap_or(0).max(0);
+    let (limit, offset) = crate::util::page_window(query.limit, query.offset);
 
     let (count_sql, count_params): (&str, Vec<DbValue>) = if let Some(q) = search {
         let pattern = format!("%{}%", q.to_lowercase());

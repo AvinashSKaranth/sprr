@@ -1,16 +1,16 @@
-//! End-to-end API tests through the real router (`build_app`), on in-memory SQLite by
-//! default or Postgres with `DATABASE_TYPE=postgres DATABASE_URL=...`.
+//! End-to-end API tests through the real router (`build_app`), on Postgres
+//! (`DATABASE_URL=...`). Use `node scripts/test-with-postgres-tmpfs.mjs`.
 use axum::{
     body::Body,
     http::{header, HeaderMap, Method, Request, StatusCode},
     Router,
 };
-use dbmr::adapters::{PostgresAdapter, SqliteAdapter};
+use dbmr::adapters::PostgresAdapter;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sprr_backend::{
     build_app,
-    config::{CacheKind, Config, DatabaseKind},
+    config::{CacheKind, Config},
     db::{migrations, Db},
     modules::{
         auth::providers::AuthProvidersConfig,
@@ -37,10 +37,6 @@ fn registry() -> JobRegistry {
     })
 }
 
-fn is_pg() -> bool {
-    std::env::var("DATABASE_TYPE").as_deref() == Ok("postgres")
-}
-
 fn uniq(prefix: &str) -> String {
     format!("{prefix}-{}@example.com", &uuid::Uuid::new_v4().simple().to_string()[..10])
 }
@@ -62,22 +58,15 @@ impl Default for Opts {
 }
 
 async fn test_db() -> Db {
-    if is_pg() {
-        let url = std::env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://postgres:postgrespassword@localhost:5433/sprr_test".into());
-        let a = PostgresAdapter::connect(&url).await.expect("postgres");
-        migrations::run_postgres_migrations(a.as_ref()).await.expect("migrations");
-        Db::new(a, true)
-    } else {
-        let a = SqliteAdapter::connect("sqlite::memory:").await.expect("sqlite");
-        migrations::run_sqlite_migrations(a.as_ref()).await.expect("migrations");
-        Db::new(a, false)
-    }
+    let url = std::env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://postgres:postgrespassword@localhost:5433/sprr_test".into());
+    let a = PostgresAdapter::connect(&url).await.expect("postgres");
+    migrations::run_migrations(a.as_ref()).await.expect("migrations");
+    Db::new(a)
 }
 
 async fn setup(o: Opts) -> T {
     let config = Config {
-        database_kind: if is_pg() { DatabaseKind::Postgres } else { DatabaseKind::Sqlite },
         database_url: String::new(),
         database_url_set: true,
         cache_kind: CacheKind::Memory,

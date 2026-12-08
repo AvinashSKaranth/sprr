@@ -21,9 +21,21 @@ scope with `Context::new().with_scope(..)`, or `Context::system()` to see everyt
 
 Library only. **No migrations, no CLI. The app creates its tables.**
 
+## In SPRR (read this first)
+
+SPRR already owns the parts dbmr leaves to the app. Do not rebuild them:
+
+- **New tenant resource:** `node scripts/gen-crud.mjs <table> <field:type[!]>...` writes the migration pair, model, router, RBAC module row, OpenAPI entry and page. Then `node scripts/gen-api.mjs`.
+- **DDL:** `node scripts/migration-add.mjs <name>`, then edit `migrations/up/` and `migrations/down/` (PostgreSQL DDL; the runner translates for SQLite). Never write DDL in Rust.
+- **Auth + scope:** already in `backend/src/authz.rs`. Layer a router with `from_fn_with_state(Guard::new(db, "<module>", Some("created_by")), authorize)`; `authorize` checks the role permission and inserts the `tenant_id` `Scope` (`principal_middleware` has already inserted `CurrentUser`). Do not write another auth middleware.
+- **Copy from:** `backend/src/modules/files/mod.rs` or `jobs/mod.rs` (model + `create_model_router_with` + `Guard`).
+- **Tests:** `backend/tests/integration_tests.rs`; run `pnpm run test -- --fast`.
+
+The generic workflow below applies only where SPRR has no helper.
+
 ## Workflow for a new resource
 
-1. Write the DDL yourself (see `references/adapters.md` for per-database column types).
+1. Write the DDL yourself, in SPRR as a migration pair (see `references/adapters.md` for per-database column types).
 2. Build the model; declare every column with a type rule. Add `.require_scope(["tenant_id"])`
    when rows must never be read without a scope.
 3. Mount `create_model_router(model)` with `Router::nest`.
@@ -32,9 +44,9 @@ Library only. **No migrations, no CLI. The app creates its tables.**
 
 ## Scoped resource
 
-Start from the compiled [quickstart](../../crates/dbmr/examples/quickstart.rs). It
+Start from the compiled quickstart, `examples/quickstart.rs` in the [dbmr repo](https://github.com/AvinashSKaranth/db-model-router-rs) (also in the local Cargo registry: `~/.cargo/registry/src/*/dbmr-0.0.5/examples/`). It
 includes SQLite DDL, a tenant index, a scope check, and a test with two identities.
-Run `cargo run -p dbmr --example quickstart` in the dbmr checkout.
+It runs only inside a dbmr checkout (`cargo run -p dbmr --example quickstart`), not in this repo.
 
 Use the authenticated principal from your existing session or token verifier.
 Resolve tenant membership on the server and pass it to the scope layer:
@@ -65,7 +77,7 @@ Mount with `create_model_router_with`. Start with `RouterOptions::read_only()`,
 set `export: false` for JSON-only endpoints, and enable only the requested writes.
 Run the authentication layer before the scope layer.
 
-Cargo: `dbmr = "0.0.1"` (or `dbmr = { version = "0.0.1", features = ["postgres"] }`, default `sqlite`), `axum = "0.8"`,
+Cargo (already in `backend/Cargo.toml`): `dbmr = { version = "0.0.5", features = ["postgres", "sqlite"] }` (default feature is `sqlite`), `axum = "0.8"`,
 `tokio = { version = "1", features = ["full"] }`, `serde_json = "1"`.
 
 ## Endpoint Routing: Individual vs Bulk Routes
@@ -99,7 +111,7 @@ Cargo: `dbmr = "0.0.1"` (or `dbmr = { version = "0.0.1", features = ["postgres"]
 | 8 | `.require_scope(["tenant_id"])` fails closed: a call without that scope column (or with `null`) is 401 `Missing scope: tenant_id`, except under `Context::system()`. Without it, no `Scope` = every row. |
 | 9 | Under a scope, rows outside it look missing: by id 404 (`None` in code), updates 404, deletes count 0. Inserts get scalar scope values written in; with a list scope the row must name one value (422 `The <col> is outside the scope.`). |
 | 10 | Transactions: all SQL adapters. MongoDB/Redis/DynamoDB: `Active database adapter does not support transactions.` Bind each model with `model.with_tx(&tx)`. |
-| 11 | Soft-delete column must exist with default 0/false. Clients cannot set it; reads hide flagged rows. Schema key is `softDelete`. |
+| 11 | Soft delete: builder `.safe_delete("is_deleted")`. The column must exist with default 0/false. Clients cannot set it; reads hide flagged rows. Schema-file key is `softDelete`. |
 | 12 | `remove(json!({}))` is refused (400) unless `.allow_destructive(true)`. A scope never makes an empty delete legal. |
 | 13 | `encrypted` columns need `.encryption(EncryptionConfig::new("env:KEY_VAR", 1, None)?)`, else `build()` fails. Key refs: `env:VAR` (SHA-256 of its value) or `raw:<base64 32 bytes>`; a bare string is an error. |
 | 14 | Secrets (password hash): `.hidden(["password_hash"])`. Never returned; HTTP strips them from writes and HTTP filters/sorts on them → 422. Use `model.with_hidden()` server-side. |
@@ -112,7 +124,7 @@ Cargo: `dbmr = "0.0.1"` (or `dbmr = { version = "0.0.1", features = ["postgres"]
 | 21 | Oracle: unquoted (upper-case) identifiers. Kafka: feature `kafka`, use `dbmr::kafka`. |
 | 22 | Declare every column with a type rule: values then read the same on every database (`"9"` → 9, booleans `true`/`false`, unset → `null`, keys in declared order). Declared `.unique([...])` keys are checked on insert everywhere: 409 `Duplicate value for unique key (..).` Upsert on a unique key also needs the DB `UNIQUE` constraint. |
 | 23 | Auth middleware: read headers via `let h = req.headers();`. A closure capturing `&req` across `.await` makes the future `!Send` and `from_fn` fails with a long `Service<Request>` error. |
-| 24 | Column discovery & autocomplete use custom HTTP method `DISCOVER /resources` (never on item routes `/{id}` or `/{col}` -> 405). Cardinality $\le 50 \to$ `mode: "fixed"` enum, $> 50 \to$ `mode: "searchable"` (requires $\ge 3$ search chars). Pre-warmed & cached in-memory on start ($\le 100$ columns). Hidden columns $\to$ 422. `OPTIONS` returns allowed methods + `Allow` header. |
+| 24 | Column discovery & autocomplete use custom HTTP method `DISCOVER /resources` (never on item routes `/{id}` or `/{col}` -> 405). Up to 50 distinct values: `mode: "fixed"` enum; more than 50: `mode: "searchable"` (needs at least 3 search chars). Pre-warmed and cached in memory on start (up to 100 columns). Hidden columns: 422. Proxies that reject custom methods: `POST` + header `X-HTTP-Method-Override: DISCOVER`. `OPTIONS` returns allowed methods + `Allow` header. |
 
 ## References (read the one you need)
 
@@ -130,6 +142,7 @@ Cargo: `dbmr = "0.0.1"` (or `dbmr = { version = "0.0.1", features = ["postgres"]
 - `references/recipes.md`: short task recipes (password column, locking client flow,
   read-only resources, includes, jobs, audit columns, Kafka, schema-driven app).
 
+Paths below are inside the dbmr crate (`~/.cargo/registry/src/*/dbmr-0.0.5/`, without the `crates/dbmr/` prefix), not this repo.
 Ground truth when this skill and the code disagree: `crates/dbmr/examples/tour.rs` (every
 feature, run with `cargo run -p dbmr --example tour`), `crates/dbmr/tests/scope_tests.rs`,
 `crates/dbmr/tests/route_tests.rs`, `crates/dbmr/tests/router_features_tests.rs`

@@ -4,22 +4,432 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{PROJECT_NAME}} wireframe</title>
-  <link rel="stylesheet" href="https://avinashskaranth.github.io/multistyle-ui/multistyle.min.css">
-  <script defer src="https://avinashskaranth.github.io/multistyle-ui/multistyle.min.js"></script>
-  <script defer src="https://avinashskaranth.github.io/multistyle-ui/vendor/alpine.min.js"></script>
+  <!--
+    SPRR wireframe shell. Tested: app shell, hash router, in-memory store, permissions, lifecycle
+    transitions, inbox, audit log, failure simulation, demo drawer (FAB) and flow player.
+    Keep the ENGINE section as is. Replace everything marked EXAMPLE with the requirement's
+    modules (see .agents/skills/grill/assets/wireframe-guide.md).
+  -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/AvinashSKaranth/multistyle-ui@HEAD/dist/multistyle.min.css">
+  <script defer src="https://cdn.jsdelivr.net/gh/AvinashSKaranth/multistyle-ui@HEAD/dist/multistyle.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
   <style>
     [x-cloak] { display: none !important; }
+    /* App shell. MultiStyle lays out <nav> as a row and .grid as a card grid: both are overridden/avoided here. */
+    .wf-app { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+    .wf-app.wf-no-side { grid-template-columns: minmax(0, 1fr); }
+    .wf-side { border-right: 1px solid var(--ms-c-border, #ddd); padding: 1rem .75rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+    .wf-side nav, .wf-drawer-nav nav { flex-direction: column; align-items: stretch; gap: .125rem; margin: 0; }
+    .wf-brand { font-weight: 700; font-size: 1.1rem; padding: 0 .5rem .75rem; display: flex; justify-content: space-between; align-items: center; }
+    .wf-group { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; opacity: .65; padding: .75rem .5rem .25rem; }
+    .wf-link { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; padding: .45rem .6rem; border-radius: .5rem; background: transparent; color: inherit; border: 0; box-shadow: none; font-weight: 500; }
+    .wf-link:hover { background: var(--ms-c-surface-3, #eee); }
+    .wf-link[aria-current="page"] { background: color-mix(in oklch, var(--ms-c-primary, #36c) 14%, transparent); color: var(--ms-c-primary, #36c); }
+    .wf-main { min-width: 0; }
+    .wf-top { display: flex; gap: .75rem; align-items: center; padding: .75rem 1.25rem; border-bottom: 1px solid var(--ms-c-border, #ddd); position: sticky; top: 0; z-index: 5; background: var(--ms-c-surface, #fff); }
+    .wf-top .wf-search { flex: 1; margin: 0; }
+    .wf-content { padding: 1.25rem; max-width: 80rem; }
+    .wf-head { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+    .wf-head h1 { margin: 0; font-size: 1.5rem; }
+    .wf-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin-bottom: .75rem; }
+    .wf-bar > * { margin: 0; }
+    .wf-bar label { flex: 1 1 10rem; margin: 0; }
+    .wf-menu-btn { display: none; }
+    table.wf-table { width: 100%; }
+    .table-wrap { max-height: none; overflow-x: auto; }
+    table.wf-table tbody tr { cursor: pointer; }
+    .wf-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(15rem, 1fr); gap: .75rem; overflow-x: auto; padding-bottom: .5rem; }
+    .wf-col { background: var(--ms-c-surface-2, #f4f4f4); border-radius: .75rem; padding: .6rem; min-height: 12rem; }
+    .wf-col.wf-over { outline: 2px dashed var(--ms-c-primary, #36c); }
+    .wf-col h3 { font-size: .9rem; margin: .25rem .25rem .6rem; display: flex; justify-content: space-between; }
+    .wf-card { margin-bottom: .5rem; cursor: grab; }
+    .wf-kv { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; margin: 0; }
+    .wf-kv dt { opacity: .7; }
+    .wf-kv dd { margin: 0; }
+    .wf-why { color: var(--ms-c-warning, #b45309); font-size: .875rem; margin: .25rem 0 0; }
+    .wf-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); gap: 1rem; align-items: start; }
+    .wf-split > * { min-width: 0; }
+    .wf-empty, .wf-denied { text-align: center; padding: 2.5rem 1rem; opacity: .8; }
+    /* Change requests: mark what this requirement adds or alters on an existing screen. */
+    [data-change] { outline: 2px dashed var(--ms-c-warning, #d97706); outline-offset: 3px; }
+    [data-change="new"] { outline-color: var(--ms-c-success, #16a34a); }
+    .wf-feed { list-style: none; padding: 0; margin: 0; font-size: .875rem; }
+    .wf-feed li { padding: .4rem 0; border-bottom: 1px solid var(--ms-c-border, #eee); }
+    .wf-err { color: var(--ms-c-error, #c00); font-size: .8rem; }
+    /* Demo controls live in a right drawer behind a FAB, never in the product UI. */
+    .wf-fab { position: fixed; right: 1.25rem; bottom: 1.25rem; z-index: 50; }
+    .wf-demo-badge { position: fixed; right: 5.5rem; bottom: 1.9rem; z-index: 50; font-size: .75rem; }
+    .wf-hint { outline: 3px solid var(--ms-c-warning, #f90) !important; outline-offset: 3px; animation: wf-pulse 1.2s infinite; }
+    @keyframes wf-pulse { 50% { outline-color: transparent; } }
+    .wf-coach { position: fixed; left: 1rem; bottom: 1rem; z-index: 50; max-width: 22rem; margin: 0; }
+    .wf-steps { padding-left: 1.25rem; font-size: .875rem; }
+    .wf-steps li.wf-done { opacity: .5; text-decoration: line-through; }
+    .wf-steps li.wf-now { font-weight: 700; }
+    @media (max-width: 860px) {
+      .wf-app { grid-template-columns: 1fr; }
+      .wf-side { display: none; }
+      .wf-menu-btn { display: inline-flex; }
+      .wf-content { padding: .75rem; }
+      .wf-split { grid-template-columns: 1fr; }
+      .wf-coach { right: 5rem; }
+    }
   </style>
 </head>
-<body class="style-material theme-ocean mode-light" x-data="wireframe()" x-cloak>
-  <main class="container">
-    <!-- Add the requirement's screens. Mark sections with data-flow or data-story. -->
-  </main>
-  <script>
-    function wireframe() {
-      // Replace with the state and actions required by the stories.
-      return {};
+<body class="style-material theme-blue mode-light" x-data="app()" x-cloak @hashchange.window="route()" @keydown.escape.window="hint(null)">
+
+<div class="wf-app" :class="{ 'wf-no-side': navGroups().length === 0 }">
+  <!-- Product navigation: real labels grouped by module. No SCR ids here (they live in the demo drawer). -->
+  <aside class="wf-side" aria-label="Main" x-show="navGroups().length > 0">
+    <div class="wf-brand" x-text="appName"></div>
+    <template x-for="g in navGroups()" :key="g.module">
+      <nav :aria-label="g.module">
+        <div class="wf-group" x-text="g.module"></div>
+        <template x-for="r in g.routes" :key="r.path">
+          <button class="wf-link" :aria-current="isActive(r) ? 'page' : null" @click="go(r.path)">
+            <span x-text="r.title"></span><span class="badge" x-show="r.badge && r.badge()" x-text="r.badge && r.badge()"></span>
+          </button>
+        </template>
+      </nav>
+    </template>
+  </aside>
+
+  <div class="wf-main">
+    <header class="wf-top">
+      <button class="icon ghost wf-menu-btn" aria-label="Menu" @click="MS.open('#wf-nav')"><span class="ms-icon" aria-hidden="true">menu</span></button>
+      <input class="wf-search" type="search" placeholder="Search…" aria-label="Search" x-model="search">
+      <button class="ghost" @click="go('/inbox')" data-test="inbox">Inbox <span class="badge" x-show="unread()" x-text="unread()"></span></button>
+      <button class="ghost" @click="go('/base/settings')" data-test="settings">Settings</button>
+      <span class="chip" x-text="roleLabel()"></span>
+    </header>
+
+    <main class="wf-content">
+      <!-- Denied state for any route the current role may not open. -->
+      <template x-if="screenDenied()">
+        <article class="wf-denied"><h2>Access denied</h2><p>Your role (<span x-text="roleLabel()"></span>) cannot open this page.</p><button @click="go(homeFor())">Go home</button></article>
+      </template>
+
+      <!-- wf:modules -->
+      <!-- Module screens are NOT written here. Each module has its own file next to this one (wireframe/NN-<module>.html);
+           `node .agents/skills/grill/scripts/build-wireframe.mjs <req>` inserts their sections at the marker above. -->
+
+      <!-- Base-app screens (PLATFORM in the engine). Keep: they exist already and are out of scope. -->
+      <template x-for="r in routes.filter(r => r.platform)" :key="r.path">
+        <section :data-screen="r.screen" x-show="is(r.screen)">
+          <div class="wf-head"><h1 x-text="r.title"></h1><span class="badge secondary">Existing base app</span></div>
+          <article class="wf-empty"><p x-text="r.what"></p><p>Already built at <code x-text="r.real"></code>. Not part of this requirement.</p></article>
+        </section>
+      </template>
+
+      <!-- Shared: inbox (notifications produced by transitions/side effects). Keep. -->
+      <section data-screen="SCR-INBOX" x-show="is('SCR-INBOX')">
+        <div class="wf-head"><h1>Inbox</h1><button class="outline" @click="markAllRead()">Mark all read</button></div>
+        <template x-if="myInbox().length === 0"><article class="wf-empty"><p>You're all caught up.</p></article></template>
+        <ul class="wf-feed"><template x-for="n in myInbox()" :key="n.id"><li :style="n.read ? '' : 'font-weight:600'"><span x-text="n.at"></span> · <a :href="n.link || '#'" @click="n.read = true" x-text="n.text"></a></li></template></ul>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Generic create/edit form dialog driven by forms[entity]. -->
+<dialog id="wf-form" data-size="md" aria-labelledby="wf-form-t">
+  <article>
+    <header><button rel="prev" aria-label="Close"></button><h3 id="wf-form-t" x-text="(draft.id ? 'Edit ' : 'New ') + (formEntity ? labels[formEntity] : '')"></h3></header>
+    <form @submit.prevent="submitForm()" novalidate>
+      <template x-for="f in (forms[formEntity] || [])" :key="f.key">
+        <label>
+          <span x-text="f.label + (f.required ? ' *' : '')"></span>
+          <template x-if="f.type === 'select'">
+            <select :name="f.key" x-model="draft[f.key]" :aria-invalid="errors[f.key] ? 'true' : null">
+              <option value="">Choose…</option>
+              <template x-for="o in options(f)" :key="o.value"><option :value="o.value" x-text="o.label"></option></template>
+            </select>
+          </template>
+          <template x-if="f.type === 'textarea'"><textarea :name="f.key" x-model="draft[f.key]" :aria-invalid="errors[f.key] ? 'true' : null"></textarea></template>
+          <template x-if="f.type !== 'select' && f.type !== 'textarea'">
+            <input :name="f.key" :type="f.type || 'text'" x-model="draft[f.key]" :aria-invalid="errors[f.key] ? 'true' : null">
+          </template>
+          <small class="wf-err" x-show="errors[f.key]" x-text="errors[f.key]"></small>
+        </label>
+      </template>
+      <footer><button type="button" class="outline" data-ms-close>Cancel</button><button type="submit" data-test="save">Save</button></footer>
+    </form>
+  </article>
+</dialog>
+
+<!-- Mobile navigation drawer (same routes as the sidebar). -->
+<dialog id="wf-nav" class="drawer" data-side="left" aria-label="Navigation">
+  <article class="wf-drawer-nav">
+    <header><button rel="prev" aria-label="Close"></button><h3 x-text="appName"></h3></header>
+    <template x-for="g in navGroups()" :key="g.module">
+      <nav :aria-label="g.module"><div class="wf-group" x-text="g.module"></div>
+        <template x-for="r in g.routes" :key="r.path"><button class="wf-link" :aria-current="isActive(r) ? 'page' : null" @click="go(r.path); MS.close('#wf-nav')" x-text="r.title"></button></template>
+      </nav>
+    </template>
+  </article>
+</dialog>
+
+<!-- Demo controls: FAB opens a right drawer. Role, failure simulation, screen jump, flow player. -->
+<span class="chip wf-demo-badge" x-show="failure !== 'none'" x-text="'Simulating: ' + failure"></span>
+<button class="fab wf-fab" aria-label="Demo controls" data-test="demo-fab" @click="MS.open('#wf-demo')"><span class="ms-icon" aria-hidden="true">tune</span></button>
+<dialog id="wf-demo" class="drawer" data-side="right" aria-labelledby="wf-demo-t">
+  <article>
+    <header><button rel="prev" aria-label="Close"></button><h3 id="wf-demo-t">Demo controls</h3></header>
+    <label>Acting as
+      <select x-model="role" data-test="role"><template x-for="r in roles" :key="r.id"><option :value="r.id" x-text="r.label"></option></template></select>
+    </label>
+    <label>Simulate failure
+      <select x-model="failure" data-test="failure">
+        <option value="none">None</option><option value="validation">Validation error on save</option>
+        <option value="403">403 forbidden on actions</option><option value="409">409 conflict on save</option><option value="empty">Empty data</option>
+      </select>
+    </label>
+    <details name="wf-demo" open>
+      <summary>Walk a flow</summary>
+      <template x-for="f in flows" :key="f.id">
+        <p><button class="sm" :data-test="'play-' + f.id" @click="startFlow(f.id)" x-text="f.id + ' · ' + f.title"></button></p>
+      </template>
+    </details>
+    <details name="wf-demo">
+      <summary>Jump to screen</summary>
+      <template x-for="r in routes.filter(r => !r.path.includes(':'))" :key="r.path">
+        <p><a :href="'#' + r.path" @click="MS.close('#wf-demo')" x-text="r.screen + ' · ' + r.title"></a></p>
+      </template>
+    </details>
+    <footer><button class="outline" @click="reset()">Reset demo data</button></footer>
+  </article>
+</dialog>
+
+<!-- Flow coach: shows the current step and highlights the control to use. -->
+<template x-if="flow">
+  <article class="wf-coach elevated">
+    <header><strong x-text="flow.id + ' · ' + flow.title"></strong></header>
+    <ol class="wf-steps"><template x-for="(s, i) in flow.steps" :key="i"><li :class="i < step ? 'wf-done' : (i === step ? 'wf-now' : '')" x-text="s.say"></li></template></ol>
+    <p x-show="step >= flow.steps.length"><strong>Flow complete.</strong></p>
+    <footer role="group"><button class="sm outline" @click="stopFlow()">Exit</button><button class="sm" x-show="step < flow.steps.length" @click="nextStep()">Next step</button></footer>
+  </article>
+</template>
+
+<script>window.wfModules = [];</script>
+<!-- wf:module-scripts -->
+<script>
+/* ========================= SHARED SPEC (replace EXAMPLE data) =========================
+   Only what every module shares lives here: app name, roles, the fixture users, and shared routes.
+   Each module file adds its own routes, perms, states, transitions, forms, fixtures, and flows with wfModules.push({...}). */
+function spec() {
+  return {
+    appName: 'Acme Tasks',                       // EXAMPLE
+    roles: [                                     // EXAMPLE: base-app Roles (Tenant Admin is built in) plus the product roles seeded in `roles`
+      { id: 'admin', label: 'Tenant Admin', home: '/tasks' },
+      { id: 'member', label: 'Member', home: '/tasks' },
+      { id: 'guest', label: 'Guest', home: '/tasks' },
+    ],
+    me: { admin: 'u1', member: 'u2', guest: 'u3' }, // which fixture user each role acts as
+    labels: { user: 'user' },
+    routes: [
+      { path: '/inbox', screen: 'SCR-INBOX', title: 'Inbox', module: 'Me', nav: true, badge: 'unread' },
+    ],
+    perms: {}, states: {}, transitions: [], forms: {}, defaults: {}, hooks: {}, flows: [],
+    fixtures: () => ({
+      user: [{ id: 'u1', name: 'Maya Chen' }, { id: 'u2', name: 'Jonas Weber' }, { id: 'u3', name: 'Priya Nair' }], // EXAMPLE
+    }),
+  };
+}
+
+// Merges the module files into the shared spec: lists are joined, maps are merged, anything else
+// (a module's own helper methods and getters) is copied onto the app as is.
+function mergeSpec(base, mods) {
+  const out = { ...base }, fx = [base.fixtures];
+  for (const m of mods) {
+    for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(m))) {
+      if (k === 'fixtures') fx.push(m.fixtures);
+      else if (['routes', 'transitions', 'flows', 'roles'].includes(k)) out[k] = [...(out[k] || []), ...d.value];
+      else if (k === 'perms' || k === 'hooks') { out[k] = { ...out[k] }; for (const [r, v] of Object.entries(d.value)) out[k][r] = { ...out[k][r], ...v }; }
+      else if (['labels', 'states', 'forms', 'defaults', 'me'].includes(k)) out[k] = { ...out[k], ...d.value };
+      else Object.defineProperty(out, k, d);
     }
-  </script>
+  }
+  out.fixtures = () => Object.assign({}, ...fx.map(f => f()));
+  return out;
+}
+
+/* ========================= ENGINE (keep) ========================= */
+// Base-app screens that already exist (REQ-001). Shown as stubs so the product sits inside the real shell; never rebuild them.
+const PLATFORM = [
+  { path: '/base/settings', title: 'Settings', real: '/settings', what: 'Jobs, Audit trail, API keys, Team & Roles, Identity Providers, Health, Profile', nav: false },
+  { path: '/base/workspaces', title: 'Workspaces', real: '/tenants', what: 'Switch, create, billing, lock, archive', nav: false },
+].map(r => ({ ...r, screen: 'BASE' + r.real.replace(/\W+/g, '-').toUpperCase(), module: 'Workspace', platform: true }));
+
+function app() {
+  const s = mergeSpec(spec(), window.wfModules || []);
+  return {
+    ...Object.defineProperties({}, Object.getOwnPropertyDescriptors(s)),
+    routes: [...s.routes, ...PLATFORM],
+    db: s.fixtures(), audit: [], inbox: [], seq: 100,
+    role: s.roles[0].id, failure: 'none', search: '',
+    path: '/', screen: null, params: {},
+    filters: Object.fromEntries(Object.keys(s.states).concat(Object.keys(s.forms)).map(e => [e, {}])),
+    sorts: {}, formEntity: null, draft: {}, errors: {},
+    flow: null, step: 0,
+
+    init() { window.wf = this; this.route(); },
+    reset() { this.db = this.fixtures(); this.audit = []; this.inbox = []; this.failure = 'none'; },
+
+    // ---- router ----
+    route() {
+      this.path = (location.hash.slice(1) || this.homeFor()).split('?')[0];
+      for (const r of this.routes) {
+        const keys = [], re = new RegExp('^' + r.path.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)')) + '$');
+        const m = this.path.match(re);
+        if (m) { this.screen = r.screen; this.params = Object.fromEntries(keys.map((k, i) => [k, m[i + 1]])); this.hintNext(); return; }
+      }
+      this.screen = null;
+    },
+    go(path) { location.hash = path; },
+    is(screen) { return this.screen === screen && !this.screenDenied(); },
+    isActive(r) { return this.path === r.path || (this.path.startsWith(r.path + '/') && !this.routes.some(o => o.nav && o !== r && this.path.startsWith(o.path) && o.path.length > r.path.length)); },
+    homeFor() { return (this.roles.find(r => r.id === this.role) || {}).home || this.routes[0].path; },
+    navGroups() {
+      const groups = [];
+      for (const r of this.routes.filter(r => r.nav && this.canOpen(r))) {
+        let g = groups.find(g => g.module === r.module);
+        if (!g) groups.push(g = { module: r.module, routes: [] });
+        g.routes.push({ ...r, badge: r.badge ? () => this[r.badge]() : null });
+      }
+      return groups;
+    },
+    canOpen(r) { return !r.roles || r.roles.includes(this.role); },
+    screenDenied() { const r = this.routes.find(r => r.screen === this.screen); return !!r && !this.canOpen(r); },
+
+    // ---- data ----
+    list(entity, where = {}) {
+      if (this.failure === 'empty') return [];
+      const f = { ...this.filters[entity], ...where }, q = this.search.trim().toLowerCase();
+      let rows = (this.db[entity] || []).filter(r => !r.deleted && Object.entries(f).every(([k, v]) => v === '' || v == null || String(r[k]) === String(v)));
+      if (q) rows = rows.filter(r => Object.values(r).some(v => String(v).toLowerCase().includes(q)));
+      const srt = this.sorts[entity];
+      if (srt) rows = [...rows].sort((a, b) => String(a[srt.key] ?? '').localeCompare(String(b[srt.key] ?? ''), undefined, { numeric: true }) * srt.dir);
+      return rows;
+    },
+    sortBy(entity, key) { const c = this.sorts[entity]; this.sorts[entity] = { key, dir: c && c.key === key ? -c.dir : 1 }; },
+    find(entity, id) { return (this.db[entity] || []).find(r => r.id === id && !r.deleted); },
+    current(entity) { return this.find(entity, this.params.id); },
+    name(entity, id) { const r = this.find(entity, id); return r ? (r.name || r.title || r.id) : '—'; },
+    options(f) { return f.ref ? this.list(f.ref).map(r => ({ value: r.id, label: r.name || r.title })) : (f.options || []).map(o => ({ value: o, label: this.human(o) })); },
+    human(v) { return v == null || v === '' ? '—' : String(v).replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase()); },
+    tone(state) { return { done: 'success', approved: 'success', active: 'success', review: 'warning', pending: 'warning', blocked: 'error', rejected: 'error', cancelled: 'error' }[state] || 'secondary'; },
+    who() { return this.name('user', this.me[this.role]) || this.roleLabel(); },
+    roleLabel() { return (this.roles.find(r => r.id === this.role) || {}).label || this.role; },
+    now() { return new Date().toISOString().slice(0, 16).replace('T', ' '); },
+    log(entity, id, what) { this.audit.unshift({ id: ++this.seq, entity, ref: id, who: this.who(), what, at: this.now() }); },
+    auditFor(entity, id) { return this.audit.filter(a => a.entity === entity && a.ref === id); },
+
+    // ---- permissions ----
+    can(action, entity, rec) {
+      if (this.failure === '403' && action !== 'read') return true; // let the click happen, then deny (shows the 403 path)
+      const p = ((this.perms[this.role] || {})[entity]) || '';
+      const owns = this.owns && this.owns[entity];
+      if (owns && rec && action !== 'create' && !owns(rec, this.me[this.role], this.role)) return false;
+      return p.includes({ create: 'c', read: 'r', update: 'u', delete: 'd' }[action]);
+    },
+    denied() { if (this.failure !== '403') return false; this.toast('403: you do not have permission for this action', 'error'); return true; },
+
+    // ---- CRUD ----
+    openForm(entity, rec) { this.formEntity = entity; this.errors = {}; this.draft = rec ? { ...rec } : { ...(this.defaults[entity] || {}) }; this.$nextTick(() => MS.open('#wf-form')); },
+    validate(entity, d) {
+      const e = {};
+      for (const f of this.forms[entity] || []) {
+        const v = d[f.key];
+        if (f.required && (v == null || v === '')) e[f.key] = f.label + ' is required';
+        else if (f.rule && f.rule(v, d)) e[f.key] = f.rule(v, d);
+      }
+      if (this.failure === 'validation') e[(this.forms[entity] || [{ key: '_' }])[0].key] = 'Server rejected this value (simulated)';
+      return e;
+    },
+    submitForm() {
+      const entity = this.formEntity, d = this.draft;
+      if (this.denied()) return;
+      this.errors = this.validate(entity, d);
+      if (Object.keys(this.errors).length) return;
+      if (this.failure === '409' && d.id) { this.toast('409: someone else changed this record. Reload and retry; your draft is kept.', 'warning'); return; }
+      if (d.id) {
+        const i = this.db[entity].findIndex(r => r.id === d.id);
+        this.db[entity][i] = { ...d, version: (d.version || 1) + 1 };
+        this.log(entity, d.id, 'updated it');
+        this.hooks?.[entity]?.saved?.(this.db[entity][i], this);
+        this.toast(this.human(this.labels[entity]) + ' saved', 'success');
+      } else {
+        const rec = { ...d, id: entity[0] + (++this.seq), version: 1, created_at: this.now() };
+        this.db[entity].unshift(rec);
+        this.log(entity, rec.id, 'created it');
+        this.hooks?.[entity]?.created?.(rec, this); // spec().hooks: side effects of a create (join rows, notifications)
+        this.toast(this.human(this.labels[entity]) + ' created', 'success');
+      }
+      MS.close('#wf-form');
+    },
+    remove(entity, rec) {
+      if (this.denied()) return;
+      if (!confirm('Delete this ' + this.labels[entity] + '?')) return;
+      rec.deleted = true; this.log(entity, rec.id, 'deleted it');
+      this.toast(this.human(this.labels[entity]) + ' deleted', 'success');
+      history.back();
+    },
+
+    // ---- lifecycle ----
+    transitionsFor(entity, rec) { return this.transitions.filter(t => t.entity === entity && t.from.includes(rec.status) && t.roles.includes(this.role)); },
+    blocked(tr, rec) { return tr.guard ? tr.guard(rec, this) || '' : ''; },
+    transition(id, rec) {
+      const tr = this.transitions.find(t => t.id === id);
+      if (this.denied()) return;
+      const why = this.blocked(tr, rec);
+      if (why) { this.toast(why, 'warning'); return; }
+      const before = rec.status;
+      rec.status = tr.to; rec.version = (rec.version || 1) + 1;
+      if (tr.effect) tr.effect(rec, this);
+      this.log(tr.entity, rec.id, `${tr.label.toLowerCase()} (${this.human(before)} → ${this.human(tr.to)})`);
+      if (tr.notify) this.notify(tr.notify(rec, this));
+      this.toast(`${this.human(this.labels[tr.entity])}: ${this.human(tr.to)}`, 'success');
+    },
+    dropOn(entity, id, state) {
+      const rec = this.find(entity, id);
+      if (!rec || rec.status === state) return;
+      const tr = this.transitions.find(t => t.entity === entity && t.from.includes(rec.status) && t.to === state);
+      if (!tr) return this.toast(`Cannot move from ${this.human(rec.status)} to ${this.human(state)}`, 'warning');
+      if (!tr.roles.includes(this.role)) return this.toast(`${this.roleLabel()} cannot ${tr.label.toLowerCase()}`, 'warning');
+      this.transition(tr.id, rec);
+    },
+
+    // ---- inbox / toast ----
+    // `to` is a role id or a fixture user id; one notification or an array of them.
+    notify(n) { for (const x of [n].flat().filter(Boolean)) this.inbox.unshift({ id: ++this.seq, read: false, at: this.now(), ...x }); },
+    myInbox() { return this.inbox.filter(n => !n.to || n.to === this.role || n.to === this.me[this.role]); },
+    unread() { return this.myInbox().filter(n => !n.read).length; },
+    markAllRead() { this.myInbox().forEach(n => (n.read = true)); },
+    toast(msg, type) { if (window.MS) MS.toast(msg, { type, timeout: 2500, position: 'top-right' }); }, // bottom-right is the FAB
+
+    // ---- flow player ----
+    startFlow(id) { this.reset(); this.flow = this.flows.find(f => f.id === id); this.step = 0; MS.close('#wf-demo'); this.runStep(); },
+    stopFlow() { this.flow = null; this.hint(null); },
+    runStep() {
+      const s = this.flow && this.flow.steps[this.step];
+      if (!s) return this.hint(null);
+      if (s.role) this.role = s.role;
+      if (s.go) this.go(s.go.replace(/^#/, ''));
+      this.$nextTick(() => setTimeout(() => {
+        for (const [sel, v] of Object.entries(s.fill || {})) { const el = this.pick(sel); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } }
+        for (const [sel, v] of Object.entries(s.select || {})) { const el = this.pick(sel); if (el) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); } }
+        this.hintNext();
+        if (!s.click) { this.step++; this.runStep(); }
+      }, 60));
+    },
+    nextStep() { const s = this.flow.steps[this.step]; const el = s.click && this.pick(s.click); if (el) el.click(); else { this.step++; this.runStep(); } },
+    pick(sel) { const m = sel.match(/^(.*):has-text\("(.*)"\)$/); return m ? [...document.querySelectorAll(m[1])].find(e => e.offsetParent && e.textContent.includes(m[2])) : [...document.querySelectorAll(sel)].find(e => e.offsetParent) || document.querySelector(sel); },
+    hintNext() { const s = this.flow && this.flow.steps[this.step]; this.$nextTick(() => this.hint(s && s.click ? this.pick(s.click) : null)); },
+    hint(el) { document.querySelectorAll('.wf-hint').forEach(e => e.classList.remove('wf-hint')); if (el) { el.classList.add('wf-hint'); el.scrollIntoView({ block: 'nearest' }); } },
+    // Advance the flow when the reviewer clicks the highlighted control.
+    onClick(e) { const s = this.flow && this.flow.steps[this.step]; if (!s || !s.click) return; const el = this.pick(s.click); if (el && (el === e.target || el.contains(e.target))) { this.step++; setTimeout(() => this.runStep(), 80); } },
+  };
+}
+document.addEventListener('click', e => window.wf && window.wf.onClick(e), true);
+</script>
 </body>
 </html>

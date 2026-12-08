@@ -17,8 +17,10 @@ This directory houses first-class **Custom Agents** for Google Antigravity 2.0 a
 
 | Agent | File | Role | Curated Skills |
 |---|---|---|---|
-| **`fullstack-agent`** | [`fullstack-agent.md`](./fullstack-agent.md) | Universal Full-Stack Specialist for Rust `dbmr` + Svelte 5 + dual persistence. | `dbmr`, `svelte-multistyle-ui`, `grill`, `plan`, `build` |
-| **`wireframe-builder`** | [`wireframe-builder.md`](./wireframe-builder.md) | Builds and browser-tests standalone requirement prototypes. | `grill`, `multistyle-ui`, `ux-design` |
+| **`fullstack-agent`** | [`fullstack-agent.md`](./fullstack-agent.md) | Full-stack specialist for Rust `dbmr` + Svelte 5 + dual persistence. | All skills except `multistyle-ui` (see the `skills:` list in the file) |
+| **`wireframe-builder`** | [`wireframe-builder.md`](./wireframe-builder.md) | Builds and browser-tests standalone requirement prototypes. Codex copy: `.codex/agents/wireframe-builder.toml`. | `grill`, `multistyle-ui`, `ux-design` |
+
+Each agent file needs frontmatter `name`, `description`, `model`, `mainAgent`, `subagent`, and `skills` (paths to `.agents/skills/<name>`). Agents must not restate skill content; they point to the root [`AGENTS.md`](../../AGENTS.md) and the skills.
 
 ---
 

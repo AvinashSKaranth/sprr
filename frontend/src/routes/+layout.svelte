@@ -90,17 +90,11 @@
     show: boolean;
   }
   const nav = $derived<NavItem[]>([
-    { href: '/', icon: 'dashboard', label: t('nav.dashboard'), show: true },
-    { href: '/jobs', icon: 'work_history', label: t('nav.jobs'), show: session.can('jobs') },
-    { href: '/audit', icon: 'history', label: t('nav.audit'), show: session.can('audit') },
-    { href: '/tenants', icon: 'domain', label: t('nav.tenants'), show: session.isAuthenticated },
-    { href: '/api-keys', icon: 'key', label: t('profile.apiKeys'), show: session.can('api_keys') },
-    { href: '/admin', icon: 'group', label: t('nav.admin'), show: session.can('users') },
-    { href: '/admin/providers', icon: 'verified_user', label: 'Identity Providers', show: !!session.user?.is_superadmin },
+    { href: '/', icon: 'dashboard', label: t('nav.dashboard'), show: !!session.user?.is_superadmin },
+    { href: '/tenants', icon: 'domain', label: t('nav.tenants'), show: !!session.user?.is_superadmin },
     // gen:crud nav
-    { href: '/health', icon: 'monitor_heart', label: t('nav.health'), show: true },
-    { href: '/profile', icon: 'person', label: t('nav.profile'), show: session.isAuthenticated },
   ]);
+  const visibleNav = $derived(nav.filter((n) => n.show));
   const isActive = (href: string) => (href === '/' ? page.path === '/' : page.path.startsWith(href));
 
   onMount(async () => {
@@ -148,6 +142,9 @@
         <span class="dot"></span>API {healthStatus}
       </span>
       {#if session.isAuthenticated}
+        <a href="/settings" class="settings-link" class:active={page.path.startsWith('/settings')}>
+          <i class={iconClass}>settings</i><span>Settings</span>
+        </a>
         <span class="user">
           <i class={iconClass}>account_circle</i>
           <span class="email">{session.user?.email}</span>
@@ -164,10 +161,10 @@
   </header>
 
   <div class="body">
-    {#if session.isAuthenticated}
+    {#if session.isAuthenticated && visibleNav.length > 0}
     <aside class="sidebar">
       <nav>
-        {#each nav.filter((n) => n.show) as n (n.href)}
+        {#each visibleNav as n (n.href)}
           <a href={n.href} class:active={isActive(n.href)}>
             <i class={iconClass}>{n.icon}</i>
             <span>{n.label}</span>
@@ -303,7 +300,19 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--t-error); }
   .health.ok .dot { background: var(--t-success); }
 
-  .user, .logout, .login-link { display: flex; align-items: center; gap: 0.35rem; }
+  .user, .logout, .login-link, .settings-link { display: flex; align-items: center; gap: 0.35rem; }
+  .settings-link {
+    color: inherit;
+    text-decoration: none;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.4rem 0.6rem;
+    border-radius: 4px;
+  }
+  .settings-link:hover, .settings-link.active {
+    background: color-mix(in srgb, var(--t-card-bg) 15%, transparent);
+  }
   .login-link {
     color: inherit;
     text-decoration: none;

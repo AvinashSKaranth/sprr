@@ -81,8 +81,8 @@ const mcpConfigs = () => {
 const CHECKS = [
   { id: "node", tier: "required", skills: ["grill", "plan", "build"], probe: cli("node --version"), hint: "https://nodejs.org" },
   { id: "git", tier: "required", skills: ["grill", "plan", "build"], probe: cli("git --version"), hint: "https://git-scm.com" },
-  { id: "research", tier: "required", skills: ["grill"], probe: research, hint: "Recommended: npm i -g tinyfish (or firecrawl CLI), or run in a harness with a web search tool and pass --has-websearch" },
-  { id: "playwright", tier: "required", skills: ["grill", "build"], probe: playwright, hint: "npm --prefix frontend install && npx --prefix frontend playwright install chromium" },
+  { id: "research", tier: "required", skills: ["grill"], probe: research, hint: "Recommended: npm i -g @tiny-fish/cli (or npm i -g firecrawl-cli), or run in a harness with a web search tool and pass --has-websearch" },
+  { id: "playwright", tier: "required", skills: ["grill", "build"], probe: playwright, hint: "pnpm --dir frontend install && pnpm --dir frontend exec playwright install chromium" },
   { id: "cargo", tier: "required", skills: ["build"], probe: cli("cargo --version"), hint: "https://rustup.rs" },
   { id: "pnpm", tier: "required", skills: ["build"], probe: () => { const p = run("pnpm --version"), n = run("npm --version"); return { ok: p.ok || n.ok, detail: p.ok ? `pnpm ${p.out}` : n.ok ? `npm ${n.out}` : "not found" }; }, hint: "npm i -g pnpm" },
   { id: "docker", tier: "optional", skills: ["build"], probe: cli("docker info --format {{.ServerVersion}}"), hint: "Docker Desktop (needed only for Postgres/Redis mode)" },

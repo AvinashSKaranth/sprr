@@ -1,0 +1,154 @@
+<!-- EXAMPLE module file: wireframe/01-work.html. One file per module: its spec slice, then one <section> per SCR.
+     Not a full page: build-wireframe.mjs inserts it into index.html. Keep each module file under 60 KB and 10 screens. -->
+<script>
+wfModules.push({
+    labels: { task: 'task' },                       // EXAMPLE: entity display names
+    // Routes: one per SCR. `:id` routes are detail pages. `roles` limits who may open it.
+    routes: [                                    // EXAMPLE
+      { path: '/tasks', screen: 'SCR-EX1', title: 'Tasks', module: 'Work', nav: true },
+      { path: '/tasks/board', screen: 'SCR-EX2', title: 'Board', module: 'Work', nav: true },
+      { path: '/tasks/:id', screen: 'SCR-EX3', title: 'Task', module: 'Work', entity: 'task' },
+    ],
+    // Permissions: role -> entity -> letters (c)reate (r)ead (u)pdate (d)elete. Own-record rules go in `owns`.
+    perms: { admin: { task: 'crud' }, member: { task: 'cru' }, guest: { task: 'r' } }, // EXAMPLE
+    states: { task: ['todo', 'doing', 'review', 'done'] },                                // EXAMPLE
+    // Lifecycle transitions from domain.md (TR-xx). guard returns a reason string when blocked.
+    transitions: [                                                                       // EXAMPLE
+      { id: 'TR-EX1', entity: 'task', label: 'Start', from: ['todo'], to: 'doing', roles: ['admin', 'member'] },
+      { id: 'TR-EX2', entity: 'task', label: 'Submit for review', from: ['doing'], to: 'review', roles: ['admin', 'member'],
+        guard: t => !t.assignee && 'Assign someone first', notify: t => ({ to: 'admin', text: `"${t.title}" is ready for review`, link: `#/tasks/${t.id}` }) },
+      { id: 'TR-EX3', entity: 'task', label: 'Approve', from: ['review'], to: 'done', roles: ['admin'],
+        notify: t => ({ to: 'member', text: `"${t.title}" was approved`, link: `#/tasks/${t.id}` }) },
+      { id: 'TR-EX4', entity: 'task', label: 'Request changes', from: ['review'], to: 'doing', roles: ['admin'] },
+    ],
+    // Form fields per entity (domain.md field tables). type: text|number|date|email|select|textarea. rule returns an error or ''.
+    forms: {                                                                              // EXAMPLE
+      task: [
+        { key: 'title', label: 'Title', required: true, rule: v => v && v.length < 3 ? 'At least 3 characters' : '' },
+        { key: 'assignee', label: 'Assignee', type: 'select', ref: 'user' },
+        { key: 'due_date', label: 'Due date', type: 'date' },
+        { key: 'priority', label: 'Priority', type: 'select', options: ['low', 'medium', 'high'], required: true },
+        { key: 'description', label: 'Description', type: 'textarea' },
+      ],
+    },
+    defaults: { task: { status: 'todo', priority: 'medium' } },                            // EXAMPLE
+    // Optional side effects of forms: hooks.<entity>.created(rec, app) / .saved(rec, app). Transitions use `effect` and `notify`.
+    hooks: { task: { created: (t, app) => t.assignee && app.notify({ to: t.assignee, text: `You were assigned "${t.title}"`, link: `#/tasks/${t.id}` }) } }, // EXAMPLE
+    // Fixtures: 5-15 realistic rows per entity, every state represented, relations consistent.
+    fixtures: () => ({                                                                    // EXAMPLE
+      task: [
+        { id: 't1', title: 'Draft launch plan', assignee: 'u2', due_date: '2026-12-10', priority: 'high', status: 'doing', version: 1 },
+        { id: 't2', title: 'Book venue', assignee: '', due_date: '2026-12-14', priority: 'medium', status: 'todo', version: 1 },
+        { id: 't3', title: 'Approve budget', assignee: 'u1', due_date: '2026-12-08', priority: 'high', status: 'review', version: 1 },
+        { id: 't4', title: 'Send invites', assignee: 'u2', due_date: '2026-12-20', priority: 'low', status: 'todo', version: 1 },
+        { id: 't5', title: 'Pick caterer', assignee: 'u3', due_date: '2026-12-05', priority: 'medium', status: 'done', version: 1 },
+        { id: 't6', title: 'Print signage', assignee: '', due_date: '2026-12-18', priority: 'low', status: 'doing', version: 1 },
+      ],
+    }),
+    // Flows from brd.md (FLOW-xx). Steps are replayed by smoke-wireframe.mjs, so they must work by clicking.
+    // One entry per FLOW-xx and one per EDGE-xx. Step keys: say (shown to reviewer), go '#/path', click 'css', fill {css: value}, select {css: value}, see 'visible text'.
+    flows: [                                                                              // EXAMPLE
+      { id: 'FLOW-EX1', title: 'Create a task and get it approved', steps: [
+        { say: 'Open the task list', go: '#/tasks' },
+        { say: 'Click New task', click: '[data-test="new-task"]' },
+        { say: 'Fill in the title and assignee', fill: { '#wf-form [name="title"]': 'Order badges' }, select: { '#wf-form [name="assignee"]': 'u2' } },
+        { say: 'Save', click: '#wf-form [data-test="save"]', see: 'Order badges' },
+        { say: 'Open the new task', click: 'tr:has-text("Order badges")' },
+        { say: 'Start it', click: '[data-action="TR-EX1"]', see: 'Doing' },
+        { say: 'Submit for review', click: '[data-action="TR-EX2"]', see: 'Review' },
+        { say: 'Switch to Admin and approve', role: 'admin', click: '[data-action="TR-EX3"]', see: 'Done' },
+      ] },
+      // Edge cases from brd.md (EDGE-xx) are flows too: reach the rule, then `see` the message the user gets.
+      { id: 'EDGE-EX1', title: 'Cannot submit an unassigned task for review', steps: [
+        { say: 'Open the task list', go: '#/tasks' },
+        { say: 'Open a task in progress that has no assignee', click: 'tr:has-text("Print signage")' },
+        { say: 'Submit for review is disabled and says why', see: 'Assign someone first' },
+      ] },
+    ],
+});
+</script>
+
+      <section data-example data-screen="SCR-EX1" data-story="" data-flow="" x-show="is('SCR-EX1')">
+        <div class="wf-head">
+          <h1>Tasks</h1>
+          <div role="group">
+            <button class="outline" @click="go('/tasks/board')">Board</button>
+            <button data-test="new-task" x-show="can('create','task')" @click="openForm('task')">New task</button>
+          </div>
+        </div>
+        <div class="wf-bar">
+          <label>Status <select x-model="filters.task.status"><option value="">All</option><template x-for="s in states.task" :key="s"><option :value="s" x-text="human(s)"></option></template></select></label>
+          <label>Assignee <select x-model="filters.task.assignee"><option value="">Anyone</option><template x-for="u in db.user" :key="u.id"><option :value="u.id" x-text="u.name"></option></template></select></label>
+        </div>
+        <template x-if="list('task').length === 0"><article class="wf-empty"><p>No tasks match. Create the first one.</p></article></template>
+        <div class="table-wrap" x-show="list('task').length">
+          <table class="wf-table">
+            <thead><tr>
+              <th><button class="ghost sm" @click="sortBy('task','title')">Title</button></th>
+              <th>Assignee</th><th><button class="ghost sm" @click="sortBy('task','due_date')">Due date</button></th><th>Priority</th><th>Status</th>
+            </tr></thead>
+            <tbody>
+              <template x-for="t in list('task')" :key="t.id">
+                <tr @click="go('/tasks/' + t.id)" :data-test="'task-' + t.id">
+                  <td x-text="t.title"></td><td x-text="name('user', t.assignee)"></td><td x-text="t.due_date"></td>
+                  <td x-text="human(t.priority)"></td><td><span class="badge" :class="tone(t.status)" x-text="human(t.status)"></span></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section data-example data-screen="SCR-EX2" x-show="is('SCR-EX2')">
+        <div class="wf-head"><h1>Task board</h1><button class="outline" @click="go('/tasks')">List</button></div>
+        <div class="wf-board">
+          <template x-for="s in states.task" :key="s">
+            <div class="wf-col" :data-col="s" @dragover.prevent="$el.classList.add('wf-over')" @dragleave="$el.classList.remove('wf-over')"
+                 @drop.prevent="$el.classList.remove('wf-over'); dropOn('task', $event.dataTransfer.getData('text'), s)">
+              <h3><span x-text="human(s)"></span><span class="badge secondary" x-text="list('task', { status: s }).length"></span></h3>
+              <template x-for="t in list('task', { status: s })" :key="t.id">
+                <article class="wf-card compact" draggable="true" :data-test="'card-' + t.id" @dragstart="$event.dataTransfer.setData('text', t.id)" @click="go('/tasks/' + t.id)">
+                  <strong x-text="t.title"></strong><br><small x-text="name('user', t.assignee) + ' · ' + (t.due_date || 'no date')"></small>
+                </article>
+              </template>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <section data-example data-screen="SCR-EX3" x-show="is('SCR-EX3')">
+        <template x-if="current('task')">
+          <!-- keep `|| {}`: the record can vanish (reset, delete) while this is mounted -->
+          <div x-data="{ get t() { return current('task') || {} } }">
+            <nav aria-label="breadcrumb"><ul><li><a href="#/tasks">Tasks</a></li><li x-text="t.title"></li></ul></nav>
+            <div class="wf-head">
+              <h1 x-text="t.title"></h1>
+              <div role="group">
+                <!-- One button per transition; disabled with a reason when the guard fails. -->
+                <template x-for="tr in transitionsFor('task', t)" :key="tr.id">
+                  <button :data-action="tr.id" :disabled="!!blocked(tr, t)" :data-tooltip="blocked(tr, t) || null" @click="transition(tr.id, t)" x-text="tr.label"></button>
+                </template>
+                <button class="outline" x-show="can('update','task',t)" @click="openForm('task', t)">Edit</button>
+                <button class="outline error" x-show="can('delete','task',t)" @click="remove('task', t)">Delete</button>
+              </div>
+            </div>
+            <!-- Why a transition is blocked, as visible text (EDGE flows assert it with `see`). -->
+            <p class="wf-why" x-show="transitionsFor('task', t).some(tr => blocked(tr, t))" x-text="transitionsFor('task', t).map(tr => blocked(tr, t)).filter(Boolean).join(' · ')"></p>
+            <div class="wf-split">
+              <article>
+                <dl class="wf-kv">
+                  <dt>Status</dt><dd><span class="badge" :class="tone(t.status)" x-text="human(t.status)"></span></dd>
+                  <dt>Assignee</dt><dd x-text="name('user', t.assignee)"></dd>
+                  <dt>Due date</dt><dd x-text="t.due_date || '—'"></dd>
+                  <dt>Priority</dt><dd x-text="human(t.priority)"></dd>
+                  <dt>Description</dt><dd x-text="t.description || '—'"></dd>
+                </dl>
+              </article>
+              <article><header><strong>Activity</strong></header>
+                <ul class="wf-feed"><template x-for="a in auditFor('task', t.id)" :key="a.id"><li><span x-text="a.at"></span> · <strong x-text="a.who"></strong> <span x-text="a.what"></span></li></template></ul>
+              </article>
+            </div>
+          </div>
+        </template>
+        <template x-if="!current('task')"><article class="wf-empty"><p>Task not found.</p><a href="#/tasks">Back to tasks</a></article></template>
+      </section>

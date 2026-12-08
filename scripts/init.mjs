@@ -10,19 +10,14 @@ const root = process.cwd();
 const args = process.argv.slice(2);
 
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('Usage: pnpm run init -- [project-name] [--db=postgres|sqlite] [--registry=<url>] [--deploy=compose|ssh|ecs|eks]');
+  console.log('Usage: pnpm run init -- [project-name] [--registry=<url>] [--deploy=compose|ssh|ecs|eks]');
   process.exit(0);
 }
 
 const argValue = (prefix) => args.find((a) => a.startsWith(prefix))?.slice(prefix.length);
-const database = argValue('--db=') ?? 'postgres';
 const registry = argValue('--registry=');
 const deployTarget = argValue('--deploy=') ?? 'compose';
 
-if (!['postgres', 'sqlite'].includes(database)) {
-  console.error('Invalid --db value. Use --db=postgres or --db=sqlite.');
-  process.exit(1);
-}
 if (!['compose', 'ssh', 'ecs', 'eks'].includes(deployTarget)) {
   console.error('Invalid --deploy value. Use compose, ssh, ecs, or eks.');
   process.exit(1);
@@ -50,16 +45,11 @@ if (existsSync(envExample) && !existsSync(envFile)) {
     .replace(/^# IMAGE_NAME=.*$/m, `IMAGE_NAME=${slug}`)
     .replace(/^# DEPLOY_TARGET=.*$/m, `DEPLOY_TARGET=${deployTarget}`);
 
-  if (database === 'sqlite') {
-    config = config
-      .replace(/^DATABASE_TYPE=.*$/m, 'DATABASE_TYPE=sqlite')
-      .replace(/^DATABASE_URL=.*$/m, 'DATABASE_URL=sqlite://./data/app.db');
-  }
   if (registry) {
     config = config.replace(/^# CONTAINER_REGISTRY=.*$/m, `CONTAINER_REGISTRY=${registry.replace(/\/+$/, '')}`);
   }
   writeFileSync(envFile, config, { flag: 'wx' });
-  console.log(`Created .env (db: ${database}, deploy: ${deployTarget}${registry ? `, registry: ${registry}` : ''})`);
+  console.log(`Created .env (db: postgres, deploy: ${deployTarget}${registry ? `, registry: ${registry}` : ''})`);
 } else if (existsSync(envFile)) {
   console.log('.env already exists; keeping existing customization.');
 }

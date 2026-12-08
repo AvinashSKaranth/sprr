@@ -50,6 +50,15 @@ pub fn not_found(message: impl Into<String>) -> ApiError {
 pub fn conflict(message: impl Into<String>) -> ApiError {
     err(StatusCode::CONFLICT, message)
 }
+/// 422 for a business rule or guard that rejects otherwise well-formed input.
+pub fn unprocessable(message: impl Into<String>) -> ApiError {
+    err(StatusCode::UNPROCESSABLE_ENTITY, message)
+}
+
+/// List paging for hand-written list handlers: `limit` clamped to 1..=500 (default 50), `offset` never negative.
+pub fn page_window(limit: Option<i64>, offset: Option<i64>) -> (i64, i64) {
+    (limit.unwrap_or(50).clamp(1, 500), offset.unwrap_or(0).max(0))
+}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -80,7 +89,7 @@ impl From<String> for ApiError {
 }
 
 // ---------------------------------------------------------------------------
-// Row accessors (values read the same on SQLite and Postgres)
+// Row accessors
 // ---------------------------------------------------------------------------
 
 pub fn get_str(r: &RowMap, k: &str) -> Option<String> {
@@ -117,13 +126,13 @@ pub fn now() -> DateTime<Utc> {
     Utc::now()
 }
 
-/// Fixed-width RFC 3339 (`2026-11-29T10:00:00.000000Z`) so text comparison on SQLite
+/// Fixed-width RFC 3339 (`2026-11-29T10:00:00.000000Z`).
 /// orders the same as time.
 pub fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
 }
 
-/// Parses RFC 3339 (what the app writes) and SQLite `CURRENT_TIMESTAMP` text.
+/// Parses RFC 3339 (what the app writes) and `CURRENT_TIMESTAMP` text.
 pub fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s)
         .map(|d| d.with_timezone(&Utc))
