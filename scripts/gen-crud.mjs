@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
  * CRUD feature generator: table + migration pair, RBAC module, dbmr model/router,
- * OpenAPI entry, and a frontend page — wired in through `gen:crud` markers.
+ * OpenAPI entry, and a full frontend screen (svelte-multistyle-ui `CrudView`: list, search, filters, sort,
+ * paging, export, view/edit/create form) — wired in through `gen:crud` markers.
  *
  *   node scripts/gen-crud.mjs projects name:string! budget:numeric notes:text done:boolean due:datetime
  *
  * Field types: string | text | integer | numeric | boolean | datetime. A trailing `!` = required.
  * Every generated table gets tenant_id (row scope), version (optimistic lock), is_deleted
  * (soft delete), created_by/updated_by and timestamps. Existing roles get the same
- * permissions on the new module as they have on `items`.
+ * permissions on the new module as they have on `jobs`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -157,22 +158,94 @@ insertAt('backend/src/modules/mod.rs', '// gen:crud mod', `pub mod ${name};`);
 const lib = 'backend/src/lib.rs';
 insertAt(lib, '// gen:crud use', `use modules::${name}::{build_model as build_${name}_model, router as ${name}_router};`);
 insertAt(lib, '    // gen:crud model', `    let ${name} = build_${name}_model(adapter.clone())?;`);
-insertAt(lib, '            // gen:crud spec', `            ("/api/${name}", &${name}, &router_opts),`);
+insertAt(lib, '            // gen:crud spec', `            ("/api/${name}", &${name}, &RouterOptions::default()),`);
 insertAt(lib, '        // gen:crud route', `        .nest("/api/${name}", ${name}_router(${name}.clone(), db.clone()))`);
 
 // --- frontend
+// Full screen from the library's CrudView: server-side list with search, filters, sort, paging, saved views,
+// export, bulk delete, and a view/edit/create form. Customise by editing `columns` and the props; add
+// `{#snippet cell(...)}` for custom cells and `actions` for lifecycle buttons.
+const COL = { string: 'text', text: 'textarea', integer: 'number', numeric: 'number', boolean: 'text', datetime: 'date' };
+const label = (n) => n.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 write(
   `frontend/src/routes/${name}/+page.svelte`,
   `<script lang="ts">
-  import CrudPage from '$lib/components/CrudPage.svelte';
+  import { onMount } from 'svelte';
+  import { CrudView } from 'svelte-multistyle-ui';
+  import { dbmr } from '$lib/api/dbmr';
+  import { session } from '$lib/session.svelte';
+  import { toast } from '$lib/toast.svelte';
+
+  type Row = Record<string, any>;
+  type Params = { page: number; perPage: number; sortKey: string; sortDirection: string; filters: any[]; search: string; conjunction: string };
+
+  const client = dbmr('/api/${name}', '${pk}');
+  const handlers = client.crudHandlers();
+
+  // For a fixed choice add \`type: 'badge', options: [{ value, label }]\`.
+  const columns = [
+${fields.map((f, i) => `    { key: '${f.name}', label: '${label(f.name)}', type: '${COL[f.type]}'${i === 0 ? ', primary: true' : ''}${f.required ? ', required: true' : ''} },`).join('\n')}
+  ];
+
+  let rows = $state<Row[]>([]);
+  let total = $state(0);
+  let loading = $state(false);
+  let discovery = $state<any>(null);
+  let params = $state<Params>({ page: 1, perPage: 10, sortKey: '${pk}', sortDirection: 'desc', filters: [], search: '', conjunction: 'and' });
+
+  async function load(p: Partial<Params> = {}) {
+    params = { ...params, ...p };
+    loading = true;
+    try {
+      const res = await client.list(params);
+      rows = res.data ?? [];
+      total = res.count ?? rows.length;
+    } catch (e: any) {
+      toast.error(e.message || 'Could not load ${title.toLowerCase()}.');
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(async () => {
+    discovery = await client.discover().catch(() => null);
+  });
 </script>
 
-<CrudPage
+<CrudView
   title="${title}"
-  resource="/api/${name}"
-  module="${name}"
-  pk="${pk}"
-  fields={${JSON.stringify(fields.map((f) => (f.required ? f : { name: f.name, type: f.type })))}}
+  bind:data={rows}
+  bind:sortKey={params.sortKey}
+  bind:sortDirection={params.sortDirection}
+  {columns}
+  {discovery}
+  {loading}
+  serverSide
+  totalCount={total}
+  idField="${pk}"
+  primaryKey="${fields[0].name}"
+  allowCreate={session.can('${name}', 'write')}
+  allowAdd={session.can('${name}', 'write')}
+  allowEdit={session.can('${name}', 'update')}
+  allowDelete={session.can('${name}', 'delete')}
+  allowArchive={false}
+  allowImport={false}
+  onchange={(p: Params) => load(p)}
+  onfiltersearch={handlers.onfiltersearch}
+  onsave={async (draft: Row, initial: Row, meta: { isNew: boolean }) => {
+    const saved = await handlers.onsave(draft, initial, meta);
+    await load();
+    return saved;
+  }}
+  ondelete={async (item: Row) => {
+    await handlers.ondelete(item);
+    await load();
+  }}
+  onbulkdelete={async (items: Row[]) => {
+    await handlers.onbulkdelete(items);
+    await load();
+  }}
+  onexport={() => window.open(client.exportUrl(params, 'csv'), '_blank')}
 />
 `,
 );

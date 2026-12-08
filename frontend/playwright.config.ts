@@ -11,6 +11,8 @@ const baseURL = `http://127.0.0.1:${frontendPort}`;
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: false,
+  // One backend with one database: specs must not overlap.
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   // Videos + traces land in test-results/ and are embedded in playwright-report/index.html.
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -20,7 +22,17 @@ export default defineConfig({
       command: 'cargo run --manifest-path ../backend/Cargo.toml',
       url: `http://127.0.0.1:${backendPort}/readyz`,
       timeout: 300_000,
-      env: { HOST: '127.0.0.1', PORT: backendPort, JOB_WORKERS: '1', PUBLIC_BASE_URL: baseURL },
+      env: {
+        HOST: '127.0.0.1',
+        PORT: backendPort,
+        JOB_WORKERS: '1',
+        PUBLIC_BASE_URL: baseURL,
+        // Every test comes from 127.0.0.1: the per-client limits would cut the run short.
+        RATE_LIMIT_GLOBAL: '100000',
+        RATE_LIMIT_AUTH: '100000',
+        // Lets a spec act as Platform Superadmin: register or log in with this email (see e2e/helpers.ts).
+        SUPERADMIN_EMAILS: 'e2e-superadmin@example.com',
+      },
     },
     {
       command: `node ./node_modules/vite/bin/vite.js --port ${frontendPort} --strictPort`,

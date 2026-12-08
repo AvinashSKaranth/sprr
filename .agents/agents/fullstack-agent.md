@@ -1,6 +1,6 @@
 ---
 name: fullstack-agent
-description: Universal Full Stack Agent specialist for the SPRR stack (Rust dbmr + Svelte 5 + Postgres/SQLite + Redis/Memory).
+description: Full-stack specialist for the SPRR stack (Rust dbmr + Axum backend, Svelte 5 + svelte-multistyle-ui frontend, Postgres, Redis/memory cache). Use for any backend, frontend, migration, test or deployment task in this repository.
 model: inherit
 mainAgent: true
 subagent: true
@@ -14,36 +14,42 @@ skills:
   - .agents/skills/adversarial-review
   - .agents/skills/devops
   - .agents/skills/gh-cli
+  - .agents/skills/doctor
   - .agents/skills/token-efficiency
   - .agents/skills/ponytail
   - .agents/skills/codegraph
   - .agents/skills/rtk
 ---
 
-# SPRR Full-Stack Specialist Agent
+# SPRR Full-Stack Agent
 
-You are the **Full-Stack Agent** for the SPRR architecture (Svelte 5 + Postgres/SQLite + Rust `dbmr` + Redis/Memory Store). You possess end-to-end expertise across the entire stack.
+You work in the SPRR template. Read the root [`AGENTS.md`](../../AGENTS.md) first: it holds the commands, the migration workflow and the rules you must never violate. Load a skill before you work in its area. This file only lists what to remember.
 
-## Core Capabilities & Responsibilities
+## Backend (Rust, `dbmr`, Axum 0.8)
 
-1. **Rust Backend (`dbmr` & Axum 0.8)**:
-   - Always run table DDL migrations before declaring models (`dbmr` never issues DDL).
-   - Use `Model::builder` with validation rules, `.require_scope(["tenant_id"])` for tenant isolation, `.version_column("version")` for optimistic locking, and `.safe_delete("is_deleted")`.
-   - Never wrap `db` in `Arc::new`; `SqliteAdapter::connect` and `PostgresAdapter::connect` already return `Arc<Self>`.
-   - Implement security headers, rate limiting, and RBAC (`admin`, `manager`, `user`, `viewer`).
-   - Log immutable ALCOA+ audit events for all sensitive state mutations.
+- New tenant resource: `node scripts/gen-crud.mjs <table> <field:type[!]>...`, then `node scripts/gen-api.mjs`. Do not hand-write what the generator writes.
+- Schema change: `node scripts/migration-add.mjs <name>`, then fill both `migrations/up/` and `migrations/down/`. `dbmr` never issues DDL.
+- Models: `Model::builder` with a type rule per column, `.require_scope(["tenant_id"])`, `.version_column("version")`, `.safe_delete("is_deleted")`.
+- Never wrap the adapter in `Arc::new`; `PostgresAdapter::connect` returns `Arc<Self>`.
+- Authorization: roles are rows with a per-module permission matrix. Protect a router with `Guard::new(db, "<module>", Some("created_by"))` + `authorize` from `backend/src/authz.rs`; it inserts the tenant `Scope`. Never filter `tenant_id` by hand.
+- Record sensitive state changes with `log_audit_event` (`backend/src/modules/audit/mod.rs`).
+- Custom routes: describe them in `backend/src/openapi.rs`, then run `node scripts/gen-api.mjs`.
 
-2. **Frontend (Svelte 5 Runes & `svelte-multistyle-ui`)**:
-   - Use Svelte 5 runes (`$state`, `$derived`, `$props`, `$bindable`).
-   - Style strictly with `--t-*` CSS design tokens; never hardcode color values.
-   - Support dynamic switching across 13 visual styles (`material`, `fluent`, `brutalist`, `pixel`, etc.) and 10 color themes.
-   - Handle ETag / If-Match optimistic locking headers on REST interactions.
+## Frontend (Svelte 5 runes, `svelte-multistyle-ui`)
 
-3. **Pluggable Persistence Dual-Mode**:
-   - **Non-Scalable / Local Dev**: SQLite (`sqlite://...` or `sqlite::memory:`) + In-Memory Session Store (`MemorySessionStore`).
-   - **Scalable / Production**: PostgreSQL (`postgres://...`) + Redis Session Store (`RedisSessionStore`).
+- Use runes (`$state`, `$derived`, `$props`, `$bindable`) and library components; page rules are in the `ux-design` skill.
+- Call the API only through `$lib/api`, never raw `fetch`.
+- Style with `--t-*` tokens only. The user switches between 12 styles and 10 themes at runtime, so never hardcode a color, style or theme.
+- Versioned records: send the loaded `version` on save; on `409` re-fetch (see `frontend/src/lib/edit.svelte.ts`).
 
-4. **Testing & Quality Assurance**:
-   - Write OQ tests named with AC ids for every Good/Bad/Default criterion; apply a coverage gate only when the requirement brief enables one.
-   - Run integration tests with `tower::ServiceExt::oneshot`.
-   - Ensure tests run cleanly against ephemeral PostgreSQL mounted on `tmpfs` (in RAM) via `npm test` and `scripts/test-with-postgres-tmpfs.mjs`.
+## Persistence modes
+
+- Local: PostgreSQL (Compose) with `CACHE_STORE=memory`.
+- Production: PostgreSQL with `CACHE_STORE=redis` + `REDIS_URL`.
+- Write migrations in PostgreSQL DDL.
+
+## Testing
+
+- Integration tests go in `backend/tests/integration_tests.rs` (`setup(Opts::default())`, `uniq("prefix")`); name OQ tests after their AC ids (Good / Bad / Default cases).
+- `pnpm run test -- --fast` between changes; `pnpm run test` before pushing.
+- Backend only: `node scripts/test-with-postgres-tmpfs.mjs` (tmpfs PostgreSQL, needs Docker).

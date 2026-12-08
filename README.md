@@ -1,6 +1,6 @@
 # SPRR: Full-Stack Webapp Template
 
-> **S**velte 5 + **P**ostgres/SQLite + **R**ust (`dbmr`) + **R**edis/Memory Store  
+> **S**velte 5 + **P**ostgres + **R**ust (`dbmr`) + **R**edis/Memory Store  
 > Engineered **Agent-First** for human builders and autonomous AI coding agents.
 
 [![Rust](https://img.shields.io/badge/Rust-Axum%200.8-orange.svg)](https://www.rust-lang.org/)
@@ -31,10 +31,8 @@ graph TD
         AuthMid --> DBMR
     end
 
-    subgraph Storage ["Pluggable Persistence Tier"]
-        DBMR -->|DATABASE_TYPE| DB_Switch{Database Adapter}
-        DB_Switch -->|postgres| PG[(PostgreSQL<br/>Scalable Production)]
-        DB_Switch -->|sqlite| SQLite[(SQLite<br/>Non-scalable / Dev)]
+    subgraph Storage ["Persistence Tier"]
+        DBMR --> PG[(PostgreSQL)]
 
         AuthMid -->|CACHE_STORE| Sess_Switch{Rate-limit Store}
         Sess_Switch -->|redis| Redis[(Redis<br/>Distributed Session)]
@@ -48,7 +46,7 @@ graph TD
 |---|---|---|---|
 | **Backend** | Rust + Axum 0.8 | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio |
 | **Frontend** | Svelte 5 (Vite) | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
-| **Database** | PostgreSQL | SQLite | `PostgresAdapter` / `SqliteAdapter` |
+| **Database** | PostgreSQL | PostgreSQL (Docker) | `PostgresAdapter` |
 | **Session Store** | Redis | In-Memory (`RwLock`) | `RedisSessionStore` / `MemorySessionStore` |
 
 ---
@@ -90,10 +88,9 @@ pnpm run init
 | Optional argument | Effect |
 | --- | --- |
 | `pnpm run init -- my-app` | Use `my-app` as the project name. |
-| `pnpm run init -- --db=sqlite` | Configure a local SQLite file and the in-memory cache. |
-| `pnpm run init -- my-app --db=postgres --registry=ghcr.io/org --deploy=ssh` | Configure PostgreSQL, container registry, and deploy target. |
+| `pnpm run init -- my-app --registry=ghcr.io/org --deploy=ssh` | Configure PostgreSQL, container registry, and deploy target. |
 
-For an existing project, edit `DATABASE_TYPE` and `DATABASE_URL` in `.env`, using [`.env.example`](.env.example) as a reference.
+For an existing project, edit `DATABASE_URL` in `.env`, using [`.env.example`](.env.example) as a reference.
 
 ### Core Commands
 
@@ -136,7 +133,7 @@ For production, start from `.env.production.example` (every required variable, w
 
 #### Mode A: Local development
 
-PostgreSQL on port 5432 is the default. Start the Compose `postgres` service or set `DATABASE_URL` to your own server. Compose reads `SESSION_SECRET` from the `.env` created by init. If you create `.env` manually, provide a random value of at least 32 characters. Choose SQLite in `.env` for development without an external database.
+PostgreSQL on port 5432 is the default. Start the Compose `postgres` service or set `DATABASE_URL` to your own server. Compose reads `SESSION_SECRET` from the `.env` created by init. If you create `.env` manually, provide a random value of at least 32 characters.
 
 ```bash
 # Terminal 1: Start Rust backend using .env
@@ -166,16 +163,12 @@ docker compose up -d --build
 The frontend adopts the familiar **SvelteKit directory-based routing convention** while remaining a pure client-side Single Page Application (SPA):
 ```
 frontend/src/routes/
-├── +layout.svelte        # Global shell: header, nav links, auth gate, toast container
+├── +layout.svelte        # Global shell: topbar Settings link, Superadmin sidebar, auth gate, toast container
 ├── +page.svelte          # Public landing page / authenticated dashboard (/)
+├── settings/+page.svelte # Tabbed Settings (Jobs, Audit Trail, API Keys, Team & Roles, Identity Providers, Health, Profile)
 ├── login/+page.svelte    # Password sign-in, registration, TOTP/Passkey MFA & SSO (/login)
-├── items/+page.svelte    # Tenant-isolated items CrudView (/items)
-├── jobs/+page.svelte     # Durable async jobs queue & cron schedules (/jobs)
-├── audit/+page.svelte    # Immutable ALCOA+ Audit Trail CrudView (/audit)
 ├── tenants/+page.svelte  # Workspaces CrudView: switch, billing, lock/archive (/tenants)
-├── api-keys/+page.svelte # Role-bound API keys (/api-keys)
-├── admin/                # Tabbed Members, Invites, Roles (/admin), Role Editor (/admin/roles/[id]), Superadmin SSO (/admin/providers)
-├── profile/+page.svelte  # Password, QR 2FA, Passkey MFA, active sessions (/profile)
+├── admin/roles/[id]/     # Role permissions editor (/admin/roles/[id])
 ├── reset-password/ verify-email/ accept-invite/   # Emailed-link landing pages
 └── +error.svelte         # 404 Not Found error view
 ```
@@ -190,7 +183,7 @@ frontend/src/routes/
 - **Route guards**: `ACCESS` in `$lib/router/index.svelte.ts` maps paths to `public`, `auth`, or `[module, action]`; `session.can(module, action)` hides nav and actions. The API enforces the same rules regardless.
 - **409 handling**: `EditStore` (`$lib/edit.svelte.ts`) sends the loaded `version`; on conflict it keeps your draft and offers *reload* or *overwrite*.
 - **i18n**: `t('key')` from `$lib/i18n.svelte`; dictionaries in `$lib/locales/{en,es,hi,zh,de}.json` (English fallback).
-- **Tests**: `npm run test:frontend` (svelte-check + vitest), `npm run test:e2e` (Playwright: boots a throwaway SQLite backend + Vite; first run `pnpm exec playwright install chromium` in `frontend/`).
+- **Tests**: `npm run test:frontend` (svelte-check + vitest), `npm run test:e2e` (Playwright: boots a backend + Vite; first run `pnpm exec playwright install chromium` in `frontend/`).
 
 ### External sign-in
 
@@ -245,7 +238,7 @@ Resources with `.safe_delete("is_deleted")` flag rows rather than purging them:
 `npm run gen:crud -- <table> <field:type[!]>...` writes:
 - `migrations/{up,down}/<ts>_create_<table>.sql`: table with `tenant_id`, `version`, `is_deleted`, audit columns; registers the RBAC module (`business = true`) and gives every existing role the same access it has to `items`.
 - `backend/src/modules/<table>/mod.rs`: dbmr model + router behind the RBAC guard (own/tenant/global scopes, optimistic locking, soft delete).
-- `frontend/src/routes/<table>/+page.svelte`: list/create/edit/delete via `CrudPage`, with 409 handling.
+- `frontend/src/routes/<table>/+page.svelte`: full `CrudView` screen: list, search, filters, sort, paging, export, view/create/edit form.
 - Wiring at the `gen:crud` markers in `lib.rs`, `modules/mod.rs`, the router `ACCESS` map and the nav.
 
 Types: `string`, `text`, `integer`, `numeric`, `boolean`, `datetime`; `!` marks required. New workspaces get Manager/Member/Viewer defaults for every `business` module.
@@ -254,19 +247,17 @@ Types: `string`, `text`, `integer`, `numeric`, `boolean`, `datetime`; `!` marks 
 
 ## 6. Testing & Quality Verification
 
-`pnpm run test` reads `DATABASE_TYPE` from `.env` (defaulting to PostgreSQL). With SQLite, the suite uses an in-memory database and cache. With PostgreSQL, `docker-compose.test.yml` starts (or reuses) an in-memory `tmpfs` PostgreSQL server on `127.0.0.1:5433` and creates/drops an isolated database per run.
+`pnpm run test` starts (or reuses) an in-memory `tmpfs` PostgreSQL server on `127.0.0.1:5433` via `docker-compose.test.yml` and creates/drops an isolated database per run.
 
 ```bash
 # Run full unified verification suite (Clippy, svelte-check, Vitest, audits, Trivy, backend + E2E tests)
 pnpm run test
 
-# Run backend tests directly on tmpfs PostgreSQL or in-memory SQLite
+# Run backend tests directly on tmpfs PostgreSQL
 node scripts/test-with-postgres-tmpfs.mjs
-node scripts/test-with-postgres-tmpfs.mjs --sqlite
 
 # Run Playwright E2E directly
 node scripts/test-with-postgres-tmpfs.mjs --e2e
-node scripts/test-with-postgres-tmpfs.mjs --e2e --sqlite
 
 # Stop the reusable test PostgreSQL container when done
 docker compose -f docker-compose.test.yml stop

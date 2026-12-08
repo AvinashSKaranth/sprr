@@ -1,6 +1,6 @@
 ---
 name: multistyle-ui
-description: Build standalone HTML pages with multistyle-ui, a framework-free classless CSS UI library (12 styles, 30 themes, light/dark) loaded from a CDN, optionally with Alpine.js. Use when the user wants a plain HTML/CSS/JS page or prototype with polished components (buttons, forms, modals, drawers, toasts, tabs, tables, command palette, charts, code, icons), asks for Material/Fluent/Brutalist/Neon-style pages without React or a build step, or mentions multistyle-ui, `MS.set`, or `style-*`/`theme-*`/`mode-*` classes. Not for React (use react-multistyle-ui) or Tailwind/Bootstrap questions.
+description: Build standalone HTML pages with multistyle-ui, a framework-free classless CSS UI library (12 styles, 30 themes, light/dark) loaded from a CDN, optionally with Alpine.js. Use when the user wants a plain HTML/CSS/JS page or prototype with polished components (buttons, forms, modals, drawers, toasts, tabs, tables, command palette, charts, code, icons), asks for Material/Fluent/Brutalist/Neon-style pages without React or a build step, or mentions multistyle-ui, `MS.set`, or `style-*`/`theme-*`/`mode-*` classes. In SPRR this is for the standalone `.spec/<REQ>/wireframe.html` prototype only. Not for the Svelte app in `frontend/` (use svelte-multistyle-ui: different class names and tokens), React, or Tailwind/Bootstrap questions.
 ---
 
 # multistyle-ui
@@ -74,5 +74,6 @@ Chart.js `chart.js@4.x.x/dist/chart.umd.min.js`; Mermaid `mermaid@11.4.1/dist/me
 - Script order: multistyle first, then Alpine; add-on libs `defer`, any order.
 - Use real `<dialog>`, `<button>`, `<label>`; icon-only controls need `aria-label`; `.ms-icon` gets `aria-hidden="true"` plus text.
 - Do not override `--ms-*` tokens on body unless using theme-custom.
+- Tokens here are `--ms-*` and themes are `theme-blue`, `theme-ocean`, ...; the Svelte library uses `--t-*` and a different theme list (no `blue`, has `default`). Never mix the two.
 - Inline `<script>` in dynamically inserted HTML will not run; call MS APIs explicitly.
 - Template ids (dialogs, tab panels) must be unique per page.

@@ -33,7 +33,7 @@
 <div class="dashboard-page">
   {#if !session.isAuthenticated}
     <section class="landing-hero">
-      <span class="hero-badge">Svelte 5 &bull; Postgres/SQLite &bull; Rust Axum &bull; Redis/Cookie</span>
+      <span class="hero-badge">Svelte 5 &bull; Postgres &bull; Rust Axum &bull; Redis/Memory</span>
       <h1>SPRR Full-Stack Template</h1>
       <p class="hero-subtitle">
         An Agent-First web application architecture engineered with Svelte 5 runes,
@@ -82,34 +82,18 @@
     </div>
 
     <!-- Quick Navigation Hub -->
-    <div class="cards-grid">
-      <a href="/jobs" class="dashboard-card">
-        <div class="card-icon"><i class={iconClass} aria-hidden="true">work_history</i></div>
-        <div class="card-body">
-          <h3>Background Jobs &amp; Cron</h3>
-          <p>Durable async job queue with checkpointing, retry backoff, dead-letter recovery, and cron schedules.</p>
-        </div>
-        <div class="card-action">Go to Jobs &rarr;</div>
-      </a>
-
-      <a href="/audit" class="dashboard-card">
-        <div class="card-icon"><i class={iconClass} aria-hidden="true">history</i></div>
-        <div class="card-body">
-          <h3>Audit Trail</h3>
-          <p>Immutable GxP and ALCOA+ audit logs recording all data mutations, user identity, and timestamped actions.</p>
-        </div>
-        <div class="card-action">View Audit Logs &rarr;</div>
-      </a>
-
-      <a href="/tenants" class="dashboard-card">
-        <div class="card-icon"><i class={iconClass} aria-hidden="true">apartment</i></div>
-        <div class="card-body">
-          <h3>Tenants & Workspaces</h3>
-          <p>Switch between multi-tenant environments dynamically and provision new workspace organizations.</p>
-        </div>
-        <div class="card-action">Manage Tenants &rarr;</div>
-      </a>
-    </div>
+    {#if session.user?.is_superadmin}
+      <div class="cards-grid">
+        <a href="/tenants" class="dashboard-card">
+          <div class="card-icon"><i class={iconClass} aria-hidden="true">apartment</i></div>
+          <div class="card-body">
+            <h3>Tenants &amp; Workspaces</h3>
+            <p>Switch between multi-tenant environments dynamically and provision new workspace organizations.</p>
+          </div>
+          <div class="card-action">Manage Tenants &rarr;</div>
+        </a>
+      </div>
+    {/if}
 
     <!-- Architecture & Features Callout -->
     <div class="features-section">

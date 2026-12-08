@@ -1,6 +1,6 @@
 ---
 name: adversarial-review
-description: Tool-agnostic adversarial code, security, OQ, and defensive-default review skill for SPRR. Can be executed by an independent AI CLI or agent (Claude, Codex, AGY, OpenCode, Pi, etc.) after all tickets are built and before opening a PR.
+description: Adversarial code, security, OQ-coverage and fail-closed-default review of an SPRR diff, run by an independent agent or CLI (Claude, Codex, AGY, OpenCode, Pi). Use after the build skill finishes a module, before opening or merging a PR, or when asked to review a diff.
 ---
 
 # Adversarial Review (SPRR)
@@ -31,7 +31,7 @@ Pass its output (plus `git diff`) to the LLM reviewer below.
 
 ## 2. Step 2: Run LLM Adversarial Review with Any Agent / CLI
 
-Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) and the selected requirement's `stories.md`:
+Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) and the requirement's `.spec/<REQ-dir>/stories.md` (replace `REQ-001-BaseApp` below with the requirement under review):
 
 - **Claude Code:**
   ```bash
@@ -64,7 +64,12 @@ Provide the reviewer with the git diff (`git diff main...HEAD` or `git diff`) an
 3. **Data Integrity & Security (ALCOA+ / OWASP):**
    - Are sensitive state changes recorded in `audit_logs`?
    - Are secrets (`client_secret_enc`, `totp_secret`, `password_hash`, tokens) excluded from API responses and logs?
-   - Are SQL queries parameterized (`?`) with zero raw user-input interpolation?
+   - Are SQL queries parameterized (`?` placeholders + `&[DbValue]`, as in `st.db.query(sql, &params)`) with zero raw user-input interpolation?
+5. **Fit with the rest of the app** (read `backend/src/util.rs`, `frontend/src/lib/`, and the modules this one depends on, not only the diff):
+   - Does any new function copy one that already exists (error replies, paging, slugs, audit wrappers, validators)? `HIGH`: it must be shared.
+   - Can a user actually reach every new screen from the app (nav entry, link, or button), as a role that is allowed to?
+   - Does the module apply the same rule as the modules it touches (same permission for the same action, same meaning of a status, same limits)?
+   - Is there leftover trial code (spike or demo routes, unused endpoints, commented-out blocks)?
 4. **Frontend & UX Consistency:**
    - Does the frontend avoid raw `fetch` (uses `$lib/api`), avoid showing raw internal IDs/GUIDs, and handle loading/error/empty states gracefully?
 
@@ -77,4 +82,6 @@ The reviewer must output findings ordered by severity:
 - **`HIGH`** — Missing OQ bad-case test, missing defensive default causing 500/panic, missing audit log.
 - **`MEDIUM` / `LOW`** — Edge-case UX, validation gap, or non-blocking hardening.
 
-**Gate:** All `CRITICAL` and `HIGH` findings must be fixed and re-tested before `raise-pr.mjs` or merging.
+Every finding cites `file:line`. If there are none, say so in one line.
+
+**Gate:** All `CRITICAL` and `HIGH` findings must be fixed and re-tested (`pnpm run test -- --fast`) before running `.agents/skills/build/scripts/raise-pr.mjs` or merging.

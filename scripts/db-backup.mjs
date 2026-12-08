@@ -54,7 +54,7 @@ if (mode === 'backup') {
     fs.writeFileSync(out, run('pg_dump', ['--format=custom', '--no-owner', db], { maxBuffer: 1 << 30 }));
   } else {
     const url = env('DATABASE_URL');
-    if (!url?.startsWith('postgres')) throw new Error('DATABASE_URL must be a postgres:// URL (SQLite: copy the .db file).');
+    if (!url?.startsWith('postgres')) throw new Error('DATABASE_URL must be a postgres:// URL.');
     run('pg_dump', ['--format=custom', '--no-owner', `--file=${out}`, url]);
   }
   console.log(`✔ Backup written to ${path.relative(root, out)} (${fs.statSync(out).size} bytes)`);

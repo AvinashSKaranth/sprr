@@ -2,7 +2,7 @@
   "name": "sprr",
   "version": "0.1.0",
   "private": true,
-  "description": "SPRR Full-Stack Webapp Template: Svelte 5 + Postgres/SQLite + Rust (dbmr) + Redis/Memory",
+  "description": "SPRR Full-Stack Webapp Template: Svelte 5 + Postgres + Rust (dbmr) + Redis/Memory",
   "scripts": {
     "init": "node scripts/init.mjs",
     "dev": "node scripts/dev.mjs",

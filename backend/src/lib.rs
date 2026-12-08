@@ -28,7 +28,7 @@ pub mod modules;
 pub mod util;
 
 use authz::{principal_middleware, AuthzState};
-use config::{CacheKind, Config, DatabaseKind};
+use config::{CacheKind, Config};
 use db::Db;
 use middleware::{
     rate_limit_middleware, security_headers_middleware, RateLimitConfig, RateLimiter,
@@ -69,7 +69,12 @@ impl AppOptions {
         Self {
             job_workers: std::env::var("JOB_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
             job_registry: handlers::registry(),
-            rate_limits: (100, 20),
+            // Per client per minute. Raise RATE_LIMIT_GLOBAL / RATE_LIMIT_AUTH where one address
+            // legitimately sends everything (the E2E run, a trusted gateway).
+            rate_limits: (
+                std::env::var("RATE_LIMIT_GLOBAL").ok().and_then(|v| v.parse().ok()).unwrap_or(100),
+                std::env::var("RATE_LIMIT_AUTH").ok().and_then(|v| v.parse().ok()).unwrap_or(20),
+            ),
             providers: AuthProvidersConfig::from_env(),
         }
     }
@@ -138,10 +143,7 @@ pub async fn build_app(
     let health_state = HealthState {
         db: db.clone(),
         metrics: metrics.clone(),
-        database_type: match config.database_kind {
-            DatabaseKind::Postgres => "postgres".into(),
-            DatabaseKind::Sqlite => "sqlite".into(),
-        },
+        database_type: "postgres".into(),
         session_store_type: "database".into(),
     };
 

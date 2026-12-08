@@ -221,7 +221,7 @@ impl JobRunner {
     }
 
     /// Claims up to `batch` due jobs in one statement; concurrent workers never get the
-    /// same row (SKIP LOCKED on Postgres, serialised writes on SQLite).
+    /// same row (`FOR UPDATE SKIP LOCKED`).
     async fn claim(&self) -> ApiResult<Vec<RowMap>> {
         let db = &self.db;
         let t = ts(now());
@@ -374,7 +374,7 @@ impl JobRunner {
     }
 }
 
-/// `enabled` comes back as Bool on SQLite and Postgres alike; kept for schedule listings.
+/// Schedule JSON representation for schedule listings.
 pub fn schedule_json(r: &RowMap) -> Value {
     json!({
         "schedule_id": get_i64(r, "schedule_id"),

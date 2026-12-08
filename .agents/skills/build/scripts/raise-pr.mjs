@@ -104,7 +104,7 @@ if (!fs.existsSync(storiesPath)) {
     ...tickets.flatMap((t) => (t.acceptanceCriteria || []).map(acId)),
     ...features.flatMap((f) => [...(f.acceptanceCriteria || []), ...(f.e2eAcceptanceCriteria || [])]),
   ].filter(Boolean).map((s) => String(s).toUpperCase()));
-  const specAcs = new Set((fs.readFileSync(storiesPath, "utf8").match(/\bAC-\d{3,}-[GBD]?\d{2,}\b/gi) || []).map((s) => s.toUpperCase()));
+  const specAcs = new Set((fs.readFileSync(storiesPath, "utf8").match(/\bAC-\d{3,}-[GBDR]?\d{2,}\b/gi) || []).map((s) => s.toUpperCase()));
   for (const id of specAcs) if (!claimed.has(id)) findings.push(`[UNCLAIMED_AC] ${id} is in stories.md but no ticket or feature claims it.`);
 }
 

@@ -17,7 +17,6 @@ const envPath = resolve(root, '.env');
 const fileEnv = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) : {};
 const cfg = { ...fileEnv, ...process.env };
 
-const dbType = (cfg.DATABASE_TYPE ?? 'postgres').toLowerCase();
 const dbUrl = cfg.DATABASE_URL ?? 'postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db';
 const backendPort = cfg.PORT ?? '3000';
 const frontendPort = cfg.FRONTEND_PORT ?? '5173';
@@ -37,10 +36,6 @@ function isTcpPortOpen(host, port, timeoutMs = 1000) {
 }
 
 async function ensureDatabase() {
-  if (dbType !== 'postgres') {
-    console.log(`[dev] Using ${dbType} database (${dbUrl}).`);
-    return;
-  }
 
   let host = '127.0.0.1';
   let port = '5432';
@@ -80,12 +75,11 @@ console.log(`  API (Backend):      http://localhost:${backendPort}`);
 console.log(`  OpenAPI Docs:       http://localhost:${backendPort}/docs`);
 console.log('==============================================================\n');
 
-const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const concurrentlyBin = resolve(root, 'node_modules/concurrently/dist/bin/concurrently.js');
 const child = spawn(
-  pnpmCmd,
+  process.execPath,
   [
-    'exec',
-    'concurrently',
+    concurrentlyBin,
     '-n',
     'backend,frontend',
     '-c',

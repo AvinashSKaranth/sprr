@@ -188,6 +188,7 @@ export const ACCESS: Record<string, Access> = {
   '/verify-email': 'public',
   '/accept-invite': 'public',
   '/profile': 'auth',
+  '/settings': 'auth',
   '/tenants': 'auth',
   '/jobs': ['jobs', 'read'],
   '/audit': ['audit', 'read'],

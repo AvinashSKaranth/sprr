@@ -20,6 +20,9 @@ if git diff $DIFF_RANGE | grep -E -i "private_key|BEGIN (RSA|EC|DSA|OPENSSH) PRI
 fi
 echo "   ✔ No secrets detected."
 
+# Spec drift (warning): code built outside grill → plan → build. The next /grill picks it up; CI blocks it.
+node .agents/skills/grill/scripts/spec-drift.mjs || true
+
 # 2. Comprehensive Quality & Security Suite (Tests, Clippy, Audit, Trivy & OQ Report)
 echo "🚀 2/3 Executing full deterministic verification suite..."
 node scripts/run-full-suite.mjs

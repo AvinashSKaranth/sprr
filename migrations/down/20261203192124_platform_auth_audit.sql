@@ -5,5 +5,4 @@
 
 DROP TABLE IF EXISTS platform_auth_audit;
 
--- @postgres
 DROP FUNCTION IF EXISTS prevent_platform_auth_audit_mutation();

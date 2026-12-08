@@ -274,9 +274,7 @@ async function runTrivyScan(dockerActive) {
 // Step 6: Backend Tests
 // ==============================================================================
 async function runBackendTests(env, oqTestFilters = null) {
-  const storageType = env.DATABASE_TYPE === 'sqlite'
-    ? 'In-memory SQLite'
-    : 'PostgreSQL on tmpfs (512 MiB)';
+  const storageType = 'PostgreSQL on tmpfs (512 MiB)';
   const modeLabel = oqTestFilters ? 'OQ-linked backend tests' : 'backend tests';
   console.log(`\n🧪 [6/7] Running ${modeLabel} with ${storageType}...`);
   const start = Date.now();
@@ -318,11 +316,10 @@ async function runBackendTests(env, oqTestFilters = null) {
 // ==============================================================================
 // Step 7: End-to-End Tests (Playwright)
 // ==============================================================================
-async function runE2ETests(sqlite) {
+async function runE2ETests() {
   console.log('\n🌐 [7/7] Running Playwright E2E tests...');
   const start = Date.now();
   const args = ['scripts/test-with-postgres-tmpfs.mjs', '--e2e'];
-  if (sqlite) args.push('--sqlite');
   const res = await spawnAsync('node', args);
   const duration = ((Date.now() - start) / 1000).toFixed(2);
   const output = res.stdout + res.stderr;
@@ -869,7 +866,7 @@ async function main(testEnv) {
   const rustTrack = (async () => {
     const clippy = await runClippy();
     const backend = await runBackendTests(testEnv);
-    const e2e = await runE2ETests(testEnv.DATABASE_TYPE === 'sqlite');
+    const e2e = await runE2ETests();
     return { clippy, backend, e2e };
   })();
 
@@ -927,13 +924,7 @@ async function main(testEnv) {
 }
 
 try {
-  const envPath = path.join(rootDir, '.env');
-  const config = fs.existsSync(envPath) ? parseEnv(fs.readFileSync(envPath, 'utf8')) : {};
-  const database = (config.DATABASE_TYPE ?? 'postgres').toLowerCase();
-  if (database !== 'sqlite' && database !== 'postgres') {
-    throw new Error('Set DATABASE_TYPE in .env to sqlite or postgres.');
-  }
-  await withTestDatabase(database === 'sqlite', main);
+  await withTestDatabase(main);
 } catch (err) {
   console.error('Fatal execution error:', err);
   process.exitCode = 1;

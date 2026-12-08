@@ -1,53 +1,47 @@
 ---
 name: token-efficiency
-description: Token-saving workflow and ruleset for SPRR covering RTK (Rust Token Killer) terminal compression, CodeGraph / targeted symbol lookup, Ponytail minimality/YAGNI coding, and concise agent communication. Use whenever running verbose CLI commands, exploring the codebase, or implementing changes to minimize token burn and context bloat.
+description: Token-saving rules for SPRR work - compact terminal output (rtk or quiet flags), targeted code lookup instead of whole-file reads (codegraph or grep), minimal diffs (ponytail), short replies. Use whenever running verbose CLI commands, exploring the codebase, or implementing a change.
 ---
 
 # Token-Saving Methods (SPRR)
 
-Reduce AI token consumption across the three main bloat boundaries: **Terminal (`RTK`)**, **Context (`CodeGraph` + Targeted Reads)**, and **Code Generation (`Ponytail` / YAGNI)**.
+This skill is the index. Details live in the [rtk](../rtk/SKILL.md), [codegraph](../codegraph/SKILL.md) and [ponytail](../ponytail/SKILL.md) skills; load one only when you need it.
 
----
+## 1. Terminal output
 
-## 1. Terminal Boundary — RTK (`rtk`) & Quiet Flags
-
-When `rtk` (Rust Token Killer) is available on `PATH`, prefix noisy CLI commands with `rtk` so stdout/stderr is compressed before entering the context window:
+If `rtk --version` works, prefix noisy commands with `rtk`:
 
 ```bash
 rtk git status
 rtk git diff
 rtk cargo test --manifest-path backend/Cargo.toml
 rtk cargo clippy --manifest-path backend/Cargo.toml
-rtk pnpm --prefix frontend check
+rtk pnpm --dir frontend check
 ```
 
-If `rtk` is not installed, use quiet/compact flags:
-- `git status --short` / `git diff --stat`
-- `cargo test -q` / `cargo clippy -q`
-- Pipe long logs through `Select-Object -Last 40` (PowerShell) or `tail -n 40` (bash).
+If `rtk` is missing, do not install it; use quiet flags:
 
----
+- `git status --short`, `git diff --stat`
+- `cargo test -q`, `cargo clippy -q`
+- Long logs: pipe through `tail -n 40` (bash) or `Select-Object -Last 40` (PowerShell).
 
-## 2. Context Boundary — CodeGraph & Targeted Reading
+The project gates (`pnpm run test -- --fast`, `pnpm run test`) already print a summary; run them as they are.
 
-Avoid dumping entire files or directory trees into context:
-1. **Use CodeGraph / Symbol Search First:** If a CodeGraph MCP/CLI index is configured, query call-sites and symbol definitions instead of scanning folders. Otherwise use `rg -n "<symbol>"`.
-2. **Bounded Reads Only:** Always read only the needed line range (`StartLine`–`EndLine`, under ~150 lines), never whole large files.
-3. **Never Re-Read Unchanged Files:** Rely on lines already in context unless the file changed.
-4. **Pre-Filter Diffs Before Review:** Run `node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs` so reviewers inspect flagged hunks instead of raw multi-thousand-line diffs.
+## 2. Reading code
 
----
+1. Find the symbol first: `codegraph explore "<question>"` when `.codegraph/` exists, otherwise `rg -n "<symbol>" backend/src frontend/src`.
+2. Read only the line range you need, not the whole file.
+3. Do not re-read a file that has not changed since you last read it.
+4. Before a review, run `node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs` and inspect the flagged hunks first.
 
-## 3. Code Generation Boundary — Ponytail (Minimality / YAGNI)
+## 3. Writing code
 
-Before creating new abstractions, files, or dependencies, climb the minimality ladder:
-1. **Reuse Existing Stack Primitives:** Check `dbmr`, `svelte-multistyle-ui` (`CrudView`, `Modal`, `Tabs`, `Stepper`, `Select`), `$lib/api`, and existing `backend/src/modules/` helpers first.
-2. **No Speculative Dependencies:** Do not add npm or Cargo crates when stdlib, Axum, `dbmr`, or Svelte 5 runes already solve the task.
-3. **Smallest Clean Diff:** Prefer a focused 10-line helper or parameterized table over premature multi-file factories.
+Before adding a file, abstraction or dependency:
 
----
+1. Reuse what exists: `node scripts/gen-crud.mjs` for a new resource, `dbmr` models/routers, `svelte-multistyle-ui` components (`CrudView`, `Modal`, `Tabs`, `Stepper`, `Select`), `$lib/api`, helpers in `backend/src/modules/`.
+2. Do not add an npm package or Cargo crate when std, Axum, `dbmr` or Svelte 5 runes already do the job.
+3. Make the smallest diff that fully solves the task.
 
-## 4. Communication Boundary
+## 4. Replies
 
-- Keep replies concise; reference file paths with `file://` links instead of pasting large code blocks back to the user.
-- For ultra-compressed responses when requested, use the `caveman` skill.
+Keep replies short. Reference code as `path:line` instead of pasting large blocks back.

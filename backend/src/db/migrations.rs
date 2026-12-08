@@ -28,21 +28,19 @@ pub fn resolve_migrations_dir() -> Option<PathBuf> {
     None
 }
 
-/// Filter dialect-tagged blocks (`-- @postgres`, `-- @sqlite`, `-- @all`)
-pub fn filter_sql_for_dialect(sql: &str, is_postgres: bool) -> String {
+/// Filter dialect-tagged blocks (`-- @postgres`, `-- @all`), skipping `-- @sqlite`
+/// for backwards compatibility with older migration files.
+pub fn filter_sql_for_postgres(sql: &str) -> String {
     let mut out = String::new();
     let mut include = true;
 
     for line in sql.lines() {
         let trimmed = line.trim();
-        if trimmed.eq_ignore_ascii_case("-- @postgres") {
-            include = is_postgres;
+        if trimmed.eq_ignore_ascii_case("-- @postgres") || trimmed.eq_ignore_ascii_case("-- @all") {
+            include = true;
             continue;
         } else if trimmed.eq_ignore_ascii_case("-- @sqlite") {
-            include = !is_postgres;
-            continue;
-        } else if trimmed.eq_ignore_ascii_case("-- @all") {
-            include = true;
+            include = false;
             continue;
         }
         if include {
@@ -52,16 +50,6 @@ pub fn filter_sql_for_dialect(sql: &str, is_postgres: bool) -> String {
     }
 
     out
-}
-
-/// Adapt PostgreSQL-style DDL statements to run cleanly on SQLite
-pub fn adapt_sql_for_sqlite(sql: &str) -> String {
-    filter_sql_for_dialect(sql, false)
-        .replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
-        .replace("SERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
-        .replace("TIMESTAMPTZ", "TEXT")
-        .replace("JSONB", "TEXT")
-        .replace("NOW()", "datetime('now', 'utc')")
 }
 
 /// Split an SQL script by semicolon while ignoring comments, string literals,
@@ -158,21 +146,12 @@ pub fn split_sql_statements(sql: &str) -> Vec<String> {
 /// Ensure the schema migrations tracking table exists
 pub async fn ensure_migrations_table(
     db: &dyn DatabaseAdapter,
-    is_postgres: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let ddl = if is_postgres {
-        "CREATE TABLE IF NOT EXISTS _migrations (
-            id SERIAL PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE,
-            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        )"
-    } else {
-        "CREATE TABLE IF NOT EXISTS _migrations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE,
-            applied_at TEXT NOT NULL DEFAULT (datetime('now', 'utc'))
-        )"
-    };
+    let ddl = "CREATE TABLE IF NOT EXISTS _migrations (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )";
 
     db.query(ddl, &[]).await?;
     Ok(())
@@ -199,9 +178,8 @@ pub async fn get_applied_migrations(
 /// Run all unapplied migrations found in migrations/up/ in ascending filename order
 pub async fn run_migrations(
     db: &dyn DatabaseAdapter,
-    is_postgres: bool,
 ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
-    ensure_migrations_table(db, is_postgres).await?;
+    ensure_migrations_table(db).await?;
     let applied = get_applied_migrations(db).await?;
     let applied_set: HashSet<String> = applied.into_iter().collect();
 
@@ -227,11 +205,7 @@ pub async fn run_migrations(
 
                 tracing::info!("Applying migration: {}", filename);
                 let raw_sql = fs::read_to_string(&path)?;
-                let sql = if is_postgres {
-                    filter_sql_for_dialect(&raw_sql, true)
-                } else {
-                    adapt_sql_for_sqlite(&raw_sql)
-                };
+                let sql = filter_sql_for_postgres(&raw_sql);
 
                 let stmts = split_sql_statements(&sql);
                 if stmts.is_empty() {
@@ -271,9 +245,8 @@ pub async fn run_migrations(
 #[allow(dead_code)]
 pub async fn rollback_latest_migration(
     db: &dyn DatabaseAdapter,
-    is_postgres: bool,
 ) -> Result<Option<String>, Box<dyn std::error::Error + Send + Sync>> {
-    ensure_migrations_table(db, is_postgres).await?;
+    ensure_migrations_table(db).await?;
 
     let rows = db
         .query("SELECT name FROM _migrations ORDER BY id DESC LIMIT 1", &[])
@@ -298,11 +271,7 @@ pub async fn rollback_latest_migration(
 
     tracing::info!("Rolling back migration: {}", latest_name);
     let raw_sql = fs::read_to_string(&down_file)?;
-    let sql = if is_postgres {
-        filter_sql_for_dialect(&raw_sql, true)
-    } else {
-        adapt_sql_for_sqlite(&raw_sql)
-    };
+    let sql = filter_sql_for_postgres(&raw_sql);
 
     let tx = Transaction::begin(db).await?;
     {
@@ -332,9 +301,8 @@ pub struct MigrationStatus {
 #[allow(dead_code)]
 pub async fn get_migration_status(
     db: &dyn DatabaseAdapter,
-    is_postgres: bool,
 ) -> Result<Vec<MigrationStatus>, Box<dyn std::error::Error + Send + Sync>> {
-    ensure_migrations_table(db, is_postgres).await?;
+    ensure_migrations_table(db).await?;
     let applied = get_applied_migrations(db).await?;
     let applied_set: HashSet<String> = applied.into_iter().collect();
 
@@ -365,18 +333,6 @@ pub async fn get_migration_status(
     Ok(result)
 }
 
-#[allow(dead_code)]
-pub async fn run_sqlite_migrations(db: &dyn DatabaseAdapter) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_migrations(db, false).await?;
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub async fn run_postgres_migrations(db: &dyn DatabaseAdapter) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_migrations(db, true).await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,8 +340,7 @@ mod tests {
     #[test]
     fn test_split_sql_statements_handles_comments_with_semicolons() {
         let sql = r#"
-        -- Note: Use standard SQL; runner adapts SERIAL -> INTEGER PRIMARY KEY AUTOINCREMENT
-        -- and TIMESTAMPTZ/JSONB -> TEXT when running on SQLite.
+        -- Note: Use standard PostgreSQL DDL.
         /* Block comment with ; inside */
         CREATE TABLE test (id INT);
         -- trailing comment;

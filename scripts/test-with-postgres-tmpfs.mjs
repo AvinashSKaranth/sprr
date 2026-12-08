@@ -10,9 +10,8 @@ import { withTestDatabase } from './test-database.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const args = process.argv.slice(2);
-const sqlite = args.includes('--sqlite');
 const e2e = args.includes('--e2e');
-const testArgs = args.filter(arg => arg !== '--sqlite' && arg !== '--e2e');
+const testArgs = args.filter(arg => arg !== '--e2e');
 
 function run(env) {
   if (!e2e) {
@@ -36,7 +35,7 @@ function run(env) {
 }
 
 try {
-  const result = await withTestDatabase(sqlite, run);
+  const result = await withTestDatabase(run);
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } catch (error) {

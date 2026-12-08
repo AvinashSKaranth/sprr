@@ -70,6 +70,17 @@ jobs:
         working-directory: frontend
         run: pnpm run build
 
+  spec-drift-gate:
+    name: Spec Drift (built ⇔ specified)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Everything built is in a spec, and .spec/as-built.json is current
+        run: node .agents/skills/grill/scripts/spec-drift.mjs --strict
+
   security-gate:
     name: Trivy Vulnerability Scan
     runs-on: ubuntu-latest

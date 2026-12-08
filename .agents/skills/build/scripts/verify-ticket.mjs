@@ -102,7 +102,8 @@ for (const relPath of ticketFiles(ticket)) {
       failures.push(`[FORBIDDEN_PLACEHOLDER] "${relPath}" contains ${f.name} in newly added content.`);
     }
   }
-  for (const s of SECRET_REGEXES) {
+  // Test fixtures hold throwaway credentials by design.
+  for (const s of /^(frontend\/e2e|backend\/tests)\//.test(toPosix(relPath)) ? [] : SECRET_REGEXES) {
     if (s.re.test(content)) {
       failures.push(`[SECRET_LEAK] "${relPath}" matched hardcoded ${s.name} pattern.`);
     }
@@ -121,12 +122,46 @@ const timeoutMs = Number(manifest.runtime?.verifyTimeoutMs ?? 600000);
 const commandResults = [];
 for (const cmd of ticket.verificationCommands || []) {
   const result = runCommand(cmd, { cwd, timeout: timeoutMs });
-  if (result.ok) {
+  // A cargo test filter that matches nothing exits 0: that is "no tests", not "tests pass".
+  if (result.ok && /test-with-postgres-tmpfs\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
+    failures.push(`[NO_TESTS] \`${cmd}\` ran 0 tests. Name the module's backend tests so they contain the filter word (e.g. <module>_ac_001_g01_...).`);
+  } else if (result.ok) {
     commandResults.push({ command: cmd, status: "PASSED", outputPreview: result.output.slice(-300) });
   } else {
     failures.push(`[COMMAND_FAILED] \`${cmd}\` exited non-zero:\n${result.output.slice(-1500)}`);
   }
 }
+
+// Every acceptance criterion of the module needs a named test: `AC-004-B01` in an E2E title or
+// `ac_004_b01` in a backend test name. Baseline AC-000-* and technical TAC-* are proved by the commands above.
+const walkFiles = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walkFiles(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
+const testText = [...walkFiles(path.join(cwd, "backend/tests")), ...walkFiles(path.join(cwd, "backend/src")).filter((f) => f.endsWith(".rs")), ...walkFiles(path.join(cwd, "frontend/e2e"))]
+  .map((f) => fs.readFileSync(f, "utf8")).join("\n").toLowerCase().replace(/-/g, "_");
+const acIds = (ticket.acceptanceCriteria || []).map((ac) => (typeof ac === "string" ? ac : ac.id || "")).map((s) => s.match(/AC-\d{3,}-[GBDR]\d{2,}/)?.[0]).filter((id) => id && !id.startsWith("AC-000-"));
+const untested = acIds.filter((id) => !testText.includes(id.toLowerCase().replace(/-/g, "_")));
+if (untested.length) failures.push(`[AC_UNTESTED] no test is named with: ${untested.join(", ")}. Add a backend test (\`<module>_ac_004_b01_...\`) or an E2E test title containing the id. If a criterion truly belongs to a later module, stop and report it; do not skip it.`);
+
+// A helper copied from another module (or one util.rs already has) must be shared, not written again.
+const rustFns = (file) => {
+  const src = fs.readFileSync(file, "utf8").split(/^#\[cfg\(test\)\]/m)[0], out = [];
+  for (const m of src.matchAll(/^\s*(pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)[^{;]*\{/gm)) {
+    let i = m.index + m[0].length, depth = 1;
+    while (depth && i < src.length) { if (src[i] === "{") depth++; else if (src[i] === "}") depth--; i++; }
+    out.push({ file: toPosix(path.relative(cwd, file)), name: m[2], pub: !!m[1], body: src.slice(m.index + m[0].length, i).replace(/\s+/g, " ").trim() });
+  }
+  return out;
+};
+const allFns = [...walkFiles(path.join(cwd, "backend/src/modules")), path.join(cwd, "backend/src/util.rs")].filter((f) => f.endsWith(".rs") && fs.existsSync(f)).flatMap(rustFns);
+const mine = new Set(ticketFiles(ticket).filter((f) => f.startsWith("backend/src/modules/")));
+const utilFns = new Set(allFns.filter((f) => f.file === "backend/src/util.rs").map((f) => f.name));
+// Same body anywhere, or a small private non-handler function with the same name in another module.
+const isHelper = (f) => !f.pub && f.body.length > 60 && f.body.length < 600 && !/State\(|Json\(/.test(f.body);
+const copies = allFns.filter((f) => mine.has(f.file)).flatMap((f) => {
+  if (utilFns.has(f.name)) return [`${f.file} fn ${f.name}: util.rs already has ${f.name}()`];
+  const twin = allFns.find((o) => o.file !== f.file && f.body.length > 60 && (o.body === f.body || (o.name === f.name && isHelper(f) && isHelper(o))));
+  return twin ? [`${f.file} fn ${f.name}: same helper as ${twin.file} fn ${twin.name}`] : [];
+});
+if (copies.length) failures.push(`[DUPLICATE_HELPER] move each to backend/src/util.rs (or make the existing one \`pub\`) and call it from both modules:\n    ${copies.join("\n    ")}`);
 
 if (failures.length > 0) {
   console.error(`❌ Verification Gate FAILED for ${ticketId}:\n` + failures.map((f) => `  - ${f}`).join("\n"));

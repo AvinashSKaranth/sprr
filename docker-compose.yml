@@ -42,7 +42,6 @@ services:
     environment:
       PORT: 3000
       HOST: 0.0.0.0
-      DATABASE_TYPE: postgres
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgrespassword}@postgres:5432/${POSTGRES_DB:-sprr_db}
       CACHE_STORE: redis
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET (32+ random chars)}

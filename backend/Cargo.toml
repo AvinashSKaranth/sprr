@@ -9,7 +9,7 @@ name = "sprr_backend"
 path = "src/lib.rs"
 
 [dependencies]
-dbmr = { version = "0.0.5", features = ["postgres", "sqlite"] }
+dbmr = { version = "0.0.5", features = ["postgres"] }
 axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["util"] }

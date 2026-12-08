@@ -1,7 +1,7 @@
 use std::sync::Arc;
-use dbmr::adapters::{PostgresAdapter, SqliteAdapter};
+use dbmr::adapters::PostgresAdapter;
 use dbmr::{DatabaseAdapter, DbValue, RowMap};
-use crate::config::{Config, DatabaseKind};
+use crate::config::Config;
 
 pub mod migrations;
 
@@ -13,47 +13,33 @@ pub mod migrations;
 #[derive(Clone)]
 pub struct Db {
     pub adapter: Arc<dyn DatabaseAdapter>,
-    pub pg: bool,
 }
 
 impl Db {
-    pub fn new(adapter: Arc<dyn DatabaseAdapter>, pg: bool) -> Self {
-        Self { adapter, pg }
+    pub fn new(adapter: Arc<dyn DatabaseAdapter>) -> Self {
+        Self { adapter }
     }
 
     pub async fn query(&self, sql: &str, params: &[DbValue]) -> Result<Vec<RowMap>, dbmr::AppError> {
-        if self.pg {
-            self.adapter.query(&number_placeholders(sql), params).await
-        } else {
-            self.adapter.query(sql, params).await
-        }
+        self.adapter.query(&number_placeholders(sql), params).await
     }
 
     /// Begin a transaction; run queries on the returned `Db`, then `tx.commit()`.
     /// Dropping both without commit rolls back.
     pub async fn begin(&self) -> Result<(dbmr::Transaction, Db), dbmr::AppError> {
         let tx = dbmr::Transaction::begin(self.adapter.as_ref()).await?;
-        let db = Db::new(tx.adapter(), self.pg);
+        let db = Db::new(tx.adapter());
         Ok((tx, db))
     }
 
-    /// Placeholder for a timestamp parameter (RFC 3339 text).
-    /// Row-claim suffix for `SELECT` subqueries: concurrent workers skip each other's rows on
-    /// Postgres; SQLite serialises writers, so the plain `UPDATE ... WHERE id IN (...)` is atomic.
+    /// Row-claim suffix for `SELECT` subqueries: concurrent workers skip each other's rows.
     pub fn skip_locked(&self) -> &'static str {
-        if self.pg {
-            " FOR UPDATE SKIP LOCKED"
-        } else {
-            ""
-        }
+        " FOR UPDATE SKIP LOCKED"
     }
 
+    /// Placeholder for a timestamp parameter (RFC 3339 text).
     pub fn ts(&self) -> &'static str {
-        if self.pg {
-            "CAST(? AS TIMESTAMPTZ)"
-        } else {
-            "?"
-        }
+        "CAST(? AS TIMESTAMPTZ)"
     }
 }
 
@@ -90,21 +76,10 @@ fn redact_url(url: &str) -> String {
 }
 
 pub async fn init_db(config: &Config) -> Result<Db, Box<dyn std::error::Error + Send + Sync>> {
-    match config.database_kind {
-        DatabaseKind::Sqlite => {
-            tracing::info!("Connecting to SQLite database: {}", redact_url(&config.database_url));
-            let adapter = SqliteAdapter::connect(&config.database_url).await?;
-            adapter.query("PRAGMA foreign_keys = ON;", &[]).await?;
-            migrations::run_sqlite_migrations(adapter.as_ref()).await?;
-            Ok(Db::new(adapter, false))
-        }
-        DatabaseKind::Postgres => {
-            tracing::info!("Connecting to PostgreSQL database: {}", redact_url(&config.database_url));
-            let adapter = PostgresAdapter::connect(&config.database_url).await?;
-            migrations::run_postgres_migrations(adapter.as_ref()).await?;
-            Ok(Db::new(adapter, true))
-        }
-    }
+    tracing::info!("Connecting to PostgreSQL database: {}", redact_url(&config.database_url));
+    let adapter = PostgresAdapter::connect(&config.database_url).await?;
+    migrations::run_migrations(adapter.as_ref()).await?;
+    Ok(Db::new(adapter))
 }
 
 #[cfg(test)]

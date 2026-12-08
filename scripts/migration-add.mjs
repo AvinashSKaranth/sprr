@@ -59,9 +59,7 @@ const upTemplate = `-- =========================================================
 -- Timestamp: ${timestamp} (${now.toISOString()})
 -- ==============================================================================
 
--- Write your forward DDL statements below.
--- Note: Use standard SQL; runner adapts SERIAL -> INTEGER PRIMARY KEY AUTOINCREMENT
--- and TIMESTAMPTZ/JSONB -> TEXT when running on SQLite.
+-- Write your forward DDL statements below (PostgreSQL DDL).
 
 `;
 
