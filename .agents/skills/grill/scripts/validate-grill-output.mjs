@@ -55,8 +55,21 @@ const wfActions = new Set([...attrIds("action"), ...specIds(/\bid:\s*['"](TR-\d+
 const wfStories = attrIds("story");
 const flowSteps = new Map([...scripts.matchAll(/\bid:\s*['"]((?:FLOW|EDGE)-\d+)['"][\s\S]*?steps:\s*\[([\s\S]*?)\]\s*\}/g)].map((m) => [m[1], (m[2].match(/\bsay:/g) || []).length]));
 const wfFlows = new Set([...attrIds("flow"), ...flowSteps.keys()]);
-const specText = [...scripts.matchAll(/\b(?:key|label):\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).join(" ");
-const wfText = norm(html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ") + " " + specText);
+// System columns are data-model internals (tenant scoping, optimistic-lock version,
+// timestamps): never user-facing form fields or columns, and never required by coverage.
+const isSystemField = (f) => ["tenant_id", "version", "is_deleted", "id", "recipient_id"].includes(f) || f.endsWith("_at");
+// Form ban is narrower than coverage exclusion: FK selects (team_id, owner_id, assignee…) are legitimate user inputs.
+const isSystemFormField = (f) => ["tenant_id", "version", "is_deleted", "id"].includes(f) || f.endsWith("_at");
+const specText = [...scripts.matchAll(/\bkey:\s*['"]([^'"]+)['"][\s\S]{0,60}?\blabel:\s*['"]([^'"]+)['"]/g)]
+  .filter((m) => !isSystemField(m[1])).map((m) => m[2]).join(" ");
+// Field coverage counts only visible product UI: <script> spec data and <details> dumps don't count.
+const visibleHtml = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<details\b[\s\S]*?<\/details>/gi, " ");
+const wfText = norm(visibleHtml.replace(/<[^>]+>/g, " ") + " " + specText);
+need(!/<summary\b[^>]*>(?:(?!<\/summary>).)*(field map|schema|entity map)/i.test(html), "[WIREFRAME] a spec/schema panel is visible in the product UI — fields belong in forms, columns, and detail views, not in a <details> dump");
+{
+  const sysFormFields = [...new Set([...scripts.matchAll(/\bkey:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).filter(isSystemFormField))];
+  need(!sysFormFields.length, `[WIREFRAME] forms expose system fields (${sysFormFields.join(", ")}): tenant_id / version / *_at are data-model columns, never user inputs — remove them from forms`);
+}
 need(!/\bdata-example\b/.test(html), "[WIREFRAME] EXAMPLE sections from wireframe-shell.html are still present; replace them with the requirement's screens");
 need(/id=["']wf-demo["']/.test(html) && /\bwf-fab\b/.test(html), "[WIREFRAME] Demo controls must be the shell's FAB + right drawer (#wf-demo), not a bar in the product UI");
 
@@ -77,11 +90,29 @@ need(usIds.length, "[SCHEMA] stories.md defines no US-xxx stories");
 need(flowIds.length, "[SCHEMA] brd.md defines no FLOW-xx journeys");
 
 for (const id of scrIds) need(wfScreens.has(id), `[WIREFRAME_GAP] ${id} has no data-screen="${id}" section`);
+// Workflow patterns: overlay SCRs (slide-over, modal, tab, wizard step, inline, split) are hosted
+// inside their host screen's section — a standalone route for one means the workflow was flattened
+// into pages. Workflow compositions in screens.md are where FLOW steps get their patterns.
+if (!/Workflow compositions/.test(screens)) warnings.push("screens.md has no '## Workflow compositions' section: declare each FLOW's steps with surface patterns (see templates.md)");
+{
+  const routedScreens = new Set([...scripts.matchAll(/screen:\s*['"](SCR-\d+)['"]/g)].map((m) => m[1]));
+  for (const block of screens.split(/^###\s+(?=SCR-\d+)/m).slice(1)) {
+    const id = block.match(/^SCR-\d+/)?.[0];
+    if (!id) continue;
+    const pattern = block.match(/\*\*Pattern:\*\*\s*([a-z-]+)/i)?.[1]?.toLowerCase();
+    if (!pattern) { warnings.push(`${id} declares no Pattern (page | slide-over | modal | inline | tab | wizard-step | split)`); continue; }
+    if (pattern !== "page" && routedScreens.has(id)) errors.push(`[PATTERN_GAP] ${id} is declared '${pattern}' but has a route to a standalone page: host it inside its host screen (wireframe-components.md pattern 1) or re-decide the pattern in screens.md`);
+  }
+}
 // One file holding every module comes out thin: past 10 screens the wireframe is written one module file at a time.
 if (!moduleFiles) need(scrIds.length <= 10, `[WIREFRAME_SPLIT] ${scrIds.length} screens in a single wireframe.html. Use the split layout: copy wireframe-shell.html to wireframe/index.html and write one wireframe/NN-<module>.html per module (see wireframe-guide.md); build-wireframe.mjs assembles wireframe.html.`);
 else {
   need(moduleFiles.length, "[WIREFRAME_SPLIT] wireframe/ has index.html but no module files (wireframe/01-<module>.html, ...)");
-  need(!/data-screen=["']SCR-\d/.test(fs.readFileSync(path.join(dir, "wireframe", "index.html"), "utf8")), "[WIREFRAME_SPLIT] wireframe/index.html contains product screens; move each section into its module file");
+  // The shell Inbox section may carry the requirement's inbox SCR id (guide: extend it, don't duplicate it).
+  const indexHtml = fs.readFileSync(path.join(dir, "wireframe", "index.html"), "utf8");
+  const inboxScreen = (indexHtml.match(/path:\s*['"]\/inbox['"]\s*,\s*screen:\s*['"](SCR-\d+)['"]/) || [])[1];
+  const indexSansInbox = inboxScreen ? indexHtml.split('data-screen="' + inboxScreen + '"').join('').split("data-screen='" + inboxScreen + "'").join('') : indexHtml;
+  need(!/data-screen=["']SCR-\d/.test(indexSansInbox), "[WIREFRAME_SPLIT] wireframe/index.html contains product screens; move each section into its module file (the shell Inbox section may carry the inbox SCR id)");
   for (const f of moduleFiles) {
     const src = fs.readFileSync(f, "utf8"), n = new Set(src.match(/data-screen=["']SCR-[\w-]+/g) || []).size;
     need(src.length <= 60000 && n <= 10, `[WIREFRAME_SPLIT] ${path.basename(f)} holds ${n} screens in ${Math.round(src.length / 1000)} KB; keep a module file under 10 screens and 60 KB (split it in two files)`);
@@ -110,6 +141,84 @@ const edgeNeed = Math.min(10, Math.ceil(edgeIds.length * 0.75)); // ponytail: th
 if (edgeIds.length - edgeMissing.length < edgeNeed) {
   errors.push(`[EDGE_GAP] only ${edgeIds.length - edgeMissing.length}/${edgeIds.length} edge cases can be played in the wireframe (need ${edgeNeed}): add a spec().flows entry with id 'EDGE-xx' (3+ steps, the last one a \`see\` of the blocked reason or error) for ${edgeMissing.join(", ")}`);
 } else if (edgeMissing.length) warnings.push(`edge cases not playable in the wireframe: ${edgeMissing.join(", ")}`);
+// Edge messages must be the exact words the user sees, transcribed from the answers — paraphrases ("Field error") fail.
+for (const line of brd.split("\n")) {
+  const m = line.match(/^\|\s*`?(EDGE-\d+)`?[^|]*\|[^|]*\|[^|]*\|\s*([^|]+)\|/);
+  if (!m) continue;
+  const sees = m[2].trim();
+  const quoted = /["“]/.test(sees);
+  const words = sees.split(/\s+/).filter(Boolean).length;
+  need(quoted || words >= 5, `[EDGE_MSG] ${m[1]} user-sees text is a paraphrase ("${sees}"): transcribe the exact message from the answers (quoted) or a full sentence`);
+}
+// One screen per surface: duplicate titles mean tabs/views got flattened into parallel screens.
+{
+  const titles = new Map();
+  for (const m of screens.matchAll(/^###\s+(SCR-\d+)\s+(.+)$/gm)) {
+    const t = m[2].trim().toLowerCase();
+    if (titles.has(t)) errors.push(`[SCREEN_DUP] ${m[1]} duplicates the title of ${titles.get(t)} ("${m[2].trim()}"): one screen per surface — tabs live inside their detail screen, not as separate SCRs`);
+    else titles.set(t, m[1]);
+  }
+}
+// Reverse traceability: the wireframe must not invent screens the spec never declared.
+// Check every data-screen id (including non-numeric default shell sections, which
+// survive copy-paste unless deliberately claimed by the spec or removed).
+const allScreenIds = new Set([...wfScreens, ...[...html.matchAll(/data-screen=["']([^"']+)["']/g)].map((m) => m[1]).filter((id) => /^[A-Z][A-Z0-9_-]*$/.test(id))]);
+for (const id of allScreenIds) {
+  if (id.startsWith("BASE")) continue;
+  need(scrIds.includes(id), `[SCREEN_EXTRA] ${id} exists in the wireframe but is not declared in screens.md: remove the undeclared section (route, nav entries) or declare it in screens.md`);
+}
+// Row affordances + icon-over-text (ux §1; grill Rule 12 interaction packet): frequent
+// row actions act in place; compact/repeated controls are icons, not words. Spec-side
+// naming is a hard gate (discovery failure); wireframe marker checks are warnings
+// (wf-prio-bars / wf-assign-btn are the catalog conventions, not the only markup).
+{
+  const specAll = screens + "\n" + brd;
+  const hasField = (f) => new RegExp(`^\\|\\s*\`?${f}\`?\\s*\\|`, "m").test(domain);
+  const hasAssignees = hasField("assignees?");
+  const hasPriority = hasField("priority");
+  if (hasAssignees && !/(row|board card)[^\n]{0,140}(assignee|avatar|person_add)[^\n]{0,140}(button|picker|popover|icon)|(assignee|avatar)[^\n]{0,100}(button|picker|popover)[^\n]{0,100}(row|board card|without opening)/i.test(specAll)) {
+    errors.push("[AFFORDANCE_GAP] an entity has assignees but screens.md/brd.md never name an in-row assignee button/picker (assign from the row without opening detail): name it in Content/Actions and add an assign-from-row FLOW step");
+  }
+  if (hasPriority && !/signal[- ]bars?|prio[-_ ]bars?/i.test(specAll)) {
+    errors.push("[AFFORDANCE_GAP] an entity has priority but screens.md/brd.md never name signal-bar priority (click cycles low → medium → high → urgent): name the icon affordance in Content/Actions and add a priority-cycle FLOW step");
+  }
+  const buttonTexts = [...visibleHtml.matchAll(/<(?:button|a)\b([^>]*)>([\s\S]*?)<\/(?:button|a)>/gi)]
+    .map((m) => ({ attrs: m[1], text: m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() }));
+  const detailsBtns = buttonTexts.filter((b) => /\bDetails\b/.test(b.text) && !/role=["']tab["']/i.test(b.attrs));
+  if (detailsBtns.length) warnings.push(`[ROW_DETAILS] ${detailsBtns.length} per-row "Details" button/link(s) in the wireframe: row/name click opens detail — remove the Details affordance (ux §1 row affordances)`);
+  if (hasPriority && /<t[dh]\b[^>]*>[\s\S]{0,160}?<select\b[^>]*x-model="[^"]*priority/i.test(visibleHtml)) {
+    warnings.push("[ROW_PRIORITY] priority is a <select> inside a table cell: rows use the signal-bar click-cycle icon (wf-prio-bars + campaign for urgent), never a text select");
+  }
+  if (hasPriority && !/prio[-_ ]bars?|signal[-_ ]bars?|Click to change priority/i.test(visibleHtml)) {
+    warnings.push("[ROW_PRIORITY] no signal-bar priority control in the wireframe (catalog wf-prio-bars, campaign icon when urgent): priority in rows/cards is an icon click-cycle, not text or a badge");
+  }
+  if (hasAssignees && !/wf-assign-btn|toggleRowAssign|rowAssign/i.test(visibleHtml)) {
+    warnings.push("[ROW_ASSIGN] no row assignee button in the wireframe (catalog wf-assign-btn popover, person_add when unassigned): assignees on rows/cards need an in-place picker button");
+  }
+  // Library-first routing (wireframe guide + catalog §§18-19): rich-text fields need the
+  // library editor, file fields need a dropzone — stand-in textarea/text inputs are defects.
+  const fieldRows = [...domain.matchAll(/^\|\s*`?([a-z][a-z0-9_]*)`?\s*\|\s*([^|]+)\|/gm)];
+  const richFields = fieldRows.filter((m) => /rich/.test(m[2])).map((m) => m[1]);
+  if (richFields.length && !/data-ms-editor/.test(visibleHtml)) {
+    warnings.push(`[EDITOR_GAP] rich-text field(s) ${richFields.join(", ")} but no library editor (data-ms-editor) in the wireframe: render the MultiStyle editor add-on (guide routing table, catalog §18), never a <textarea> stand-in`);
+  }
+  const fileFields = fieldRows.filter((m) => /\bfile\b/.test(m[2])).map((m) => m[1]);
+  if (fileFields.length && !/class="[^"]*dropzone|type=["']file["']/.test(visibleHtml)) {
+    warnings.push(`[UPLOAD_GAP] file field(s) ${fileFields.join(", ")} but no upload dropzone in the wireframe: render .dropzone file inputs (catalog §19, generic forms type:'file'), never filename text inputs`);
+  }
+  const iconLabels = ["Add", "Edit", "Delete", "List", "Board", "Calendar"];
+  const textBtns = buttonTexts.filter((b) => iconLabels.includes(b.text) && !/bulk/i.test(b.attrs));
+  if (textBtns.length) {
+    const counts = iconLabels.map((l) => [l, textBtns.filter((b) => b.text === l).length]).filter(([, n]) => n).map(([l, n]) => `${l} ×${n}`).join(", ");
+    warnings.push(`[ICON_TEXT] ${textBtns.length} text-only compact button(s) (${counts}): icons over text — add (+), edit (pencil), delete (trash), view_list/view_column/calendar_month switcher, each with an aria-label; keep words only on primary/confirm/destructive actions`);
+  }
+}
+// The screenshot audit is part of the build, not optional polish (ux skill §§5–6).
+need(fs.existsSync(path.join(dir, "ux-review.md")), "[UX_REVIEW] ux-review.md missing: run the ux skill AUDIT (screenshot-walk at desktop+mobile widths, severity findings with builder directives) and fix severity ≥3 before handoff");
+{
+  const uxReview = fs.existsSync(path.join(dir, "ux-review.md")) ? fs.readFileSync(path.join(dir, "ux-review.md"), "utf8") : "";
+  if (uxReview && !/Phase 7b/.test(uxReview)) warnings.push("[UX_TRIAGE] ux-review.md has no Phase 7b triage (practice fixes vs stakeholder-class findings): classify every finding, fix practice defects silently, and record stakeholder-class findings as Agent Decisions in the handoff — no post-build question round");
+}
 // Three edge cases per two modules is the floor: rules about the domain (deletes with dependents, loops, people leaving,
 // outsider boundaries, invalid dates), not only field-length limits.
 const edgeFloor = Math.max(5, Math.ceil(1.5 * (domain.match(/^## Module:/gm) || []).length));
@@ -158,7 +267,7 @@ for (const block of domain.split(/^###\s+(?=ENT-\d+)/m).slice(1)) {
   const ent = block.match(/^ENT-\d+/)[0];
   const body = block.split(/^#{2,4}\s/m)[0];
   const fields = [...body.matchAll(/^\|\s*`?([a-z][a-z0-9_]*)`?\s*\|/gm)].map((m) => m[1]).filter((f) => !["field", "role", "id"].includes(f));
-  const missing = fields.filter((f) => !wfText.includes(norm(f)));
+  const missing = fields.filter((f) => !isSystemField(f) && !wfText.includes(norm(f)));
   if (missing.length) errors.push(`[FIELD_GAP] ${ent} fields not visible in wireframe: ${missing.join(", ")}`);
 }
 
@@ -168,7 +277,7 @@ const qaDir = path.join(dir, "qa");
 if (!wireframeOnly && fs.existsSync(qaDir)) {
   const ledger = fs.existsSync(path.join(qaDir, "decisions.md")) ? fs.readFileSync(path.join(qaDir, "decisions.md"), "utf8") : "";
   const rounds = fs.readdirSync(qaDir).map((f) => f.match(/^round-(\d+)-answers\.md$/)?.[1]).filter(Boolean);
-  const unlogged = rounds.filter((n) => !new RegExp(`^[-*|\s]*R${n}-Q\d+`, "m").test(ledger));
+  const unlogged = rounds.filter((n) => !new RegExp(`^[-*|\\s]*R${n}-Q\\d+`, "m").test(ledger));
   if (unlogged.length) errors.push(`[DECISIONS] qa/decisions.md has no \`R<round>-Q<n>: <outcome> → <ids>\` lines for round(s) ${unlogged.join(", ")}. Reread those questions and answers, log each settled outcome in full, and make sure each one is in domain/screens/stories/brd.`);
 }
 

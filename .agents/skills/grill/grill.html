@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grill build process — waits, phases and gates</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 2rem auto; max-width: 1100px; padding: 0 1rem; color: #1a1a2e; background: #f7f8fa; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  .sub { color: #555; margin-top: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin: 1rem 0; font-size: .9rem; }
+  .chip { display: inline-block; width: .9em; height: .9em; border-radius: .2em; margin-right: .35em; vertical-align: -.08em; border: 1px solid #0003; }
+  .card { background: #fff; border: 1px solid #e2e5ec; border-radius: .75rem; padding: 1rem 1.25rem; }
+  .mermaid { display: flex; justify-content: center; overflow-x: auto; }
+  ul { line-height: 1.55; }
+  code { background: #eef1f6; padding: .05em .3em; border-radius: .3em; }
+</style>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "default", flowchart: { curve: "linear", htmlLabels: true, nodeSpacing: 42, rankSpacing: 52 } });
+</script>
+</head>
+<body>
+<h1>Grill build process</h1>
+<p class="sub">Agent plans alone → <strong>one wait</strong> (or zero, if the input spec already settles everything) → artifacts → wireframe → validate → audit → fix → handoff. No planned round after the build.</p>
+
+<div class="legend">
+  <span><span class="chip" style="background:#e8f0fe"></span>Agent work (no wait)</span>
+  <span><span class="chip" style="background:#fef3c7"></span>The user wait</span>
+  <span><span class="chip" style="background:#e6f4ea"></span>Builder / gates</span>
+  <span><span class="chip" style="background:#fce8e6"></span>Decision</span>
+  <span><span class="chip" style="background:#f3e8fd"></span>Handoff / dev-PM</span>
+</div>
+
+<div class="card">
+<div class="mermaid">
+flowchart TD
+    START(["Ask received<br/>or settled spec file given"]) --> P0
+
+    subgraph PLAN["Agent-side planning — no user wait"]
+        P0["Phase 0 · Readiness<br/>glossary + as-built + spec-drift<br/>writes as-is.md"]
+        P1["Phase 1 · Domain research<br/>research.md"]
+        P2["Phase 2 · Module map proposed<br/>tenancy mapping · modules · roles"]
+        P3["Phase 3 · Full plan drafted<br/>per module: features · fields · lifecycles<br/>permissions · screens + patterns · workflows<br/>outcomes · edge cases · people changes<br/>API inventory: operations + purpose + RBAC<br/>+ cross-module · impact sections"]
+        P4["Phase 4 · Platform defaults drafted<br/>style · interaction feel · persistence<br/>coverage gate"]
+        P0 --> P1 --> P2 --> P3 --> P4
+    end
+
+    P4 --> SETTLED{"Input spec already<br/>settles the checklist?"}
+    SETTLED -- "yes (seed-full)" --> P5
+    SETTLED -- "no" --> WAIT
+
+    WAIT["<b>THE ONE WAIT</b><br/>round-01-questions.md — single questionnaire<br/>all modules + cross-module + impact + platform<br/>+ Agent Decisions block (accept/edit)<br/>30-60 questions in one file"]
+    WAIT --> ANS["Stakeholder answers once<br/>decisions.md ledger updated"]
+
+    ANS --> P5
+    subgraph BUILD["Uninterrupted build — user not waited on again"]
+        P5["Phase 5 · Artifacts<br/>brief · domain (+ API &amp; webhooks)<br/>brd (FLOW/EDGE/FR/NFR) · screens · stories"]
+        P6A["Phase 6 · Wireframe builder<br/>reads ux skill BUILD + catalog<br/>module files, smoke after each"]
+        P5 --> P6A
+    end
+
+    P6A --> VAL{"Validator + smoke pass?<br/>gates: traceability · AFFORDANCE_GAP<br/>UX_REVIEW · SCREEN_EXTRA"}
+    VAL -- "gaps listed" --> FIX1["Fix every gap<br/>re-run until exit 0"]
+    FIX1 --> VAL
+    VAL -- "pass" --> AUDIT
+
+    AUDIT["Phase 7 · UX audit (ux §§5-6)<br/>screenshot walk per route + width<br/>FLOW traces · friction count · five states<br/>severity findings → ux-review.md"]
+    AUDIT --> TRIAGE{"Phase 7b triage<br/>per finding"}
+
+    TRIAGE -- "practice defect" --> FIX2["Fix silently<br/>re-screenshot to verify"]
+    FIX2 --> AUDIT
+    TRIAGE -- "stakeholder-class" --> DECIDE["Decide + record<br/>Agent Decision / ASM<br/>NO post-build round"]
+    DECIDE --> SEV{"All sev ≥3 fixed<br/>or decided + recorded?"}
+    SEV -- "no" --> FIX2
+    SEV -- "yes" --> HANDOFF
+
+    HANDOFF["Present wireframe + summary<br/>modules · screens · APIs · ADs/ASMs<br/>→ handoff to /plan"]
+    HANDOFF -.-> DEVPM["Later changes: hand-rolled<br/>by developer / PM<br/>(not a grill round)"]
+
+    classDef agent fill:#e8f0fe,stroke:#3b6fe0,color:#12254d;
+    classDef wait fill:#fef3c7,stroke:#b45309,color:#4a2c04;
+    classDef gate fill:#e6f4ea,stroke:#2e7d46,color:#0f3520;
+    classDef decision fill:#fce8e6,stroke:#c0392b,color:#4d130d;
+    classDef hand fill:#f3e8fd,stroke:#7c3aed,color:#2d1060;
+
+    class P0,P1,P2,P3,P4,ANS agent;
+    class WAIT wait;
+    class P5,P6A,VAL,AUDIT,FIX1,FIX2 gate;
+    class SETTLED,TRIAGE,SEV decision;
+    class HANDOFF,DEVPM,DECIDE hand;
+</div>
+</div>
+
+<h2>Reading the chart</h2>
+<ul>
+  <li><strong>Waits: at most one.</strong> The yellow node is the only user interruption in the whole process. Everything before it is agent research/planning; everything after it is uninterrupted build work. If a settled spec is supplied (seed-full mode), the wait count is <strong>zero</strong>.</li>
+  <li><strong>The plan is complete before anyone is asked.</strong> The questionnaire carries concrete proposals for every module — features, fields, lifecycles, permissions, screen patterns, workflows, outcomes, edge cases, people changes, and the API table (endpoint, purpose, RBAC/tenant scope, events) — so the stakeholder corrects a finished plan in one pass.</li>
+  <li><strong>Validator gates</strong> (green decision) must pass before audit: full traceability (SCR/ENT/TR/US/FLOW), verbatim edge messages, no duplicate/undeclared screens (including leftover default shell sections), affordances named in spec (<code>AFFORDANCE_GAP</code>), and the UX audit file present (<code>UX_REVIEW</code>).</li>
+  <li><strong>Audit triage, not a round.</strong> Practice defects are fixed silently and re-verified; stakeholder-class findings become recorded Agent Decisions in the handoff. There is deliberately no arrow from the audit back to the user.</li>
+  <li><strong>After handoff</strong>, changes are hand-rolled by the developer/PM on the delivered artifacts (dashed node) — not a planned agent round.</li>
+</ul>
+<p class="sub">Companion to <code>.agents/skills/grill/SKILL.md</code> (Phases 0–7b). Requires network access to the Mermaid CDN to render.</p>
+</body>
+</html>

@@ -20,7 +20,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn, spawnSync } from 'child_process';
 import { parseEnv } from 'node:util';
-import { withTestDatabase } from './test-database.mjs';
+import { withTestDatabase } from './test.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -319,7 +319,7 @@ async function runBackendTests(env, oqTestFilters = null) {
 async function runE2ETests() {
   console.log('\n🌐 [7/7] Running Playwright E2E tests...');
   const start = Date.now();
-  const args = ['scripts/test-with-postgres-tmpfs.mjs', '--e2e'];
+  const args = ['scripts/test.mjs', '--e2e'];
   const res = await spawnAsync('node', args);
   const duration = ((Date.now() - start) / 1000).toFixed(2);
   const output = res.stdout + res.stderr;

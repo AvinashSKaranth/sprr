@@ -7,7 +7,7 @@ subagent: true
 skills:
   - .agents/skills/dbmr
   - .agents/skills/svelte-multistyle-ui
-  - .agents/skills/ux-design
+  - .agents/skills/ux
   - .agents/skills/grill
   - .agents/skills/plan
   - .agents/skills/build
@@ -37,19 +37,18 @@ You work in the SPRR template. Read the root [`AGENTS.md`](../../AGENTS.md) firs
 
 ## Frontend (Svelte 5 runes, `svelte-multistyle-ui`)
 
-- Use runes (`$state`, `$derived`, `$props`, `$bindable`) and library components; page rules are in the `ux-design` skill.
+- Use runes (`$state`, `$derived`, `$props`, `$bindable`) and library components; page rules are in the `ux` skill (§§1–4).
 - Call the API only through `$lib/api`, never raw `fetch`.
 - Style with `--t-*` tokens only. The user switches between 12 styles and 10 themes at runtime, so never hardcode a color, style or theme.
 - Versioned records: send the loaded `version` on save; on `409` re-fetch (see `frontend/src/lib/edit.svelte.ts`).
 
-## Persistence modes
+## Persistence (PostgreSQL + Redis)
 
-- Local: PostgreSQL (Compose) with `CACHE_STORE=memory`.
-- Production: PostgreSQL with `CACHE_STORE=redis` + `REDIS_URL`.
+- Local & Production: PostgreSQL with `CACHE_STORE=redis` + `REDIS_URL`.
 - Write migrations in PostgreSQL DDL.
 
 ## Testing
 
 - Integration tests go in `backend/tests/integration_tests.rs` (`setup(Opts::default())`, `uniq("prefix")`); name OQ tests after their AC ids (Good / Bad / Default cases).
 - `pnpm run test -- --fast` between changes; `pnpm run test` before pushing.
-- Backend only: `node scripts/test-with-postgres-tmpfs.mjs` (tmpfs PostgreSQL, needs Docker).
+- Backend only: `node scripts/test.mjs` (tmpfs PostgreSQL, needs Docker).

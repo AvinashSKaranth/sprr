@@ -90,8 +90,8 @@ if (!provenCommit) {
 } else if (git(["merge-base", "--is-ancestor", provenCommit, "HEAD"], true) === null) {
   findings.push(`[STALE_EVIDENCE] Release was proven at ${provenCommit.slice(0, 7)}, which is not in this branch's history. Re-run verify-release.mjs.`);
 } else {
-  const specRel = toPosix(path.relative(process.cwd(), path.dirname(manifestPath))) + "/";
-  const changed = (git(["diff", "--name-only", provenCommit, "HEAD"], true) || "").split("\n").filter((p) => p && !p.startsWith(specRel));
+  // Post-release-gate changes under .spec/ are legitimate (spec-drift snapshot, evidence, review-log).
+  const changed = (git(["diff", "--name-only", provenCommit, "HEAD"], true) || "").split("\n").filter((p) => p && !p.startsWith(".spec/"));
   if (changed.length > 0) findings.push(`[STALE_EVIDENCE] Files changed after the release gate ran: ${changed.join(", ")}. Re-run verify-release.mjs.`);
 }
 

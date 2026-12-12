@@ -13,4 +13,4 @@ node scripts/gen-api.mjs
 
 Then customise: constraints and foreign keys in the migration, column rules and hooks in the model, and custom routes (lifecycle transitions, reports) next to the generated router. Describe custom routes in `../openapi.rs` and re-run `gen-api`.
 
-Rules: `AGENTS.md` §5–§6. Patterns to copy: `files/mod.rs` (model + generated router), `api_keys/mod.rs` (custom handlers), `audit::log_audit_event`, `outbox::queue`. Tests: `backend/tests/integration_tests.rs`, run with `node scripts/test-with-postgres-tmpfs.mjs <filter>`. Shared helpers live in `util.rs` (error replies, `page_window`) and `audit::record`; a helper two modules need goes there, never a second private copy.
+Rules: `AGENTS.md` §5–§6. Patterns to copy: `files/mod.rs` (model + generated router), `api_keys/mod.rs` (custom handlers), `audit::log_audit_event`, `outbox::queue`. Tests: `backend/tests/integration_tests.rs`, run with `node scripts/test.mjs <filter>`. Shared helpers live in `util.rs` (error replies, `page_window`) and `audit::record`; a helper two modules need goes there, never a second private copy.

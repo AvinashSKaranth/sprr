@@ -24,4 +24,4 @@
 
 ## 4. Database Migrations
 - Migration files applied: `{{MIGRATION_FILES}}`
-- Backward-compatibility verified on SQLite and PostgreSQL.
+- Backward-compatibility verified on PostgreSQL.

@@ -3,7 +3,7 @@
  * Shared helpers for build scripts (orchestrator, verify-ticket, verify-feature, verify-release, raise-pr).
  *
  * The lock computation MUST stay byte-for-byte compatible with the copy in
- * skills/plan/scripts/validate-plan-dag.mjs (enforced by test/lock-compat.test.mjs).
+ * skills/plan/scripts/validate-plan-dag.mjs — change one, change both, then re-seal.
  */
 
 import { execSync } from "node:child_process";
@@ -33,7 +33,7 @@ export const loadManifest = (manifestPath) => {
 };
 
 /**
- * v3 manifests list `modules`; each module is its own ticket AND its own feature gate.
+ * v4 manifests list `modules`; each module is its own ticket AND its own feature gate.
  * Expose them as non-enumerable `tickets`/`features` (plus per-module `featureId`/`tickets`)
  * so every build script works unchanged and JSON.stringify still writes only `modules`.
  * KEEP IN SYNC with skills/plan/scripts/validate-plan-dag.mjs (expandModules).
@@ -98,6 +98,15 @@ export const computeLock = (manifest) => {
           return { id: acId(ac), text: acText(ac) };
         }),
         verificationCommands: t.verificationCommands || [],
+        dependsOn: t.dependsOn || [],
+        design: t.design || null,
+        proves: t.proves || [],
+        deferredCriteria: t.deferredCriteria || [],
+        oq: (manifest.oqDelta?.toAdd || []).filter((e) => e.module === t.id),
+        scope: t.scope || [],
+        filesToModify: t.filesToModify || [],
+        contextContract: manifest.contextContract || {},
+        parallel: t.parallel === true,
       }),
     );
   }
@@ -134,10 +143,12 @@ export const loadLock = (manifestPath) => {
 
 export const sealManifest = (manifestPath, manifest, previousSealedAt) => {
   const computed = computeLock(manifest);
+  const contextHash = sha256(canonicalJSON(manifest.contextContract || {}));
   const lock = {
     ...computed,
     sealedAt: new Date().toISOString(),
-    planHash: sha256(canonicalJSON({ ticketLocks: computed.ticketLocks, featureLocks: computed.featureLocks, runtimeLock: computed.runtimeLock })),
+    contextHash,
+    planHash: sha256(canonicalJSON({ ticketLocks: computed.ticketLocks, featureLocks: computed.featureLocks, runtimeLock: computed.runtimeLock, contextHash })),
   };
   const p = lockPathFor(manifestPath);
   fs.writeFileSync(p, JSON.stringify(lock, null, 2) + "\n", "utf8");

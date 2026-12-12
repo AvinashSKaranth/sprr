@@ -11,5 +11,5 @@ All data structures, models, storage operations, and APIs in this repository mus
 | **Accurate** | Data must be free from errors, conforming to strict validation and schemas. | Strict `dbmr` validation rules (`required`, `email`, `maxLength`, etc.), DB constraints (`UNIQUE`, foreign keys), and input sanitization. |
 | **+ Complete** | All metadata, including context, user role, and parent foreign keys, must accompany the record. | Audit trail captures full before/after diffs, tenant scope, and operation category. |
 | **+ Consistent** | Data operations must follow deterministic, ACID-compliant semantics. | Transactions for multi-row writes (`Transaction::begin(db.as_ref())`); no out-of-order mutations. |
-| **+ Enduring** | Data must remain intact across restarts, migrations, and service upgrades. | Persistent storage (PostgreSQL in production, SQLite in dev). Migrations must be non-destructive. |
+| **+ Enduring** | Data must remain intact across restarts, migrations, and service upgrades. | Persistent PostgreSQL storage in both dev and production. Migrations must be non-destructive. |
 | **+ Available** | Data must be accessible to authorized users when needed. | Paged queries (`list`), OpenAPI 3.1 documentation, health probes, and automated backups. |

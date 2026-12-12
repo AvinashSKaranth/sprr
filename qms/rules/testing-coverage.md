@@ -35,15 +35,13 @@ Before opening or merging a release PR, run an **Adversarial Review** (see [`.ag
 
 ---
 
-## 4. Storage Test Strategy (Postgres on `tmpfs` & SQLite In-Memory)
-1. **PostgreSQL on `tmpfs` (In-Memory RAM Mount):**
-   - `npm test`, `npm run test:backend`, and `npm run test:postgres` spin up ephemeral Postgres on `tmpfs` (`fsync=off -c synchronous_commit=off -c full_page_writes=off`) with zero disk residue.
-2. **In-Memory SQLite Fallback:**
-   - `npm run test:sqlite` or automatic fallback when Docker is unavailable.
+## 4. Storage Test Strategy (Postgres on `tmpfs` + Redis)
+1. **PostgreSQL on `tmpfs` & Ephemeral Redis:**
+   - `pnpm run test` and `node scripts/test.mjs` spin up ephemeral Postgres on `tmpfs` (`fsync=off -c synchronous_commit=off -c full_page_writes=off`) and ephemeral Redis via `docker-compose.test.yml` with zero disk residue.
 
 ## 5. Commands
 ```bash
-npm run test:backend    # Backend OQ & integration tests (Postgres tmpfs or SQLite)
-npm run test:frontend   # svelte-check + vitest
-npm test                # Full deterministic suite + OQ report
+node scripts/test.mjs   # Backend OQ & integration tests (Postgres tmpfs + Redis)
+pnpm --dir frontend check && pnpm --dir frontend test   # svelte-check + vitest
+pnpm run test           # Full deterministic suite + OQ report
 ```

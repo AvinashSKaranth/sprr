@@ -2,6 +2,7 @@
 // Wireframe smoke test: cold start at desktop and mobile, layout sanity, then replays every flow in
 // spec().flows by clicking like a reviewer would. Exit 1 on the first class of failure, listing all problems.
 import { createRequire } from "node:module";
+import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -44,6 +45,17 @@ const layoutCheck = () => {
     if (getComputedStyle(t).display !== "table") out.push(`table display is "${getComputedStyle(t).display}" (a class like .grid is breaking it)`);
     else if (th && td && Math.abs(th.getBoundingClientRect().left - td.getBoundingClientRect().left) > 4) out.push("table rows are not aligned with their headers");
   }
+  // Charts must render: a bar at 0 height or with a transparent background is the classic
+  // static-style + :style collision (Alpine replaces the whole attribute).
+  for (const b of document.querySelectorAll(".wf-chart-bar")) {
+    if (!b.offsetParent) continue;
+    const r = b.getBoundingClientRect(), bg = getComputedStyle(b).backgroundColor;
+    if (r.height < 2 || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") out.push("chart bar renders empty (0 height or transparent background): bind the full style object or use the .wf-chart-bar class, never mix static style with :style");
+  }
+  // System columns must never be user inputs.
+  for (const i of document.querySelectorAll("input[name], select[name], textarea[name]")) {
+    if (i.offsetParent && (/^(tenant_id|version|id)$/.test(i.name) || i.name.endsWith("_at"))) out.push(`form exposes system field "${i.name}" (data-model column, not a user input)`);
+  }
   for (const n of document.querySelectorAll("aside nav, .wf-side nav")) {
     if (!n.offsetParent) continue;
     const items = [...n.querySelectorAll("a, button")].filter(e => e.offsetParent);
@@ -67,11 +79,32 @@ try {
     const demo = await page.evaluate(() => !!document.querySelector("#wf-demo") && !!document.querySelector(".wf-fab"));
     if (!demo) problems.push("demo controls missing: keep the FAB (.wf-fab) and right drawer (#wf-demo) from wireframe-shell.html");
 
-    // Visit every non-detail route and check layout on each.
+    // Visit every non-detail route and check layout on each; save a screenshot per route as review evidence.
     const routes = await page.evaluate(() => (window.wf?.routes || []).filter(r => !r.path.includes(":")).map(r => r.path));
+    const shotDir = path.join(path.dirname(path.resolve(filename)), "shots", "smoke");
+    fs.mkdirSync(shotDir, { recursive: true });
     for (const r of routes) {
       await page.evaluate(p => (location.hash = p), r);
       await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(shotDir, `${width}-${r.replace(/[^a-z0-9]+/gi, "-")}.png`) }).catch(() => {});
+      for (const issue of await page.evaluate(layoutCheck)) problems.push(`${width}px ${r}: ${issue}`);
+    }
+    // Param routes (detail/nested views using the first fixture record for each entity) get screenshots + layout checks too.
+    const paramRoutes = await page.evaluate(() => {
+      const db = window.wf?.db || {};
+      const out = [];
+      for (const r of window.wf?.routes || []) {
+        if (!r.path.includes(":")) continue;
+        const entity = r.entity || Object.keys(db).find((k) => r.path.includes(`/${k}s/`));
+        const id = entity && db[entity]?.[0]?.id;
+        if (id) out.push(r.path.replace(/:[^/]+/, id));
+      }
+      return out;
+    });
+    for (const r of paramRoutes) {
+      await page.evaluate(p => (location.hash = p), r);
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: path.join(shotDir, `${width}-${r.replace(/[^a-z0-9]+/gi, "-")}.png`) }).catch(() => {});
       for (const issue of await page.evaluate(layoutCheck)) problems.push(`${width}px ${r}: ${issue}`);
     }
     if (errors.length) problems.push(`${width}px navigation: ${errors[0]}`);
@@ -85,7 +118,16 @@ try {
   if (!flows.length) problems.push("no flows in spec().flows: every FLOW-xx needs a clickable step list");
   for (const f of flows) {
     const fail = msg => problems.push(`${f.id} step ${msg}`);
-    await page.evaluate(() => { location.hash = ""; window.wf.reset(); window.wf.role = window.wf.roles[0].id; window.wf.stopFlow(); });
+    // Reset data + UI state: overlay patterns (slide-over pane, palette, wizard) and an open
+    // form dialog from a previous flow must not leak into the next replay.
+    await page.evaluate(() => {
+      location.hash = ""; window.wf.reset(); window.wf.role = window.wf.roles[0].id; window.wf.stopFlow();
+      const wf = window.wf;
+      if ('paneId' in wf) wf.paneId = null;
+      if ('paletteOpen' in wf) wf.paletteOpen = false;
+      if ('wizStep' in wf) wf.wizStep = -1;
+      document.querySelectorAll('dialog[open]').forEach(d => { try { d.close(); } catch {} });
+    });
     await page.waitForTimeout(150);
     if (f.steps.length < 3 || !f.steps.some(s => s.see)) fail(`list: needs 3+ steps and at least one "see" check of the outcome`);
     let i = 0;

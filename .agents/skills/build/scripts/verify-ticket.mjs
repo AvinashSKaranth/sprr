@@ -123,7 +123,7 @@ const commandResults = [];
 for (const cmd of ticket.verificationCommands || []) {
   const result = runCommand(cmd, { cwd, timeout: timeoutMs });
   // A cargo test filter that matches nothing exits 0: that is "no tests", not "tests pass".
-  if (result.ok && /test-with-postgres-tmpfs\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
+  if (result.ok && /scripts\/(?:test-with-postgres-tmpfs|test)\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
     failures.push(`[NO_TESTS] \`${cmd}\` ran 0 tests. Name the module's backend tests so they contain the filter word (e.g. <module>_ac_001_g01_...).`);
   } else if (result.ok) {
     commandResults.push({ command: cmd, status: "PASSED", outputPreview: result.output.slice(-300) });
@@ -135,11 +135,37 @@ for (const cmd of ticket.verificationCommands || []) {
 // Every acceptance criterion of the module needs a named test: `AC-004-B01` in an E2E title or
 // `ac_004_b01` in a backend test name. Baseline AC-000-* and technical TAC-* are proved by the commands above.
 const walkFiles = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walkFiles(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
-const testText = [...walkFiles(path.join(cwd, "backend/tests")), ...walkFiles(path.join(cwd, "backend/src")).filter((f) => f.endsWith(".rs")), ...walkFiles(path.join(cwd, "frontend/e2e"))]
+const testText = [...walkFiles(path.join(cwd, "backend/tests")), ...walkFiles(path.join(cwd, "backend/src")).filter((f) => f.endsWith(".rs")), ...walkFiles(path.join(cwd, "frontend/e2e")), ...walkFiles(path.join(cwd, "frontend/src")).filter((f) => f.endsWith(".test.ts"))]
   .map((f) => fs.readFileSync(f, "utf8")).join("\n").toLowerCase().replace(/-/g, "_");
 const acIds = (ticket.acceptanceCriteria || []).map((ac) => (typeof ac === "string" ? ac : ac.id || "")).map((s) => s.match(/AC-\d{3,}-[GBDR]\d{2,}/)?.[0]).filter((id) => id && !id.startsWith("AC-000-"));
-const untested = acIds.filter((id) => !testText.includes(id.toLowerCase().replace(/-/g, "_")));
+const deferredIds = new Set((ticket.deferredCriteria || []).map((d) => d.id));
+const untested = acIds.filter((id) => !deferredIds.has(id) && !testText.includes(id.toLowerCase().replace(/-/g, "_")));
+if (deferredIds.size) warnings.push(`[DEFERRED_AC] ${[...deferredIds].join(", ")} proved later (deferredCriteria) — enforced at the qualification gate, not here.`);
 if (untested.length) failures.push(`[AC_UNTESTED] no test is named with: ${untested.join(", ")}. Add a backend test (\`<module>_ac_004_b01_...\`) or an E2E test title containing the id. If a criterion truly belongs to a later module, stop and report it; do not skip it.`);
+
+// OQ registration: this module's oqDelta entries must be registered in OQ_DEFINITIONS
+// (scripts/run-full-suite.mjs) with their planned test names present in the sources —
+// otherwise --fast and the qualification ticket silently skip them.
+{
+  const suitePath = path.join(cwd, "scripts/run-full-suite.mjs");
+  const suiteText = fs.existsSync(suitePath) ? fs.readFileSync(suitePath, "utf8") : "";
+  const deferredNorm = [...deferredIds].map((d) => d.toLowerCase().replace(/-/g, "_"));
+  const oqDocs = fs.existsSync(path.join(cwd, "qms/OQs")) ? fs.readdirSync(path.join(cwd, "qms/OQs")) : [];
+  for (const e of (manifest.oqDelta?.toAdd || []).filter((x) => x.module === ticket.id)) {
+    if (!oqDocs.some((f) => f.startsWith(e.id + "-"))) failures.push(`[OQ_DOC_MISSING] ${e.id} has no doc in qms/OQs/ — Plan raises OQ docs via CR before Build starts; if this branch lacks them, the CR is not merged yet.`);
+    if (!suiteText.includes(e.id)) failures.push(`[OQ_NOT_REGISTERED] ${e.id} (${e.title}) is defined in the plan's oqDelta but not in OQ_DEFINITIONS (scripts/run-full-suite.mjs). Register it at build or the fast suite and qualification will skip it.`);
+    else {
+      const segs = suiteText.split(/(?=id:\s*['"]OQ-)/g);
+      const seg = segs.find((s) => new RegExp(`id:\\s*['"]${e.id}['"]`).test(s)) || "";
+      for (const t of e.tests || []) if (!seg.includes(t)) failures.push(`[OQ_TESTS_NOT_IN_ENTRY] ${e.id} is registered but its tests[] in OQ_DEFINITIONS does not list ${t}.`);
+    }
+    for (const t of e.tests || []) {
+      const norm = t.toLowerCase().replace(/-/g, "_");
+      if (deferredNorm.some((d) => norm.includes(d))) continue; // deferred ACs are proved at qualification, not demanded here
+      if (!testText.includes(norm)) failures.push(`[OQ_TEST_MISSING] ${e.id} test ${t} not found in backend/frontend test sources.`);
+    }
+  }
+}
 
 // A helper copied from another module (or one util.rs already has) must be shared, not written again.
 const rustFns = (file) => {

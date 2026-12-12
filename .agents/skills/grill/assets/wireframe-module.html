@@ -8,6 +8,7 @@ wfModules.push({
       { path: '/tasks', screen: 'SCR-EX1', title: 'Tasks', module: 'Work', nav: true },
       { path: '/tasks/board', screen: 'SCR-EX2', title: 'Board', module: 'Work', nav: true },
       { path: '/tasks/:id', screen: 'SCR-EX3', title: 'Task', module: 'Work', entity: 'task' },
+      { path: '/tasks/overview', screen: 'SCR-EX4', title: 'Overview', module: 'Work', nav: true },
     ],
     // Permissions: role -> entity -> letters (c)reate (r)ead (u)pdate (d)elete. Own-record rules go in `owns`.
     perms: { admin: { task: 'crud' }, member: { task: 'cru' }, guest: { task: 'r' } }, // EXAMPLE
@@ -151,4 +152,22 @@ wfModules.push({
           </div>
         </template>
         <template x-if="!current('task')"><article class="wf-empty"><p>Task not found.</p><a href="#/tasks">Back to tasks</a></article></template>
+      </section>
+
+      <!-- Dashboard pattern (wireframe-components.md §5): stat cards + chart computed from db.
+           Chart bars bind the full style object — never mix static style with :style. -->
+      <section data-example data-screen="SCR-EX4" x-show="is('SCR-EX4')">
+        <div class="wf-head"><h1>Tasks overview</h1><button class="outline" @click="go('/tasks')">List</button></div>
+        <div class="wf-stats">
+          <article class="card wf-stat"><p class="wf-stat-n" x-text="list('task').length"></p><small>All tasks</small></article>
+          <template x-for="s in states.task" :key="s">
+            <article class="card wf-stat"><p class="wf-stat-n" x-text="list('task', { status: s }).length"></p><small x-text="human(s)"></small></article>
+          </template>
+        </div>
+        <h3>By status</h3>
+        <div class="wf-chart">
+          <template x-for="s in states.task" :key="s">
+            <div class="wf-chart-bar" :style="{ height: (8 + list('task', { status: s }).length * 14) + 'px' }" :title="human(s) + ': ' + list('task', { status: s }).length"></div>
+          </template>
+        </div>
       </section>

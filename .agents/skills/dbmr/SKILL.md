@@ -26,7 +26,7 @@ Library only. **No migrations, no CLI. The app creates its tables.**
 SPRR already owns the parts dbmr leaves to the app. Do not rebuild them:
 
 - **New tenant resource:** `node scripts/gen-crud.mjs <table> <field:type[!]>...` writes the migration pair, model, router, RBAC module row, OpenAPI entry and page. Then `node scripts/gen-api.mjs`.
-- **DDL:** `node scripts/migration-add.mjs <name>`, then edit `migrations/up/` and `migrations/down/` (PostgreSQL DDL; the runner translates for SQLite). Never write DDL in Rust.
+- **DDL:** `node scripts/migration-add.mjs <name>`, then edit `migrations/up/` and `migrations/down/` (PostgreSQL DDL). Never write DDL in Rust.
 - **Auth + scope:** already in `backend/src/authz.rs`. Layer a router with `from_fn_with_state(Guard::new(db, "<module>", Some("created_by")), authorize)`; `authorize` checks the role permission and inserts the `tenant_id` `Scope` (`principal_middleware` has already inserted `CurrentUser`). Do not write another auth middleware.
 - **Copy from:** `backend/src/modules/files/mod.rs` or `jobs/mod.rs` (model + `create_model_router_with` + `Guard`).
 - **Tests:** `backend/tests/integration_tests.rs`; run `pnpm run test -- --fast`.
@@ -45,7 +45,7 @@ The generic workflow below applies only where SPRR has no helper.
 ## Scoped resource
 
 Start from the compiled quickstart, `examples/quickstart.rs` in the [dbmr repo](https://github.com/AvinashSKaranth/db-model-router-rs) (also in the local Cargo registry: `~/.cargo/registry/src/*/dbmr-0.0.5/examples/`). It
-includes SQLite DDL, a tenant index, a scope check, and a test with two identities.
+includes PostgreSQL DDL, a tenant index, a scope check, and a test with two identities.
 It runs only inside a dbmr checkout (`cargo run -p dbmr --example quickstart`), not in this repo.
 
 Use the authenticated principal from your existing session or token verifier.
@@ -77,7 +77,7 @@ Mount with `create_model_router_with`. Start with `RouterOptions::read_only()`,
 set `export: false` for JSON-only endpoints, and enable only the requested writes.
 Run the authentication layer before the scope layer.
 
-Cargo (already in `backend/Cargo.toml`): `dbmr = { version = "0.0.5", features = ["postgres", "sqlite"] }` (default feature is `sqlite`), `axum = "0.8"`,
+Cargo (already in `backend/Cargo.toml`): `dbmr = { version = "0.0.5", features = ["postgres"] }`, `axum = "0.8"`,
 `tokio = { version = "1", features = ["full"] }`, `serde_json = "1"`.
 
 ## Endpoint Routing: Individual vs Bulk Routes

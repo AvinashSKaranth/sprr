@@ -60,12 +60,15 @@ const activeFeature = () => {
 const evaluateReadiness = (t) => {
   const unmetDeps = (t.dependsOn || []).filter((depId) => {
     const dep = ticketMap.get(depId);
-    return !dep || dep.status !== "DONE";
+    // DONE (ticket gate) is not enough: the dependency's feature/E2E gate must be VERIFIED too.
+    return !dep || dep.status !== "DONE" || !dep.verifiedAt;
   });
   const oqBlockers = t.blockedByOQ || [];
   const feat = featureOf(t);
   const featureBlocked = hasFeatureGating && feat ? !featureVerified(feat) && activeFeature() !== feat : false;
-  const laterFeatureLocked = hasFeatureGating && feat ? features.indexOf(feat) > features.findIndex((f) => f === activeFeature()) : false;
+  // Modules the plan flagged `parallel: true` may start once their dependencies are
+  // DONE+VERIFIED even if an earlier feature is not yet verified (concurrent worktrees).
+  const laterFeatureLocked = hasFeatureGating && feat ? features.indexOf(feat) > features.findIndex((f) => f === activeFeature()) && t.parallel !== true : false;
 
   return {
     ready: t.status !== "DONE" && t.status !== "BLOCKED" && unmetDeps.length === 0 && oqBlockers.length === 0 && !laterFeatureLocked,
@@ -78,11 +81,15 @@ const evaluateReadiness = (t) => {
   };
 };
 
+const WIRING_FILES = new Set(["backend/src/modules/mod.rs", "backend/src/lib.rs", "backend/src/openapi.rs", "backend/src/modules/rbac/mod.rs", "backend/tests/integration_tests.rs", "frontend/src/routes/+layout.svelte", "frontend/src/lib/router/index.svelte.ts", "frontend/src/lib/api/schema.d.ts", "frontend/src/lib/api/index.ts", "frontend/openapi.json"]);
 const computeParallelGroups = (readyList) => {
+  // Same disjointness notion as the plan validator: explicit declared files minus the
+  // wiring set merged serially by the integrator. (ticketFiles() would add scope-wide
+  // matches + shared homes like util.rs/frontend/src/lib/** and make every batch size 1.)
   const parallelSafe = [];
   const claimedFiles = new Set();
   for (const t of readyList) {
-    const touched = ticketFiles(t);
+    const touched = [...(t.filesToCreate || []), ...(t.filesToModify || []), ...(t.filesToDelete || [])].map((f) => f.split("\\").join("/")).filter((f) => !WIRING_FILES.has(f));
     const hasOverlap = touched.some((f) => claimedFiles.has(f));
     if (!hasOverlap) {
       parallelSafe.push(t.id);
@@ -215,6 +222,8 @@ if (subcommand === "next") {
   const active = activeFeature();
   const activeFeatureTickets = active ? pending.filter((t) => (active.tickets || []).includes(t.id)) : pending;
   const readyInFeature = activeFeatureTickets.filter((t) => evaluateReadiness(t).ready);
+  const readyParallel = pending.filter((t) => t.parallel === true && evaluateReadiness(t).ready && !readyInFeature.includes(t));
+  if (readyParallel.length) readyInFeature.push(...readyParallel);
   const blockedInFeature = activeFeatureTickets
     .filter((t) => !evaluateReadiness(t).ready)
     .map((t) => ({ id: t.id, ...evaluateReadiness(t) }));
