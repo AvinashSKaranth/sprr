@@ -37,7 +37,7 @@ const isBrownfield = manifestFiles.length > 0 || exists("src") || exists("app");
 
 // 2. Detect Database / ORM Schemas
 const dbIndicators = [
-  { name: "dbmr (Rust / SQLite & PostgreSQL)", path: "backend/src/db/migrations.rs" },
+  { name: "dbmr (Rust / PostgreSQL)", path: "backend/src/db/migrations.rs" },
   { name: "SQLx / Cargo Migrations", path: "backend/migrations" },
   { name: "Docker Compose (Postgres + Redis)", path: "docker-compose.yml" },
   { name: "Prisma", path: "prisma/schema.prisma" },
@@ -133,7 +133,7 @@ const nextReq = `REQ-${String(Math.max(0, ...requirements.map((r) => +r.req.matc
 
 const output = {
   mode: isBrownfield ? "BROWNFIELD (Existing App)" : "GREENFIELD (New App)",
-  stack: "SPRR (Svelte 5 + Rust dbmr + Postgres/SQLite + Redis/Memory)",
+  stack: "SPRR (Svelte 5 + Rust dbmr + Postgres + Redis)",
   uiLockedIn:
     isBrownfield && (isSvelteMultistyleUI || tailwindConfigs.length > 0 || cssVariables.length > 0),
   isSvelteMultistyleUI,

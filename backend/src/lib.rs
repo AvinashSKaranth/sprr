@@ -28,7 +28,7 @@ pub mod modules;
 pub mod util;
 
 use authz::{principal_middleware, AuthzState};
-use config::{CacheKind, Config};
+use config::Config;
 use db::Db;
 use middleware::{
     rate_limit_middleware, security_headers_middleware, RateLimitConfig, RateLimiter,
@@ -148,17 +148,13 @@ pub async fn build_app(
     };
 
     let limiter = |name, n| async move {
-        let Some(url) = config.redis_url.as_deref().filter(|_| config.cache_kind == CacheKind::Redis) else {
-            return Ok(RateLimiter::new(name, n, 60));
-        };
-        match RateLimiter::new_redis(name, url, n, 60).await {
-            Ok(l) => Ok(l),
-            Err(e) if config.is_development => {
-                tracing::warn!("Redis unreachable ({e}); rate limiter '{name}' uses memory");
-                Ok(RateLimiter::new(name, n, 60))
-            }
-            Err(e) => Err(format!("CACHE_STORE=redis but Redis is unreachable: {e}")),
-        }
+        let url = config
+            .redis_url
+            .as_deref()
+            .ok_or_else(|| "CACHE_STORE=redis needs REDIS_URL".to_string())?;
+        RateLimiter::new_redis(name, url, n, 60)
+            .await
+            .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))
     };
     let global_limiter = limiter("global", opts.rate_limits.0).await?;
     let auth_limiter = limiter("auth", opts.rate_limits.1).await?;

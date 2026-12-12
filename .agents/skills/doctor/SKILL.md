@@ -24,7 +24,7 @@ node .agents/skills/doctor/scripts/doctor.mjs --need <grill|plan|build|all> [--h
 | research | grill | At least one of: harness web search, `tinyfish` CLI (recommended, npm `@tiny-fish/cli`), `firecrawl` CLI (npm `firecrawl-cli`) |
 | playwright | grill, build | `frontend/node_modules/@playwright/test` or PATH, plus Chromium installed |
 | cargo, pnpm/npm | build | |
-| docker | optional (build) | Postgres/Redis mode and the default test database; without it use `--sqlite` |
+| docker | required (build) | Postgres + Redis for local dev (`pnpm run dev`) and the test database/Redis (`docker-compose.test.yml`) |
 | gh | optional (plan, build) | GitHub ticket sync and PRs |
 | rtk, codegraph, ctx7, locked skills | recommended | Token savings, code navigation, library docs |
 | MCP config | info | Lists configured servers by name; does not test connectivity. Prefer CLIs: they behave the same in every harness |

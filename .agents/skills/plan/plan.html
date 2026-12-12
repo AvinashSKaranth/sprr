@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the <code>plan</code> skill does — flowchart &amp; evaluation</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.55 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 2rem 1.25rem 4rem; }
+  h1, h2, h3 { line-height: 1.25; }
+  code { font-size: .92em; }
+  .sub { opacity: .8; margin-top: -.5rem; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+  .card { border: 1px solid #8886; border-radius: .6rem; padding: .8rem 1rem; }
+  .card b { display: block; font-size: 1.35rem; }
+  .card span { opacity: .8; font-size: .9rem; }
+  .mermaid { border: 1px solid #8886; border-radius: .6rem; padding: 1rem; background: #8881; text-align: center; }
+  .mermaid svg { display: block; margin: 0 auto; max-width: 720px; width: 100%; height: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+  th, td { border: 1px solid #8886; padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #8882; }
+  .warn { border-left: 4px solid #d9930d; padding: .4rem 1rem; background: #d9930d22; }
+  .ok { border-left: 4px solid #2e9e4f; padding: .4rem 1rem; background: #2e9e4f1c; }
+  li { margin: .35rem 0; }
+  footer { opacity: .7; font-size: .9rem; margin-top: 3rem; }
+</style>
+</head>
+<body>
+<h1>What the <code>plan</code> skill does</h1>
+<p class="sub">Skill: <code>.agents/skills/plan/SKILL.md</code> (user-invoked, <code>disable-model-invocation: true</code>) ·
+scripts <code>validate-plan-dag.mjs</code> (validator + sealer) and <code>sync-tickets.mjs</code> (ticket renderer/syncer) ·
+evaluated live on the manual golden run <code>bench/runs/project-tracker__manual-me__20261210-090852</code>
+(<code>REQ-002-ProjectTracker</code>, headless, provider <code>local</code>).</p>
+
+<div class="cards">
+  <div class="card"><b>1 input folder</b><span><code>.spec/REQ-&lt;nnn&gt;-&lt;ShortName&gt;/</code> grill output: brief, domain, screens, stories, brd, wireframe</span></div>
+  <div class="card"><b>1 table = 1 module</b><span><code>MOD-xxx</code> tickets, uncapped (30–50 is normal) — mapper/tag tables fold into their owner; never split a table by layer</span></div>
+  <div class="card"><b>4 outputs</b><span><code>plan-manifest.json</code> (v4) + <code>plan-lock.json</code> (seal hashes) + <code>CONTEXT.md</code> + <code>tickets/MOD-xxx.md</code> incl. a final <code>qualification</code> ticket</span></div>
+  <div class="card"><b>0 code written</b><span>plan decides decomposition + technical design; <code>/build</code> writes code later, one module at a time</span></div>
+</div>
+
+<h2>The flow</h2>
+<div class="mermaid">
+flowchart TB
+  START(["Invoke: plan --req .spec/REQ-... [--headless]"])
+  S1["<b>Phase 0 · Readiness</b><br/>Run doctor.mjs --need plan<br/>(node, git, playwright, skills checked)"]
+  S2["<b>Phase 0 · Readiness</b><br/>Run validate-grill-output.mjs<br/>on the req folder"]
+  S3["<b>Gate:</b> grill artifacts valid?<br/>No &rarr; STOP, send req back to /grill<br/>Yes &darr; continue"]
+  S4["<b>Phase 1 · Spec audit</b><br/>Read brief, domain, screens, stories, brd<br/>skim wireframe.html"]
+  S5["<b>Phase 1 · Open questions</b><br/>Interactive: AskUserQuestion round<br/>Headless: recommended default,<br/>recorded as ASM-xxx in brief.md<br/>Note the Coverage gate decision"]
+  S6["<b>Phase 2 · One primary table = one module</b><br/>Each child table gets its own ticket;<br/>mapper/link and tag tables fold into<br/>their owner module. No cap, no minimum:<br/>30–50 modules is a normal plan"]
+  S7["<b>Phase 2 · Assign ownership + context contract</b><br/>Every ENT, SCR, US, TR, FLOW, AC<br/>owned by exactly one module<br/>Sealed contextContract (shell, conventions,<br/>seam ledger) re-read by every build session"]
+  S8["<b>Phase 2 · Order modules</b><br/>Dependencies first:<br/>dependsOn may only point<br/>to earlier orders (acyclic DAG)"]
+  S9["<b>Phase 2b · Tables</b><br/>One row per entity:<br/>gen-crud | platform | extends"]
+  S10["<b>Phase 2b · APIs</b><br/>Unique API-nnn per endpoint:<br/>generated | platform | custom (needs why)<br/>exactly one custom API per TR transition"]
+  S11["<b>Phase 2b · Reuse before adding</b><br/>Board, calendar, my-items, pickers, search<br/>= one generated endpoint<br/>with different query params"]
+  S12["<b>Phase 2b · Screens</b><br/>One entry per SCR: crud-view (default) |<br/>custom (needs why) | static<br/>calls listed in trigger order,<br/>each starting with an API-nnn"]
+  S13["<b>Phase 2b · Consistency check</b><br/>Every TR has its API · every API is called<br/>or internal · no duplicate routes<br/>If not: fix design, repeat 2b"]
+  S14["<b>Phase 2 · Per-module fields</b><br/>Scope globs, filesToModify, AC lists<br/>(story ACs + baseline AC-000-*)<br/>verification + E2E commands via<br/>test runner --sqlite · runtime block<br/>coverageCommand only if gate is a %"]
+  S15["<b>Phase 3 · Validate</b><br/>Run validate-plan-dag.mjs manifest --seal"]
+  S16["<b>Gate:</b> all checks pass?<br/>Errors &rarr; fix manifest, re-run<br/>(coverage error = spec id, no owner)<br/>Pass &darr; plan is sealed:<br/>plan-lock.json hashes ACs, commands,<br/>flows, E2E gates, runtime"]
+  S17["<b>Phase 4 · Sync tickets + closing qualification ticket</b><br/>Renders CONTEXT.md + tickets/MOD-xxx.md<br/>(§0 context in every ticket)<br/>Last ticket type=qualification: no code,<br/>depends on all modules, runs fast OQ suite,<br/>full suite + full E2E, audits, drift,<br/>OQ report QUALIFIED as evidence"]
+  S19["<b>Phase 5 · OQs + CR (Change Request)</b><br/>write-oqs.mjs: one qms/OQs/OQ-NNN doc per<br/>oqDelta entry (status PLANNED, good+bad cases named)<br/>branch + commit plan + OQ docs → gh PR (CR)<br/>Features and OQs travel together.<br/><b>Build starts only after the CR merges</b><br/>to the default branch (Build checks docs exist)"]
+  S18["<b>Phase 4 · Hand-off</b><br/>Present module table (order, title,<br/>entities, screens, stories, deps)<br/>hand the req folder to /build"]
+  END(["Headless last line:<br/>PLAN_COMPLETE &lt;req&gt;"])
+
+  START --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S9 --> S10 --> S11 --> S12 --> S13 --> S14 --> S15 --> S16 --> S17 --> S19 --> S18 --> END
+</div>
+
+<p><b>Reading the chart:</b> everything outside the scripts is agent judgement guided by
+<code>SKILL.md</code> + <code>assets/plan-templates.md</code>; the two <code>.mjs</code> scripts are the only
+enforcement. The skill deliberately <i>references</i> the spec by id (<code>US/ENT/SCR/TR/FLOW/AC</code>)
+instead of copying it into tickets, and scopes work by glob (<code>backend/src/modules/orders/**</code>)
+rather than file lists.</p>
+
+<h2>What it produced on the golden run (REQ-002 ProjectTracker)</h2>
+<p><b>Re-planned under manifest v4</b> (one primary table per module, no cap; sealed
+<code>contextContract</code> with 6 declared seams; structured library-first design; mandatory final
+<code>qualification</code> ticket — the four model reviews behind v4 are kept outside the template in <code>Builder/reviews/plan/</code>).
+Grill had 5 modules / 11 entities / 18 screens / 17 stories / 12 flows / 13 transitions. The v4 headless
+re-plan sealed <b>13 modules (11 one-table build + integration + qualification), 42 APIs</b> after one
+validator round-trip (an uncalled `project_followers` API — fixed by wiring its read into SCR-04).
+Criteria are sealed as <code>{id, text}</code> objects copied from <code>stories.md</code> (no bare ids), tickets render
+their stories plus a <i>Tests to write</i> section (planned backend test name per criterion, E2E title per
+FLOW/AC), and every module defines an OQ in <code>oqDelta.toAdd</code> (OQ-008…019 here — next free numbers after
+the base-app <code>OQ_DEFINITIONS</code> in <code>scripts/run-full-suite.mjs</code>) whose <code>tests[]</code> are those planned
+backend names; the qualification ticket proves all of them. The v3
+manifest/lock are kept beside the new ones as <code>plan-manifest.v3.json</code> / <code>plan-lock.v3.json</code>:</p>
+<table>
+<tr><th>Module</th><th>Primary table · owns</th><th>Design highlights</th><th>Depends on</th></tr>
+<tr><td><code>MOD-001</code> Teams</td><td>teams · ENT-01, SCR-01, US-001, TR-01/02</td><td>memberships folded mapper; join = multi-table write</td><td>—</td></tr>
+<tr><td><code>MOD-002</code> Projects</td><td>projects · ENT-02, SCR-02/05/06/12, US-002/003, TR-03..08</td><td>members+followers folded mappers; AC-002-G01 deferred to MOD-003, AC-003-D01 to MOD-011</td><td>MOD-001</td></tr>
+<tr><td><code>MOD-003</code> Sections</td><td>sections · ENT-03, no screen/story</td><td>SEAM-001 default sections in project-create; AC-007-G01 split here, deferred to MOD-007</td><td>MOD-002</td></tr>
+<tr><td><code>MOD-004</code> Templates</td><td>project_templates · ENT-04, SCR-20 (host SCR-02), US-008</td><td>SEAM-002 wizard picker; task copying deferred to MOD-007 (SEAM-003)</td><td>MOD-001</td></tr>
+<tr><td><code>MOD-005</code> Status updates</td><td>status_updates · ENT-05, SCR-11, US-009, TR-09</td><td>append-only readOnly router; publish = TR-09 custom API; follower clause deferred to MOD-011</td><td>MOD-002</td></tr>
+<tr><td><code>MOD-006</code> Custom fields</td><td>custom_fields · ENT-09, SCR-13 (host SCR-05), US-010, TR-13/14</td><td>options folded mapper; value ACs owned by MOD-009</td><td>MOD-002</td></tr>
+<tr><td><code>MOD-007</code> Tasks</td><td>tasks · ENT-06 (+ENT-08 tags folded), SCR-07/08/09/14/17, US-004/005/007/014/016, TR-11/12</td><td>assignees/tags folded mappers; export = generated <code>?output_content_type=csv</code> (no custom API)</td><td>MOD-002/003/006</td></tr>
+<tr><td><code>MOD-008</code> Dependencies</td><td>dependencies · ENT-07, US-006, FLOW-06</td><td>no screen (pane in MOD-010); AC-006-G01 deferred to MOD-010</td><td>MOD-007</td></tr>
+<tr><td><code>MOD-009</code> Custom field values</td><td>custom_field_values · owns AC-010-G/B/D01</td><td>SEAM-004 wires required-field guard into TR-11 + value columns into SCR-07</td><td>MOD-006/007</td></tr>
+<tr><td><code>MOD-010</code> Comments &amp; pane</td><td>comments · ENT-10, SCR-10 (host SCR-07), US-011</td><td>likes folded mapper; files platform API; AC-007-D01 split here</td><td>MOD-007/008/009</td></tr>
+<tr><td><code>MOD-011</code> Notifications &amp; webhooks</td><td>notifications · ENT-11, SCR-19, US-012/017</td><td>SEAM-005 producers in TR-09/TR-11/comment handlers + SCR-14 badge; API-036 internal (badge read)</td><td>MOD-002/005/007/010</td></tr>
+<tr><td><code>MOD-012</code> Integration</td><td>— · SCR-04/16/18, US-013/015, FLOW-11/12</td><td>dashboard + search + trash custom APIs; walkthrough E2E</td><td>MOD-002/005/007/010/011</td></tr>
+<tr><td><code>MOD-013</code> <b>Qualification</b></td><td>— · proves 33 ids (all E2E ACs + FLOWs + 6 deferred ACs)</td><td>fast OQ → full suite/E2E → audits → strict drift → report QUALIFIED; evidence stale on any contract change</td><td>all</td></tr>
+</table>
+
+<h2>Evaluation — what works, what strains</h2>
+<div class="ok">
+<b>Works well (observed, not assumed):</b>
+<ul>
+<li><b>Coverage is mechanical, not vibes.</b> The validator re-extracts US/FLOW/ENT/SCR/AC ids from the
+spec files and fails if any id has no owner or a module claims a non-existent id. On this run it caught
+exactly one real defect (below) and passed everything else first time.</li>
+<li><b>The 1:1 TR ↔ custom-API rule</b> forces lifecycle design up front: all 13 transitions map to exactly
+one <code>POST /{id}/&lt;action&gt;</code> each, and “generated CRUD + query params” reuse killed would-be duplicate
+endpoints for Board/Calendar/My-Tasks/pickers.</li>
+<li><b>Sealing is a real contract.</b> <code>plan-lock.json</code> hashes ACs, commands, flows and the runtime block;
+editing a DONE module later fails <code>/build</code> gates. Replanning means adding modules + a replan log.</li>
+<li><b>Headless mode is genuinely autonomous:</b> no questions asked, defaults recorded as <code>ASM-xxx</code>,
+provider <code>local</code>, deterministic finish line <code>PLAN_COMPLETE &lt;req&gt;</code>.</li>
+</ul>
+</div>
+<div class="warn">
+<b>Friction found on this run (spec:</b> <code>plan-manifest.json</code> notes in MOD-004/005/006<b>):</b>
+<ul>
+<li><b>Shared chrome vs “earlier APIs only”.</b> Screens may only call APIs of their own or earlier modules,
+but SCR-14’s notification-count badge is owned by MOD-004 while <code>notifications</code> is built in MOD-005.
+Resolution used here: mark <code>API-034</code> <code>internal: true</code> and wire the badge in MOD-005. The
+validator accepts it; the <i>skill text</i> (“internal = a job or webhook uses it”) does not quite cover
+“shell badge predates the module”. Worth one sentence in SKILL.md.</li>
+<li><b>Cross-module side effects are invisible to the validator.</b> Notification <i>producers</i> (assignment,
+TR-09 followers, blocker-completed) and template task-copying can only be wired <i>after</i> the producing
+module exists, so MOD-005 must edit MOD-002/MOD-004 handlers. The plan carries this in <code>notes</code>/
+<code>filesToModify</code>; nothing checks it. Same for AC-009-G01’s “followers notified” clause, proved only
+via MOD-005/MOD-006.</li>
+<li><b>Screen-ownership shifts.</b> SCR-04 (dashboard shell) and SCR-10 (task pane) are hosted by modules
+other than their grill module (MOD-006 and MOD-005 respectively) because they aggregate/call across modules.
+Correct under the rules, but a reader mapping grill-module → plan-module 1:1 will be confused; the manifest
+notes explain why.</li>
+<li><b>Validator gaps to know about:</b> duplicate ownership of US/ENT/SCR ids is <i>not</i> detected (set
+semantics), and <code>transitions</code> are never checked against <code>domain.md</code> — a plan could list a
+fictitious TR or omit a real one (as long as each <i>listed</i> TR gets its custom API) and still seal.
+AC, ENT, SCR, FLOW and API coverage <i>are</i> checked exactly-once or existence.</li>
+<li><b>Custom-screen taxonomy is narrow.</b> The allowed “why” list (board/calendar/dashboard/public/editor/
+wizard/multi-entity detail) has no home for the highly-custom grouped List (SCR-07); the plan stretched
+“beyond the generated CrudView” wording. Cosmetic, but it is where future plans will fudge.</li>
+</ul>
+</div>
+
+<h2>What it deliberately does not do</h2>
+<ul>
+<li>Does not re-run or amend the grill spec (gaps → back to <code>/grill</code>), and does not ask human questions in headless mode.</li>
+<li>Does not write migrations, models, routes or UI — that is <code>/build</code>, one sealed module at a time.</li>
+<li>Does not copy spec text into tickets: tickets are id-pointers + build-only guidance (<code>notes</code>).</li>
+<li>Does not pick the stack/runtime: <code>runtime.startCommand</code> is always <code>null</code> and every E2E goes
+through <code>scripts/test.mjs --sqlite</code> (template rule, validator-enforced).</li>
+</ul>
+
+<footer>Sources: <code>.agents/skills/plan/SKILL.md</code>, <code>assets/plan-templates.md</code>,
+<code>scripts/validate-plan-dag.mjs</code>, <code>scripts/sync-tickets.mjs</code>, <code>scripts/check-ticketing.mjs</code> ·
+live run artifacts: <code>bench/runs/project-tracker__manual-me__20261210-090852/app/.spec/REQ-002-ProjectTracker/{plan-manifest.json, plan-lock.json, tickets/}</code> ·
+rendered chart needs network access to the Mermaid CDN; the tables above are the no-network fallback.</footer>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "default", flowchart: { useMaxWidth: true, htmlLabels: true, curve: "linear", nodeSpacing: 30, rankSpacing: 42 } });
+</script>
+</body>
+</html>

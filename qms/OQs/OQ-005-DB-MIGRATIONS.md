@@ -10,7 +10,7 @@ owner: "SPRR Verification Suite"
 ---
 
 ## 1. Qualification Item
-Verify that database schema evolutions are managed chronologically through file-based pairs (`migrations/up/` and `migrations/down/`), tracked in `_migrations`, and adapted seamlessly across PostgreSQL and SQLite without DDL failure or comment syntax errors.
+Verify that database schema evolutions are managed chronologically through file-based pairs (`migrations/up/` and `migrations/down/`), tracked in `_migrations`, and applied cleanly on PostgreSQL without DDL failure or comment syntax errors.
 
 ## 2. Linked Specifications & Requirements
 - **User Story**: `US-005`

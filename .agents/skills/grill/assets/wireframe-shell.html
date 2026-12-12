@@ -13,6 +13,9 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/AvinashSKaranth/multistyle-ui@HEAD/dist/multistyle.min.css">
   <script defer src="https://cdn.jsdelivr.net/gh/AvinashSKaranth/multistyle-ui@HEAD/dist/multistyle.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <!-- Rich-text editor add-on (Quill) for data-ms-editor surfaces; must load before MS.editor is called (catalog §18). -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
   <style>
     [x-cloak] { display: none !important; }
     /* App shell. MultiStyle lays out <nav> as a row and .grid as a card grid: both are overridden/avoided here. */
@@ -35,6 +38,15 @@
     .wf-bar > * { margin: 0; }
     .wf-bar label { flex: 1 1 10rem; margin: 0; }
     .wf-menu-btn { display: none; }
+    /* Top-navbar shell variant (reader-facing products — catalog §20): add these rules and move
+       navGroups() into .wf-top; hide the aside. Default shell keeps the sidebar for admin products. */
+    .wf-topnav-shell .wf-app, .wf-app.wf-topnav-shell { grid-template-columns: minmax(0, 1fr); }
+    .wf-topnav-shell .wf-side { display: none; }
+    .wf-brand-top { font-weight: 700; font-size: 1.05rem; white-space: nowrap; }
+    .wf-topnav { display: flex; gap: .125rem; align-items: center; flex: 1; overflow-x: auto; margin: 0; padding: 0; }
+    .wf-topnav .wf-link { width: auto; white-space: nowrap; padding: .4rem .55rem; }
+    .wf-top .wf-search-btn { flex: 0 1 auto; }
+    @media (max-width: 860px) { .wf-topnav { display: none; } }
     table.wf-table { width: 100%; }
     .table-wrap { max-height: none; overflow-x: auto; }
     table.wf-table tbody tr { cursor: pointer; }
@@ -65,12 +77,27 @@
     .wf-steps { padding-left: 1.25rem; font-size: .875rem; }
     .wf-steps li.wf-done { opacity: .5; text-decoration: line-through; }
     .wf-steps li.wf-now { font-weight: 700; }
+    /* Workflow patterns (wireframe-components.md): slide-over pane, tabs, stats, progress, charts, avatars. */
+    .wf-pane-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; }
+    .wf-pane { position: fixed; top: 0; right: 0; height: 100%; width: min(34rem, 94vw); z-index: 41; overflow-y: auto; padding: 1rem; background: var(--ms-c-surface, #fff); box-shadow: -0.5rem 0 1.5rem rgba(0,0,0,.2); }
+    .wf-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--ms-c-border, #ddd); margin-bottom: 1rem; }
+    .wf-tabs button[aria-selected="true"] { font-weight: 700; box-shadow: inset 0 -2px 0 var(--ms-c-primary, #36c); }
+    .wf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+    .wf-stat { padding: .75rem; margin: 0; }
+    .wf-stat-n { font-size: 1.6rem; font-weight: 700; line-height: 1.1; margin: 0; }
+    .wf-progress { height: .5rem; border-radius: 999px; background: var(--ms-c-surface-3, #e5e7eb); overflow: hidden; }
+    .wf-progress > span { display: block; height: 100%; background: var(--ms-c-primary, #36c); }
+    .wf-chart { display: flex; align-items: flex-end; gap: .35rem; min-height: 6rem; }
+    .wf-chart-bar { flex: 1; min-height: .25rem; border-radius: .25rem .25rem 0 0; background: var(--ms-c-primary, #36c); }
+    .wf-avatar { display: inline-flex; width: 1.6rem; height: 1.6rem; border-radius: 50%; align-items: center; justify-content: center; font-size: .7rem; font-weight: 700; background: var(--ms-c-surface-3, #e5e7eb); vertical-align: middle; }
+    .wf-wizard-nav { display: flex; justify-content: space-between; margin-top: 1rem; }
     @media (max-width: 860px) {
       .wf-app { grid-template-columns: 1fr; }
       .wf-side { display: none; }
       .wf-menu-btn { display: inline-flex; }
       .wf-content { padding: .75rem; }
       .wf-split { grid-template-columns: 1fr; }
+      .wf-pane { width: 100vw; }
       .wf-coach { right: 5rem; }
     }
   </style>
@@ -145,7 +172,10 @@
             </select>
           </template>
           <template x-if="f.type === 'textarea'"><textarea :name="f.key" x-model="draft[f.key]" :aria-invalid="errors[f.key] ? 'true' : null"></textarea></template>
-          <template x-if="f.type !== 'select' && f.type !== 'textarea'">
+          <template x-if="f.type === 'file'">
+            <label class="dropzone"><input type="file" accept="image/*" :name="f.key" :aria-label="f.label" @change="draft[f.key] = $event.target.files[0]?.name || draft[f.key]"><span class="ms-icon" aria-hidden="true">upload</span> Drop files here<small class="files" x-show="draft[f.key]" x-text="draft[f.key]"></small></label>
+          </template>
+          <template x-if="f.type !== 'select' && f.type !== 'textarea' && f.type !== 'file'">
             <input :name="f.key" :type="f.type || 'text'" x-model="draft[f.key]" :aria-invalid="errors[f.key] ? 'true' : null">
           </template>
           <small class="wf-err" x-show="errors[f.key]" x-text="errors[f.key]"></small>
@@ -186,7 +216,9 @@
     <details name="wf-demo" open>
       <summary>Walk a flow</summary>
       <template x-for="f in flows" :key="f.id">
-        <p><button class="sm" :data-test="'play-' + f.id" @click="startFlow(f.id)" x-text="f.id + ' · ' + f.title"></button></p>
+        <button class="card wf-flow-card" style="display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;margin-bottom:.5rem;background:var(--ms-c-surface,#fff);color:inherit;border:1px solid var(--ms-c-border,#ddd);white-space:normal" :data-test="'play-' + f.id" @click="startFlow(f.id)">
+          <span><strong x-text="f.id"></strong> · <span x-text="f.title"></span></span><span aria-hidden="true">→</span>
+        </button>
       </template>
     </details>
     <details name="wf-demo">

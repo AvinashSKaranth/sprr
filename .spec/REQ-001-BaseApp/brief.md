@@ -8,7 +8,7 @@ Rust, Axum 0.8, Tokio, and dbmr 0.0.5 power the backend. The Svelte 5 client use
 
 ## ADR-002 · Persistence, deployment, and recovery
 
-`DATABASE_TYPE` defaults to PostgreSQL for local development with in-memory rate limiting. SQLite is available as a local option. PostgreSQL and Redis support the container deployment, where Redis supplies distributed rate-limit counters via `CACHE_STORE`. Sessions are database records in both modes. Startup applies versioned migrations before constructing models. Matching up/down migrations, PostgreSQL backup and restore scripts, and environment validation support operations. [Configuration](../../backend/src/config.rs) · [Compose](../../docker-compose.yml) · [Migrations](../../backend/src/db/migrations.rs) · [Backup and restore](../../scripts/db-backup.mjs)
+PostgreSQL and Redis power both local development and container deployment, where PostgreSQL stores sessions and application data and Redis supplies distributed rate-limit counters via `CACHE_STORE=redis`. Startup applies versioned migrations before constructing models. Matching up/down migrations, PostgreSQL backup and restore scripts, and environment validation support operations. [Configuration](../../backend/src/config.rs) · [Compose](../../docker-compose.yml) · [Migrations](../../backend/src/db/migrations.rs) · [Backup and restore](../../scripts/db-backup.mjs)
 
 ## ADR-003 · Principal, tenant, and role scopes
 
@@ -32,7 +32,7 @@ File metadata lives in the database. Content lives on local disk or S3-compatibl
 
 ## ADR-008 · Toolchain and coverage
 
-Maintain the OpenAPI snapshot and the generated frontend client together. Use Rust tests with SQLite and PostgreSQL, Svelte diagnostics and frontend tests, Playwright for browser journeys, and the repo's audit, scan, and QMS gates. The documented coverage threshold is a release criterion and requires measured evidence. Health routes and Prometheus metrics expose application, database, and queue signals. OpenTelemetry export is configurable. [Test and release entrypoints](../../package.json) · [CI](../../.github/workflows/ci.yml) · [QMS testing and coverage](../../qms/rules/testing-coverage.md) · [Health and metrics](../../backend/src/modules/health/mod.rs)
+Maintain the OpenAPI snapshot and the generated frontend client together. Use Rust tests with PostgreSQL and Redis, Svelte diagnostics and frontend tests, Playwright for browser journeys, and the repo's audit, scan, and QMS gates. The documented coverage threshold is a release criterion and requires measured evidence. Health routes and Prometheus metrics expose application, database, and queue signals. OpenTelemetry export is configurable. [Test and release entrypoints](../../package.json) · [CI](../../.github/workflows/ci.yml) · [QMS testing and coverage](../../qms/rules/testing-coverage.md) · [Health and metrics](../../backend/src/modules/health/mod.rs)
 
 ## Wireframe coverage
 

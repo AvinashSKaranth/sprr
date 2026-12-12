@@ -1,6 +1,6 @@
 # SPRR: Full-Stack Webapp Template
 
-> **S**velte 5 + **P**ostgres + **R**ust (`dbmr`) + **R**edis/Memory Store  
+> **S**velte 5 + **P**ostgres + **R**ust (`dbmr`) + **R**edis  
 > Engineered **Agent-First** for human builders and autonomous AI coding agents.
 
 [![Rust](https://img.shields.io/badge/Rust-Axum%200.8-orange.svg)](https://www.rust-lang.org/)
@@ -33,21 +33,18 @@ graph TD
 
     subgraph Storage ["Persistence Tier"]
         DBMR --> PG[(PostgreSQL)]
-
-        AuthMid -->|CACHE_STORE| Sess_Switch{Rate-limit Store}
-        Sess_Switch -->|redis| Redis[(Redis<br/>Distributed Session)]
-        Sess_Switch -->|memory| Mem[(In-Memory<br/>Zero-Dependency Dev)]
+        AuthMid -->|CACHE_STORE=redis| Redis[(Redis<br/>Rate-limit & Cache Store)]
     end
 ```
 
-### Dual-Mode Deployment Architecture
+### Stack Architecture
 
-| Layer | Scalable / Production Mode | Non-Scalable / Local Dev Mode | Technology |
-|---|---|---|---|
-| **Backend** | Rust + Axum 0.8 | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio |
-| **Frontend** | Svelte 5 (Vite) | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
-| **Database** | PostgreSQL | PostgreSQL (Docker) | `PostgresAdapter` |
-| **Session Store** | Redis | In-Memory (`RwLock`) | `RedisSessionStore` / `MemorySessionStore` |
+| Layer | Production & Local Dev | Technology |
+|---|---|---|
+| **Backend** | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio |
+| **Frontend** | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
+| **Database** | PostgreSQL | `PostgresAdapter` |
+| **Rate Limit / Cache** | Redis | `CACHE_STORE=redis` + `REDIS_URL` |
 
 ---
 
@@ -83,7 +80,7 @@ pnpm dlx degit AvinashSKaranth/sprr . --force
 pnpm run init
 ```
 
-`pnpm run init` creates `.env` with PostgreSQL, the in-memory cache, and a generated session secret. It sets your project name, configures Git hooks, and installs dependencies with `pnpm`. Keep an existing `.env` to preserve your database settings.
+`pnpm run init` creates `.env` with PostgreSQL, Redis, and a generated session secret. It sets your project name, configures Git hooks, and installs dependencies with `pnpm`. Keep an existing `.env` to preserve your database settings.
 
 | Optional argument | Effect |
 | --- | --- |
@@ -254,10 +251,10 @@ Types: `string`, `text`, `integer`, `numeric`, `boolean`, `datetime`; `!` marks 
 pnpm run test
 
 # Run backend tests directly on tmpfs PostgreSQL
-node scripts/test-with-postgres-tmpfs.mjs
+node scripts/test.mjs
 
 # Run Playwright E2E directly
-node scripts/test-with-postgres-tmpfs.mjs --e2e
+node scripts/test.mjs --e2e
 
 # Stop the reusable test PostgreSQL container when done
 docker compose -f docker-compose.test.yml stop

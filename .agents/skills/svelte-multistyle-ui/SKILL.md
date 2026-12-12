@@ -13,7 +13,7 @@ A Svelte 5 component library where every component renders in many visual **styl
 - `frontend/src/main.ts` imports `svelte-multistyle-ui/theme.css`; `frontend/src/routes/+layout.svelte` calls `initMultistyleUI`. Do not repeat either in a page, and do not pass `style` / `theme` per component: the user picks them in the shell.
 - Import only names that this skill lists under **Components**. `QueryableSelect` and `CrudPage` are app components in `frontend/src/lib/components/`, not library exports.
 - Button `variant` is `filled` (default, the primary action) / `outlined` / `text` / `tonal`. Alert `variant` is `info` / `success` / `warning` / `error`. `contained` and `danger` do not exist: no CSS matches them. Do not copy them from older pages.
-- Icons: `<i class={iconClass} aria-hidden="true">add</i>` with `import { iconClass } from 'svelte-multistyle-ui'` (Material Symbols Outlined). Page rules are in the [ux-design](../ux-design/SKILL.md) skill.
+- Icons: `<i class={iconClass} aria-hidden="true">add</i>` with `import { iconClass } from 'svelte-multistyle-ui'` (Material Symbols Outlined). Page rules are in the [ux](../ux/SKILL.md) skill.
 - Page `<style>` blocks use `--t-*` tokens only, never hex colors.
 - Generator: run `pnpm --dir frontend gen --input page.yaml --output src/routes/<name>/+page.svelte`.
 

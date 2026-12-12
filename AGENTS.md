@@ -1,17 +1,17 @@
 # Agent Guide: SPRR Full-Stack Webapp Template
 
-Welcome to **SPRR** (**S**velte 5 + **P**ostgres + **R**ust dbmr + **R**edis/Memory Store). This repository is engineered **Agent-First**: every directory, skill, model, and workflow is designed for autonomous AI agents and human collaborators to navigate, build, and extend with zero friction.
+Welcome to **SPRR** (**S**velte 5 + **P**ostgres + **R**ust dbmr + **R**edis). This repository is engineered **Agent-First**: every directory, skill, model, and workflow is designed for autonomous AI agents and human collaborators to navigate, build, and extend with zero friction.
 
 ---
 
 ## 1. Quick Reference & Core Stack
 
-| Layer | Scalable / Production | Non-Scalable / Local Dev | Key Tech / Library |
-|---|---|---|---|
-| **Backend** | Rust + Axum 0.8 | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio, Tower |
-| **Frontend** | Svelte 5 (Vite) | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
-| **Database** | PostgreSQL | PostgreSQL (Docker) | `PostgresAdapter` |
-| **Session / cache** | Redis | In-Memory Store | `CACHE_STORE=redis` / `CACHE_STORE=memory` |
+| Layer | Production & Local Dev | Key Tech / Library |
+|---|---|---|
+| **Backend** | Rust + Axum 0.8 | [`dbmr`](https://github.com/AvinashSKaranth/db-model-router-rs), Tokio, Tower |
+| **Frontend** | Svelte 5 (Vite) | [`svelte-multistyle-ui`](https://github.com/AvinashSKaranth/svelte-multistyle-ui), Runes |
+| **Database** | PostgreSQL | `PostgresAdapter` |
+| **Rate limit / cache** | Redis | `CACHE_STORE=redis` + `REDIS_URL` |
 
 ---
 
@@ -22,7 +22,7 @@ This repository adopts the official **Antigravity Custom Agents** specification 
 ### A. Custom Agents ([`.agents/agents/`](.agents/agents))
 Specialized personas configured with YAML frontmatter supporting **Execution Symmetry** (`mainAgent: true` and `subagent: true`):
 
-- [`fullstack-agent.md`](.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), persistence dual-mode, and deployment.
+- [`fullstack-agent.md`](.agents/agents/fullstack-agent.md): Universal full-stack specialist across Rust (`dbmr`), Svelte 5 (`svelte-multistyle-ui`), PostgreSQL/Redis, and deployment.
 - [`wireframe-builder.md`](.agents/agents/wireframe-builder.md) builds standalone requirements prototypes with MultiStyle and Alpine. The [Codex agent definition](.codex/agents/wireframe-builder.toml) uses the same instructions.
 
 ### B. Agent Skills ([`.agents/skills/`](.agents/skills))
@@ -30,7 +30,7 @@ On-demand procedural workflows and reference manuals progressively disclosed to 
 
 - [`dbmr`](.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
 - [`svelte-multistyle-ui`](.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 12 visual styles, 10 color themes, component props, and YAML generator CLI.
-- [`ux-design`](.agents/skills/ux-design/SKILL.md): SaaS UX/UI principles — single-outcome pages, Material Symbols icons (no emojis), minimal required inputs, and multi-step `<Stepper>` workflows.
+- [`ux`](.agents/skills/ux/SKILL.md): The single UX skill for SPRR — stack rules (tokens, Material icons, Stepper, CrudView, select choice), universal build rules + good-design checklist (journey/friction, five states, Critical Four, WCAG-AA, anti-slop), evidence-based audit (severity 0–4 findings with builder directives), and the audit→fix→re-verify redesign loop. Modes: BUILD / AUDIT / REDESIGN.
 - [`grill`](.agents/skills/grill/SKILL.md): Web-researched, module-by-module discovery producing research, BRD, domain model, screen inventory, stories, and a fully traceable wireframe.
 - [`plan`](.agents/skills/plan/SKILL.md): Turns a requirement into 3–8 sealed module-sized tickets (MOD-xxx), each a full vertical module.
 - [`build`](.agents/skills/build/SKILL.md): Builds, verifies, and reviews one module at a time, then runs the release gate and opens a PR.
@@ -117,14 +117,11 @@ node scripts/db-backup.mjs backup
 
 ### Backend (Rust)
 ```bash
-# Run backend with PostgreSQL and the in-memory cache (configure .env from the repo root)
+# Run backend with PostgreSQL and Redis (configure .env from the repo root)
 cd backend && cargo run
 
-# Run tests using tmpfs PostgreSQL
-node scripts/test-with-postgres-tmpfs.mjs
-
-# Run with PostgreSQL and Redis
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/app CACHE_STORE=redis REDIS_URL=redis://localhost:6379 cargo run
+# Run tests using tmpfs PostgreSQL + Redis
+node scripts/test.mjs
 ```
 
 ### Frontend (Svelte 5)

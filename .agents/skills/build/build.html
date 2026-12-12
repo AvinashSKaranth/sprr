@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the <code>build</code> skill does — process map</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.55 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 2rem 1.25rem 4rem; }
+  h1, h2, h3 { line-height: 1.25; }
+  code { font-size: .92em; }
+  .sub { opacity: .8; margin-top: -.5rem; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+  .card { border: 1px solid #8886; border-radius: .6rem; padding: .8rem 1rem; }
+  .card b { display: block; font-size: 1.35rem; }
+  .card span { opacity: .8; font-size: .9rem; }
+  .mermaid { border: 1px solid #8886; border-radius: .6rem; padding: 1rem; background: #8881; text-align: center; }
+  .mermaid svg { display: block; margin: 0 auto; max-width: 720px; width: 100%; height: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .95rem; }
+  th, td { border: 1px solid #8886; padding: .45rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #8882; }
+  li { margin: .35rem 0; }
+  footer { opacity: .7; font-size: .9rem; margin-top: 3rem; }
+</style>
+</head>
+<body>
+<h1>What the <code>build</code> skill does</h1>
+<p class="sub">Skill: <code>.agents/skills/build/SKILL.md</code> (user-invoked) + gate scripts
+<code>build-orchestrator.mjs</code>, <code>verify-ticket.mjs</code>, <code>verify-feature.mjs</code>,
+<code>verify-release.mjs</code>, <code>raise-pr.mjs</code>, shared <code>lib.mjs</code> ·
+executes one sealed plan module (MOD-xxx) at a time from <code>plan</code> v4 outputs:
+manifest + lock, <code>CONTEXT.md</code>, <code>dependencies.md</code>, <code>tickets/MOD-xxx.md</code>.</p>
+
+<div class="cards">
+  <div class="card"><b>1 module / session</b><span>claim one MOD, build it end to end, commit it, fresh context for the next — strictly in DAG order</span></div>
+  <div class="card"><b>Gates decide</b><span>a module is finished only when <code>verify-feature.mjs</code> marks it VERIFIED — never edit status, criteria, commands or the lock by hand</span></div>
+  <div class="card"><b>Generate first</b><span><code>gen-crud.mjs</code> tables + CrudView pages, then customise; hand-writing generated code is the main failure source</span></div>
+  <div class="card"><b>Ends with proof</b><span>last module is <code>qualification</code> (no code): fast OQ → full suite/E2E → audits/drift → OQ report, then release gate + PR</span></div>
+</div>
+
+<h2>The flow (top to bottom — one module at a time)</h2>
+<div class="mermaid">
+flowchart TB
+  START(["Invoke: build --req .spec/REQ-... [--module MOD-00n] [--headless]"])
+  S1["<b>Phase 0 · Readiness</b><br/>doctor.mjs --need build<br/>orchestrator status / next:<br/>next module whose dependsOn are DONE+VERIFIED<br/>(modules flagged parallel:true may claim<br/>concurrently in their own worktrees)"]
+  S2["<b>Claim</b><br/>orchestrator start --ticket MOD-00n<br/>status IN_PROGRESS, startedAtCommit<br/>+ fingerprint of declared files<br/>(refuses unmet deps / later-feature jump)"]
+  S3["<b>Load context once</b><br/>ticket §0 + CONTEXT.md (shell, conventions,<br/>seams) · embedded stories + criteria with text<br/>Design: tables (shape), APIs, screens (library)<br/>spec ids in domain/screens/wireframe<br/>look before you build: existing helpers"]
+  S4["<b>1 · Schema</b><br/>gen-crud per design table (incl. mapper/tag;<br/>delete extra pages/nav) · relations declared<br/>for ?include= · unique/search/fk in DDL+rules<br/>router.readOnly: no write routes mounted<br/>extends: migration-add columns on platform table"]
+  S5["<b>2 · Roles</b><br/>product role rows in rbac system_roles()<br/>+ module permissions + shape test"]
+  S6["<b>3 · Backend</b><br/>dbmr models + column rules · custom APIs<br/>exactly as designed (one per TR: state+guard<br/>checks, 409/422 with spec messages, audit,<br/>outbox/jobs) · openapi.rs + gen-api.mjs<br/>seams owned here: wired into earlier handlers"]
+  S7["<b>4 · Backend tests + OQ</b><br/>in integration_tests.rs, named<br/>slug_ac_story_kindNN_slug — one per criterion<br/>+ AC-000 baseline cases · deferred ACs<br/>skipped here (proved at their target module)<br/>OQ doc must exist (plan CR merged first): write<br/>its good+bad tests, register in OQ_DEFINITIONS,<br/>full OQ run green, flip doc QUALIFIED"]
+  S8["<b>5 · Frontend</b><br/>one route per screen: crud-view customised<br/>(columns, badges, actions, detailMode) or<br/>custom from the named library components<br/>$lib/api only · ACCESS guard per route<br/>data-test attributes for E2E"]
+  S8U["<b>6 · Frontend unit tests (Vitest)</b><br/>co-located frontend/src/**/*.test.ts<br/>business logic + custom components + UI unit cases<br/>named with criterion ids · runs in gate<br/>commands BEFORE E2E (logic defects fail here first)"]
+  S9["<b>7 · E2E tests</b><br/>frontend/e2e/slug.spec.ts via test runner<br/>one test per FLOW + per e2eAC, ids in titles<br/>no FLOW owned: one minimal journey smoke<br/>test naming incoming deferred ACs here"]
+  S10["<b>Phase 4 · Ticket gate</b><br/>verify-ticket.mjs: lock integrity ·<br/>placeholder/secret scan · scope-drift report<br/>verificationCommands all green (0-test runs fail)<br/>incl. full OQ run (pnpm run test -- --fast)<br/>before commit · named test per non-deferred AC<br/>OQ doc exists (CR merged) + registration + entry names"]
+  S11["<b>Phase 5 · Feature gate</b><br/>orchestrator complete (DONE, fingerprint matched)<br/>then verify-feature.mjs: this module's E2E + regression<br/>of earlier modules (--skip-regression allowed<br/>mid-build; qualification auto-skips, it runs all)<br/>passing test per e2eAC + FLOW · evidence archived<br/>→ VERIFIED (the only finish line)"]
+  S12["<b>End of ticket · Adversarial review</b><br/>only after the build → test → fix loop above is green<br/>(both gates pass) — review the module diff<br/>(git diff startedAtCommit, working tree) last,<br/>before committing — same model fine, fresh context"]
+  S13["<b>Commit module</b><br/>orchestrator stage → git add declared files + $req<br/>commit feat(MOD-00n)<br/>fresh context for the next module"]
+  S15["<b>Qualification module</b> (in DAG order, builds no code)<br/>fast OQ suite → full suite + full E2E (JUnit)<br/>audits → strict drift → docs/report.html<br/>verify-feature machine-checks proves[]:<br/>FLOW/e2eAC passing here, backend ACs named,<br/>every OQ QUALIFIED per-OQ, QC count = requires"]
+  S16["<b>Cross-module review</b><br/>whole-branch diff: same rule written differently,<br/>flows breaking at handoffs, duplicated code<br/>fix CRITICAL/HIGH, log the rest — fixes<br/>invalidate qualification evidence (re-run S15)"]
+  S17["<b>Release sequence</b><br/>pre-push gate → verify-release.mjs<br/>(full E2E, FR→AC traceability via E2E or ticket-gate<br/>proof, audits/coverage, evidence report)<br/>commit evidence (.spec) → spec-drift --strict<br/>→ --snapshot + commit → raise-pr.mjs<br/>(pre-PR audit re-derives proof; clean tree required)"]
+  END(["Done: RELEASE PROVEN + PR opened with prUrl<br/>written back to the manifest · headless last line<br/>MODULE_DONE MOD-00n per module"])
+
+  START --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S8U --> S9 --> S10 --> S11 --> S12 --> S13 --> S15 --> S16 --> S17 --> END
+  S10 -- "fail: fix first error" --> S6
+  S11 -- "fail: fix + rerun" --> S6
+  S12 -- "CRITICAL/HIGH: fix + retest both gates" --> S10
+  S13 -- "next module in DAG order (fresh context; parallel-flagged modules may overlap in worktrees)" --> S2
+  S15 -- "fail: fix owning module, re-verify it" --> S13
+  S16 -- "fixes invalidate evidence" --> S15
+  S17 -- "fail: fix affected module, re-verify + re-qualify" --> S15
+</div>
+
+<p><b>Reading the chart:</b> the spine runs top-to-bottom, and the loop-back edges are the actual control flow —
+per module: <i>build (backend + frontend) → ticket gate → feature gate, looping fixes until both gates are
+green — only then adversarial review at the very end of the ticket → (CRITICAL/HIGH: back into the loop,
+fix + retest both gates, review again) → commit</i>, then the outer loop claims the next module in DAG
+order (fresh context; `parallel:true` modules may overlap in worktrees). After the last build ticket:
+<i>qualification full-test run → (fail: fix owning module, re-verify it) → re-run qualification →
+cross-module review → (fixes invalidate evidence → re-run qualification) → release sequence →
+(fail: fix + re-qualify)</i>. Locked criteria/commands are never edited by hand — if the plan is wrong, stop
+and report, or re-plan. The digest of a module is its sealed ticket: §0 context + stories + design +
+tests-to-write, so a fresh build session needs nothing outside the repo.</p>
+
+<h2>Where the v4-plan fixes landed</h2>
+<table>
+<tr><th>Fix</th><th>Build skill side (this folder)</th><th>Plan/template side</th></tr>
+<tr><td>Deferred ACs skipped at owner gate; routed named tests at target; `proves[]` machine-checked at qualification</td><td><code>verify-ticket.mjs</code> (deferred skip), <code>verify-feature.mjs</code> (proves branch + report.html per-OQ QUALIFIED + QC count)</td><td>plan validator (routing rule), <code>sync-tickets.mjs</code> (incoming-deferred lines, QC descriptions), lock hashes</td></tr>
+<tr><td>OQ registration enforced (entry + listed test names, segment-parsed)</td><td><code>verify-ticket.mjs</code> OQ check; SKILL §3.4 registration step</td><td><code>oqDelta.toAdd</code> in manifest (validator-enforced per module)</td></tr>
+<tr><td>Lock covers design/dependsOn/proves/deferred/oq/scope/files/context</td><td><code>lib.mjs computeLock</code></td><td><code>validate-plan-dag.mjs computeLock</code> (kept identical)</td></tr>
+<tr><td>Readiness requires dependency VERIFIED, not just DONE</td><td><code>build-orchestrator.mjs evaluateReadiness</code></td><td>—</td></tr>
+<tr><td>Traceability counts ticket-gate proof; baseline AC-000 exempt from named-test rule</td><td><code>verify-release.mjs</code></td><td>—</td></tr>
+<tr><td>Release sequence commits evidence before raise-pr; stale-evidence tolerates `.spec/`</td><td><code>build/SKILL.md</code> §Release, <code>raise-pr.mjs</code></td><td>—</td></tr>
+<tr><td>Table shape + screen `library=`/`host=` visible to the builder</td><td>SKILL §3.1 translation rules (relations, readOnly)</td><td><code>sync-tickets.mjs</code> §1b rendering</td></tr>
+<tr><td>`--sqlite` no longer poisons gate commands</td><td>— (runner is repo-level)</td><td><code>scripts/test.mjs</code> strips the flag</td></tr>
+<tr><td>Blog MOD-001 platform-auth seam declared</td><td>SKILL seams step (§3.7)</td><td>blog plan SEAM-013 (auth/mod.rs, password.rs)</td></tr>
+<tr><td>Optional `parallel: true` per module (same-wave, file-disjoint, no same-level seams; default sequential)</td><td><code>build-orchestrator.mjs</code> readiness + <code>next</code> ready set; SKILL <i>Parallel modules</i> (worktrees, serial wiring merge)</td><td>plan validator (level/overlap/seam checks), templates field rule, lock hash</td></tr>
+</table>
+
+<footer>Sources: <code>.agents/skills/build/SKILL.md</code> + <code>scripts/*.mjs</code> ·
+executes plans from <code>.agents/skills/plan/</code> (manifest v4, <code>CONTEXT.md</code>, <code>dependencies.md</code>, tickets) ·
+review history kept outside the template in <code>Builder/reviews/build/</code> · rendered chart needs network access to the Mermaid CDN.</footer>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "default", flowchart: { useMaxWidth: true, htmlLabels: true, curve: "linear", nodeSpacing: 30, rankSpacing: 42 } });
+</script>
+</body>
+</html>

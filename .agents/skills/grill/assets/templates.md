@@ -90,7 +90,7 @@ generated_by: grill
 ## 3. Journeys
 | Flow | Persona | Start screen | Steps (SCR / TR) | Success screen & outcome | Failure & recovery |
 |---|---|---|---|---|---|
-| `FLOW-01` {{name}} | PER-01 | SCR-01 | SCR-01 → TR-02 → SCR-04 | SCR-05, {{record state}} | {{visible state + next action}} |
+| `FLOW-01` {{name}} | PER-01 | SCR-01 | SCR-01 (page) → TR-02 → SCR-04 (slide-over) → back to SCR-01 | SCR-05, {{record state}} | {{visible state + next action}} |
 
 ### Edge cases
 | ID | Trigger | System behaviour | User sees |
@@ -131,7 +131,7 @@ generated_by: grill
 - **Problem and outcome:** {{…}}
 - **Scope:** {{modules in v1}}
 - **Coverage gate:** {{off | NN%}}
-- **Persistence tier:** {{Single-Instance (SQLite + memory) | Scalable (PostgreSQL + Redis)}}
+- **Persistence tier:** Scalable (PostgreSQL + Redis)
 
 ## Assumptions
 | ID | Assumption | Source (round / research) | Risk if wrong |
@@ -153,7 +153,7 @@ generated_by: grill
 ## Architecture decisions
 
 ### ADR-001: Fixed SPRR stack (not discussed)
-Rust Axum 0.8 + dbmr (`require_scope`, `version_column`, `safe_delete`), Svelte 5 runes + svelte-multistyle-ui, SQLite or PostgreSQL, memory or Redis sessions, Docker deploy. Security headers, rate limiting, ALCOA+ audit trail, gitleaks, cargo/npm audit, semgrep.
+Rust Axum 0.8 + dbmr (`require_scope`, `version_column`, `safe_delete`), Svelte 5 runes + svelte-multistyle-ui, PostgreSQL + Redis, Docker deploy. Security headers, rate limiting, ALCOA+ audit trail, gitleaks, cargo/npm audit, semgrep.
 
 ### ADR-002: Integration strategy
 {{Greenfield: new modules under backend/src/modules/<module>, frontend/src/routes/<module>. Brownfield: touched modules and migration safety.}}
@@ -162,7 +162,7 @@ Rust Axum 0.8 + dbmr (`require_scope`, `version_column`, `safe_delete`), Svelte 
 {{Tier, tenant scoping column, indexes, soft delete, optimistic locking.}}
 
 ### ADR-004: UI direction
-Style `{{style}}`, theme `{{theme}}`, mode `{{light|dark|adaptive}}`. Layout `{{sidebar | top nav | split pane}}`. Shared components: {{CrudView, Drawer, Kanban, …}}.
+Style `{{style}}`, theme `{{theme}}`, mode `{{light|dark|adaptive}}`. Layout `{{sidebar | top nav | split pane}}`. Interaction defaults: detail `{{slide-over over list | page}}`, quick create `{{modal | page}}`, long create `{{wizard | page}}`. Shared components: {{CrudView, Drawer, Kanban, …}}.
 
 ### ADR-0xx: Domain-specific decisions
 Any choice made during the interviews that constrains the build (for example "order totals computed server-side only").
@@ -227,15 +227,24 @@ States: `draft`, `published`, `archived`
 ```markdown
 # Screen inventory — {{PROJECT}}
 
+## Workflow compositions
+Each FLOW as pattern-annotated steps; the wireframe builds these journeys, not isolated pages.
+| Flow | Steps (screen · pattern · exit) | Outcome & return |
+|---|---|---|
+| `FLOW-01` {{name}} | SCR-01 (page) → TR-01 → SCR-04 (slide-over over SCR-01; close returns, filters preserved) → SCR-01 | {{record state + where the user lands}} |
+
 ### SCR-01 {{Screen name}}
-- **Module / route:** {{module}} · `/{{route}}`
+- **Module / route:** {{module}} · `/{{route}}` (route only when Pattern is `page`)
+- **Pattern:** {{page | slide-over | modal | inline | tab | wizard-step | split}} · **Host:** {{SCR-xx it opens over, for overlays}}
+- **Workflow:** {{FLOW-01 step n — the job this surface serves; every SCR serves one}}
+- **Entry → exit/return:** {{opened from …; complete → …, cancel/close → …}}
 - **Type:** {{list | detail | form | board | calendar | dashboard | public | settings}}
 - **Roles:** {{…}} · **Entities:** ENT-01, ENT-02
 - **Content:** {{columns / form fields / widgets, using field names from domain.md}}
 - **Filters · search · sort:** {{…}}
 - **Actions:** Create, Edit, Delete, TR-01 Publish, bulk {{…}}
 - **States:** empty {{copy}}, loading, denied (role X), validation errors, conflict (409)
-- **Navigates to:** SCR-02 (row click), SCR-03 (create)
+- **Navigates to:** SCR-02 (row click opens slide-over SCR-04), SCR-03 (create)
 ```
 
 <!-- ===================================================================== -->

@@ -87,7 +87,7 @@ for (const rawLine of diffText.split(/\r?\n/)) {
         addFinding('HIGH', 'raw-fetch', currentFile, lineNo, 'Raw fetch() used outside $lib/api; use typed api.* client instead.');
       }
       if (currentFile.endsWith('.svelte') && /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(code)) {
-        addFinding('MEDIUM', 'emoji-in-ui', currentFile, lineNo, 'Emoji detected in Svelte UI; use Material Symbols (iconClass) per ux-design skill.');
+        addFinding('MEDIUM', 'emoji-in-ui', currentFile, lineNo, 'Emoji detected in Svelte UI; use Material Symbols (iconClass) per ux skill.');
       }
       if (currentFile.endsWith('.svelte') && /\{[^}]*\.(?:tenant_id|audit_log_id|job_id)\s*\}/.test(code) && !/(?:value=|key=|bind:|===|!==|\?\.|find\()/.test(code)) {
         addFinding('MEDIUM', 'internal-id-in-ui', currentFile, lineNo, 'Possible raw internal ID rendered in UI; display name/slug instead.');

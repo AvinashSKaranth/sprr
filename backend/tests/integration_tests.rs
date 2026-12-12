@@ -1,5 +1,5 @@
 //! End-to-end API tests through the real router (`build_app`), on Postgres
-//! (`DATABASE_URL=...`). Use `node scripts/test-with-postgres-tmpfs.mjs`.
+//! (`DATABASE_URL=...`). Use `node scripts/test.mjs`.
 use axum::{
     body::Body,
     http::{header, HeaderMap, Method, Request, StatusCode},
@@ -66,11 +66,18 @@ async fn test_db() -> Db {
 }
 
 async fn setup(o: Opts) -> T {
+    let redis_url = std::env::var("REDIS_URL")
+        .unwrap_or_else(|_| "redis://127.0.0.1:6380".into());
+    if let Ok(client) = redis::Client::open(redis_url.as_str()) {
+        if let Ok(mut conn) = client.get_multiplexed_async_connection().await {
+            let _: Result<(), _> = redis::cmd("FLUSHDB").query_async(&mut conn).await;
+        }
+    }
     let config = Config {
         database_url: String::new(),
         database_url_set: true,
-        cache_kind: CacheKind::Memory,
-        redis_url: None,
+        cache_kind: CacheKind::Redis,
+        redis_url: Some(redis_url),
         port: 0,
         host: "127.0.0.1".into(),
         is_development: o.dev,

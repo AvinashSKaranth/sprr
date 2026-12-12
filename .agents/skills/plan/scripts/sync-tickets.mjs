@@ -92,7 +92,156 @@ const httpJson = async (url, { method = "GET", headers = {}, body = null } = {})
 // ---------------------------------------------------------------------------
 // 1. Markdown Ticket Body Renderer (Supports Pass 1 & Pass 2 Ref Resolution)
 // ---------------------------------------------------------------------------
+function renderDagMarkdown() {
+  const mods = [...(manifest.modules || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const byId = new Map(mods.map((m) => [m.id, m]));
+  const primaryOf = (m) => (m.design?.tables || []).find((t) => (t.source === "gen-crud" || t.source === "extends") && !t.mapper && !t.tag)?.name || m.type;
+  // transitive prerequisites (memoised DFS; validator guarantees acyclic + earlier-only)
+  const memo = new Map();
+  const transitive = (id, seen = new Set()) => {
+    if (memo.has(id)) return memo.get(id);
+    const out = new Set();
+    for (const d of byId.get(id)?.dependsOn || []) {
+      if (!byId.has(d) || seen.has(d)) continue;
+      out.add(d);
+      seen.add(d);
+      for (const t of transitive(d, seen)) out.add(t);
+    }
+    memo.set(id, out);
+    return out;
+  };
+  const lines = [
+    `# Dependency DAG — ${manifest.project || "plan"}`,
+    ``,
+    `Build strictly top-to-bottom: a module may start only after every module above it in its transitive prerequisites is VERIFIED. The validator (\`validate-plan-dag.mjs\`) enforces this graph at seal time: dependencies must exist, point only to earlier \`order\`, and be acyclic (a cycle is reported with its full path).`,
+    ``,
+    `\`\`\`mermaid`,
+    `flowchart TD`,
+  ];
+  for (const m of mods) lines.push(`  ${m.id.replace("-", "_")}["${m.id}<br/>${primaryOf(m)}"]`);
+  for (const m of mods) for (const d of m.dependsOn || []) if (byId.has(d)) lines.push(`  ${d.replace("-", "_")} --> ${m.id.replace("-", "_")}`);
+  lines.push(
+    `\`\`\``,
+    ``,
+    `| Order | Module | Build after (direct \`dependsOn\`) | Must be VERIFIED before start (transitive) | Entry inputs (\`buildsOn\`) | Seams owned |`,
+    `|---:|---|---|---|---|---|`,
+  );
+  for (const m of mods) {
+    const seams = (manifest.contextContract?.seams || []).filter((s) => s.owner === m.id).map((s) => s.id).join(", ") || "—";
+    lines.push(`| ${m.order} | \`${m.id}\` ${primaryOf(m)} | ${(m.dependsOn || []).map((d) => `\`${d}\``).join(", ") || "—"} | ${[...transitive(m.id)].sort().map((d) => `\`${d}\``).join(", ") || "—"} | ${(m.buildsOn || []).join("; ").replace(/\|/g, "/")} | ${seams} |`);
+  }
+  lines.push(``, `Circular dependencies: none can seal — a cycle either violates earlier-order (caught per-edge) or is reported as \`Circular dependency: MOD-a -> MOD-b -> ...\` by the validator's DFS. Fix by removing the back-edge or splitting the seam, then re-seal.`, ``);
+  return lines.join("\n");
+}
+
+function renderContextMarkdown() {
+  const cc = manifest.contextContract || { shell: "(none declared)", conventions: [], seams: [] };
+  return [
+    `# Context contract — ${manifest.project || "plan"}`,
+    ``,
+    `Sealed with the plan. Every build session reads this file (and its ticket's §0 extract) before building its module. Editing it after sealing invalidates the qualification evidence.`,
+    ``,
+    `## Shell`,
+    cc.shell || "(none declared)",
+    ``,
+    `## Conventions`,
+    ...((cc.conventions || []).length ? (cc.conventions || []).map((c) => `- ${c}`) : ["- (none recorded)"]),
+    ``,
+    `## Seams (declared cross-module work)`,
+    ...((cc.seams || []).length
+      ? (cc.seams || []).map((s) => `- **${s.id}** (owner \`${s.owner}\`, modules ${(s.modules || []).map((m) => `\`${m}\``).join(", ")}): ${s.description} Files: ${(s.files || []).map((f) => `\`${f}\``).join(", ")}`)
+      : ["- None. No module touches another module's scope."]),
+    ``,
+  ].join("\n");
+}
+
+function renderQualificationMarkdown(ticket, idToRemote = new Map()) {
+  const list = (xs) => (xs || []).map((x) => `\`${x}\``).join(", ") || "None";
+  const check = ticket.status === "DONE" ? "x" : " ";
+  const req = ticket.qualification?.requires || [];
+  const steps = {
+    oq: "- [ ] Fast OQ suite: `pnpm run test -- --fast` (lint + OQ-linked tests only)",
+    full: "- [ ] Full suite: `pnpm run test` (all backend tests, Vitest, Playwright E2E, audits; writes `docs/report.html`)",
+    e2e: `- [ ] Full E2E with JUnit evidence: \`${ticket.e2eCommand}\` → \`${ticket.e2eReport}\``,
+    release: "- [ ] Release gate: `.githooks/pre-push` (full suite + frontend build)",
+    audit: `- [ ] Audits: ${(manifest.runtime?.auditCommands || []).map((c) => `\`${c}\``).join(", ") || "(runtime.auditCommands)"}`,
+    drift: "- [ ] Spec drift (strict): `node .agents/skills/grill/scripts/spec-drift.mjs --strict` — everything built must be in a spec; never snapshot over drift",
+    coverage: `- [ ] Coverage gate: \`${manifest.runtime?.coverageCommand || "(runtime.coverageCommand)"}\``,
+  };
+  return [
+    `# ${ticket.title}`,
+    ``,
+    `| Metadata | Value |`,
+    `| :--- | :--- |`,
+    `| **Module** | \`${ticket.id}\` (qualification, build order ${ticket.order ?? "?"}) |`,
+    `| **Status** | \`${ticket.status || "TODO"}\` |`,
+    `| **Depends on** | ${list(ticket.dependsOn)} — every build module must be VERIFIED first |`,
+    ``,
+    `## 0. Context`,
+    `This ticket builds no code. It proves the finished app. Read \`CONTEXT.md\` beside the manifest; if any module contract (design, dependsOn, criteria, commands) changed since sealing, this ticket's evidence is stale — re-seal and re-run it.`,
+    ``,
+    `## 1. What to run (in order)`,
+    ...(req.length ? req.map((r) => steps[r] || `- [ ] ${r}`) : ["- [ ] (qualification.requires is empty — plan defect)"]),
+    `- [ ] OQ report: every OQ must read QUALIFIED in \`docs/report.html\`; a failure maps back to the module that owns the criterion — fix there, re-verify that module, then re-run this ticket. Never edit a test or the lock to get a pass.`,
+    ``,
+    `## OQs proven by this run`,
+    ...((manifest.oqDelta?.toAdd || []).length ? (manifest.oqDelta.toAdd || []).map((e) => `- \`${e.id}\` ${e.title} (${e.module}; ${(e.tests || []).length} backend tests: ${(e.tests || []).map((t) => `\`${t}\``).join(", ")})`) : ["- (no oqDelta.toAdd entries in this plan)"]),
+    `- Base-app OQs already registered in \`OQ_DEFINITIONS\` (scripts/run-full-suite.mjs, currently OQ-001..007) also run in the fast suite above.`,
+    ``,
+    `## 2. Proves`,
+    `${list(ticket.proves)}`,
+    ``,
+    `## 3. Acceptance criteria`,
+    ...(ticket.acceptanceCriteria || []).map((ac, i) => {
+      const id = typeof ac === "string" ? ac : ac.id;
+      const desc = { oq: "fast OQ suite (lint + OQ-linked tests) green", full: "full suite green; docs/report.html generated with every OQ QUALIFIED", e2e: "full E2E green with JUnit evidence", release: "pre-push release gate green", audit: "runtime audits green", drift: "strict spec-drift clean (snapshot only after this gate)", coverage: "coverage command meets the brief threshold" }[req[i]] || "";
+      return `- [${check}] ${id}${desc ? ` — ${desc}` : ""}`;
+    }),
+    ``,
+    `## 4. Gates`,
+    ...(ticket.verificationCommands || []).map((cmd) => `- [${check}] \`${cmd}\``),
+    ticket.e2eCommand ? `- [${check}] E2E: \`${ticket.e2eCommand}\`` : null,
+    `- Evidence: \`${ticket.e2eReport || "evidence/<id>/results.xml"}\``,
+    ``,
+  ].filter((line) => line !== null).join("\n");
+}
+
+// --- Stories / AC text / planned test names (derived at render time from stories.md) ---
+const AC_SLUG_STOP = new Set(["given", "when", "then", "a", "an", "the", "it", "is", "its", "to", "of", "in", "on", "for", "and", "or", "with", "are", "be", "gets", "get", "shows", "show", "that", "this"]);
+function slugifyAcText(text) {
+  return (String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w && !AC_SLUG_STOP.has(w)).slice(0, 6).join("_") || "case");
+}
+function plannedBackendTest(slug, acId, text) {
+  const m = String(acId || "").match(/^AC-(\d{3,})-([GBDR])(\d{2,})$/i);
+  if (!m) return `${slug}_ac_${slugifyAcText(text)}`;
+  return `${slug}_ac_${m[1]}_${m[2].toLowerCase()}${m[3]}_${slugifyAcText(text)}`;
+}
+let _storiesCache = null;
+function loadStories() {
+  if (_storiesCache) return _storiesCache;
+  const out = { stories: {}, acText: {} };
+  try {
+    const text = fs.readFileSync(path.join(path.dirname(manifestPath), "stories.md"), "utf8");
+    for (const m of text.matchAll(/- `(AC-[\w-]+)`\s*(.+)/g)) out.acText[m[1]] = m[2].trim();
+    const heads = [...text.matchAll(/^### (US-\d+):\s*(.+)$/gm)];
+    heads.forEach((h, i) => {
+      const body = text.slice(h.index, heads[i + 1]?.index ?? text.length);
+      const field = (label) => body.match(new RegExp(`^- \\*\\*${label}:\\*\\*\\s*(.+)$`, "m"))?.[1]?.trim() || "";
+      const flowSeg = body.match(/\*\*Flow:\*\*([^\n]+)/)?.[1] || "";
+      const flows = [...flowSeg.matchAll(/FLOW-\d+/g)].map((m) => m[0]);
+      out.stories[h[1]] = { id: h[1], title: h[2].trim(), narrative: field("Narrative"), meta: field("Priority") ? body.split("\n").filter((l) => /^- \*\*(Priority|Persona|Requirements|Screens|Entities|Transitions|Flow):\*\*/.test(l)).map((l) => l.replace(/^- \*\*|\*\*/g, "").trim()).join(" · ") : "", flow: flows[0] || "", flows };
+    });
+  } catch { /* stories.md optional at render time; validator enforces it at seal time */ }
+  _storiesCache = out;
+  return out;
+}
+const storyOfAc = (acId) => {
+  const m = String(acId || "").match(/^AC-(\d+)-/);
+  return m ? `US-${m[1].padStart(3, "0")}` : null;
+};
+
 const renderTicketMarkdown = (ticket, idToRemote = new Map()) => {
+  if (ticket.type === "qualification") return renderQualificationMarkdown(ticket, idToRemote);
   const formatRef = (tckId) => {
     const r = idToRemote.get(tckId);
     if (!r) return `\`${tckId}\``;
@@ -103,6 +252,61 @@ const renderTicketMarkdown = (ticket, idToRemote = new Map()) => {
   const list = (xs) => (xs || []).map((x) => `\`${x}\``).join(", ") || "None";
   const check = ticket.status === "DONE" ? "x" : " ";
   const reqDir = path.relative(process.cwd(), path.dirname(manifestPath)).split(path.sep).join("/") || ".";
+  const cc = manifest.contextContract || {};
+  const mySeams = (cc.seams || []).filter((s) => s.owner === ticket.id || (s.modules || []).includes(ticket.id));
+  const contextLines = [
+    `## 0. Context (sealed — re-read every session)`,
+    `**Shell:** ${cc.shell || "(see CONTEXT.md)"}`,
+    ...((cc.conventions || []).length ? (cc.conventions || []).map((c) => `- Convention: ${c}`) : []),
+    ...(mySeams.length ? mySeams.map((s) => `- Seam ${s.id} (owner \`${s.owner}\`): ${s.description} Files: ${(s.files || []).map((f) => `\`${f}\``).join(", ")}`) : [`- Seams touching this module: none declared.`]),
+    `Full contract: \`CONTEXT.md\` beside this ticket.`,
+    ``,
+  ];
+  const { stories, acText: specAcText } = loadStories();
+  const storySection = (ticket.linkedStories || []).length ? [
+    `## Stories`,
+    `Embedded at plan time from the requirement's stories.md and sealed with the lock — this ticket is self-contained for its stories and criteria; you do not need stories.md (or any other run's folder) to build or test this module.`,
+    ...(ticket.linkedStories || []).map((us) => {
+      const s = stories[us];
+      if (!s) return `### ${us} (narrative not embedded at sync time; criteria with text are in §3 below and sealed in the manifest)`;
+      return [`### ${us} — ${s.title}`, s.narrative ? `As written: ${s.narrative}` : null, s.meta ? s.meta : null].filter(Boolean).join("\n");
+    }),
+    ``,
+  ] : [];
+  const slug = ticket.e2eCommand?.match(/e2e\/([^/]+)\.spec\.ts/)?.[1] || (ticket.design?.tables || []).find((t) => t.source === "gen-crud" && !t.mapper && !t.tag)?.name || "module";
+  const acEntries = (ticket.acceptanceCriteria || []).map((ac) => {
+    const id = typeof ac === "string" ? ac : (ac.id || ac.text?.match(/\b(?:AC|TAC)-\d+-[GBDR]?\d+\b/)?.[0] || "");
+    return { id, text: (typeof ac === "object" ? ac.text : "") || specAcText[id] || "" };
+  });
+  const coveredE2e = new Set();
+  const e2eLines = (ticket.flows || []).map((flow) => {
+    const acs = (ticket.e2eAcceptanceCriteria || []).filter((id) => { const s = stories[storyOfAc(id)]; return s && ((s.flows || []).includes(flow) || s.flow === flow); });
+    acs.forEach((id) => coveredE2e.add(id));
+    const st = stories[storyOfAc(acs[0])];
+    return `- \`${flow}${acs.length ? " " + acs.join(" ") : ""}: ${st ? st.title : ticket.title.replace(/^\[[^\]]+\]\s*/, "")}\``;
+  });
+  for (const id of ticket.e2eAcceptanceCriteria || []) if (!coveredE2e.has(id)) { const st = stories[storyOfAc(id)]; e2eLines.push(`- \`${id}: ${st ? st.title : id}\``); }
+  const deferredMap = new Map((ticket.deferredCriteria || []).map((d) => [d.id, d.to]));
+  const nowEntries = acEntries.filter((e) => !deferredMap.has(e.id));
+  const deferredEntries = acEntries.filter((e) => deferredMap.has(e.id));
+  const myOqs = (manifest.oqDelta?.toAdd || []).filter((e) => e.module === ticket.id);
+  const incomingDeferred = (manifest.modules || []).flatMap((m) => (m.deferredCriteria || []).filter((d) => d.to === ticket.id).map((d) => {
+    const fromSlug = m.e2eCommand?.match(/e2e\/([^/]+)\.spec\.ts/)?.[1] || "module";
+    const ac = (m.acceptanceCriteria || []).find((a) => (typeof a === "object" ? a.id : a) === d.id);
+    return { from: m.id, id: d.id, name: plannedBackendTest(fromSlug, d.id, (typeof ac === "object" ? ac.text : "") || specAcText[d.id] || "") };
+  }));
+  const testLines = [
+    `## Tests to write (what runs in this module's gates)`,
+    `Backend integration tests — append to \`backend/tests/integration_tests.rs\`; name every test with its criterion (the plan-lock hash proves these ids):`,
+    ...nowEntries.map((e) => `- \`${plannedBackendTest(slug, e.id, e.text)}\` — ${e.id}${e.text ? `: ${e.text}` : ""}`),
+    ...(deferredEntries.length ? [`Deferred out — do NOT write these here; the target module proves them (see its ticket):`, ...deferredEntries.map((e) => `- \`${plannedBackendTest(slug, e.id, e.text)}\` — ${e.id} → ${deferredMap.get(e.id)}`)] : []),
+    ...(incomingDeferred.length ? [`Deferred in from earlier modules — prove these here (the deferring module could not):`, ...incomingDeferred.map((d) => `- \`${d.name}\` — ${d.id} (deferred from ${d.from})`)] : []),
+    `E2E tests — \`frontend/e2e/${slug}.spec.ts\`; each test title must carry its FLOW and AC ids (verify-feature requires them):`,
+    ...(e2eLines.length ? e2eLines : [`- (no FLOW/E2E criterion owned here; still cover the module's main journey)`]),
+    `OQ registration — at build, add to \`OQ_DEFINITIONS\` in \`scripts/run-full-suite.mjs\` (this is what \`pnpm run test -- --fast\` and the qualification ticket run) and write the doc \`qms/OQs/<OQ-id>-<SLUG>.md\`:`,
+    ...(myOqs.length ? myOqs.map((e) => `- \`${e.id}\` ${e.title} — tests: ${(e.tests || []).map((t) => `\`${t}\``).join(", ")}${e.gxp ? ` — GxP: ${e.gxp}` : ""}`) : [`- (no OQ entry for this module in oqDelta.toAdd)`]),
+    ``,
+  ];
 
   return [
     `# ${ticket.title}`,
@@ -120,20 +324,38 @@ const renderTicketMarkdown = (ticket, idToRemote = new Map()) => {
     `| **Screens** | ${list(ticket.screens)} |`,
     `| **Transitions / flows** | ${list([...(ticket.transitions || []), ...(ticket.flows || [])])} |`,
     ``,
+    ...contextLines,
+    ...storySection,
     `## 1. What to build`,
     `Build the whole module end to end: migrations, dbmr models, API routes, every listed screen, transitions, notifications, reports, and tests.`,
-    `Read the listed ids in \`${reqDir}/domain.md\`, \`screens.md\`, \`stories.md\`, and \`wireframe.html\`. The spec is the source of truth; this ticket only points to it.`,
+    `Read the listed ids in \`${reqDir}/domain.md\`, \`screens.md\`, and \`wireframe.html\` for entity/screen detail. Your stories and criteria are embedded above (§Stories, §3, sealed in the manifest) — do not go looking for a \`stories.md\` in another run's folder.`,
     ticket.notes ? `\n**Notes:** ${ticket.notes}` : null,
     ticket.outOfScope?.length ? `\n**Out of scope:** ${ticket.outOfScope.join("; ")}` : null,
     ``,
     `## 1b. Design (decided by the plan; follow it)`,
-    `**Tables:** ${(ticket.design?.tables || []).map((t) => `\`${t.name}\` (${t.entity}, ${t.source}${t.notes ? `: ${t.notes}` : ""})`).join("; ") || "None"}`,
+    `**Tables:** ${(ticket.design?.tables || []).map((t) => {
+      const shape = [
+        t.mapper ? "mapper" : null, t.tag ? "tag" : null,
+        t.scopeColumn ? `scope=${t.scopeColumn}` : null,
+        typeof t.versioned === "boolean" ? `versioned=${t.versioned}` : null,
+        typeof t.safeDelete === "boolean" ? `safeDelete=${t.safeDelete}` : null,
+        (t.unique || []).length ? `unique=${t.unique.join("+")}` : null,
+        (t.search || []).length ? `search=${t.search.join(",")}` : null,
+        (t.relations || []).length ? `relations=${t.relations.map((r) => `${r.name}:${r.kind}->${r.table}`).join(",")}` : null,
+        (t.fk || []).length ? `fk=${t.fk.map((f) => `${f.column}->${f.table}`).join(",")}` : null,
+        t.router && Object.keys(t.router).length ? `router=${JSON.stringify(t.router)}` : null,
+      ].filter(Boolean).join("; ");
+      return `\`${t.name}\` (${t.entity}, ${t.source}${shape ? `; ${shape}` : ""}${t.notes ? `: ${t.notes}` : ""})`;
+    }).join("; ") || "None"}`,
     ``,
     `| API | Kind | Route | Why / transition |`,
     `| :--- | :--- | :--- | :--- |`,
     ...(ticket.design?.apis || []).map((a) => `| ${a.id} | ${a.kind} | \`${a.method} ${a.path}\` | ${[a.transition, a.why, a.internal ? "internal" : null].filter(Boolean).join(", ") || ""} |`),
     ``,
-    ...(ticket.design?.screens || []).map((s) => `- **${s.id}** \`${s.route}\` [${s.build}${s.table ? ` on \`${s.table}\`` : ""}${s.why ? `: ${s.why}` : ""}]: ${(s.calls || []).join("; ") || "no calls"}${s.customise ? `. Customise: ${s.customise}` : ""}`),
+    ...(ticket.design?.screens || []).map((s) => {
+      const lib = s.library?.component ? `library=${s.library.component}` : (s.library?.components || []).length ? `library=[${s.library.components.join(", ")}]` : null;
+      return `- **${s.id}** \`${s.route}\` [${s.build}${s.table ? ` on \`${s.table}\`` : ""}${s.why ? `: ${s.why}` : ""}${lib ? `; ${lib}` : ""}${s.host ? `; host=${s.host}` : ""}]: ${(s.calls || []).join("; ") || "no calls"}${s.customise ? `. Customise: ${s.customise}` : ""}`;
+    }),
     ``,
     `## 2. Scope`,
     `- **Globs:** ${list(ticket.scope)}`,
@@ -143,6 +365,7 @@ const renderTicketMarkdown = (ticket, idToRemote = new Map()) => {
     ...(ticket.acceptanceCriteria || []).map((ac) => `- [${check}] ${typeof ac === "string" ? ac : `${ac.id ? `${ac.id} ` : ""}${ac.text}`}`),
     `- E2E-proved: ${list(ticket.e2eAcceptanceCriteria)}`,
     ``,
+    ...testLines,
     `## 4. Gates`,
     ...(ticket.verificationCommands || []).map((cmd) => `- [${check}] \`${cmd}\``),
     ticket.e2eCommand ? `- [${check}] E2E: \`${ticket.e2eCommand}\`` : null,
@@ -684,6 +907,8 @@ const main = async () => {
   }
 
   // Write ticket Markdown before contacting the tracker.
+  fs.writeFileSync(path.join(path.dirname(manifestPath), "CONTEXT.md"), renderContextMarkdown(), "utf8");
+  fs.writeFileSync(path.join(path.dirname(manifestPath), "dependencies.md"), renderDagMarkdown(), "utf8");
   for (const t of manifest.tickets) {
     fs.writeFileSync(path.join(ticketsDir, `${t.id}.md`), renderTicketMarkdown(t, idToRemote), "utf8");
   }

@@ -12,12 +12,12 @@ Run every command from the repository root. Root scripts are in [`package.json`]
 Configured via `.env` (template: `.env.example`; parsing and validation: [`backend/src/config.rs`](../../../backend/src/config.rs)). Never print or commit `.env`.
 
 - **Local development**
-  - `pnpm run init` writes `.env` with `DATABASE_URL` pointing to Compose PostgreSQL on port 5432.
-  - `CACHE_STORE=memory`, `NODE_ENV=development`.
+  - `pnpm run init` writes `.env` with `DATABASE_URL` pointing to Compose PostgreSQL on port 5432, `CACHE_STORE=redis`, and `REDIS_URL` pointing to Compose Redis on port 6379.
+  - `NODE_ENV=development`.
 - **Production** (`NODE_ENV=production`: the server refuses to start on any of these problems)
   - `SESSION_SECRET`: 32+ random chars, no `change-me` placeholder (`openssl rand -base64 48`).
   - `PUBLIC_BASE_URL=https://your-domain.com` (required).
-  - Production needs `DATABASE_URL=postgres://...` and `CACHE_STORE=redis` + `REDIS_URL=redis://:...` (memory cache is rejected in production).
+  - Production needs `DATABASE_URL=postgres://...` and `CACHE_STORE=redis` + `REDIS_URL=redis://:...`.
   - `TRUSTED_PROXY=true` behind Nginx or a load balancer (`X-Forwarded-*` is trusted).
   - `CORS_ALLOWED_ORIGINS=https://your-domain.com`, `SUPERADMIN_EMAILS=admin@your-domain.com`.
 - **Uploads**
@@ -65,7 +65,7 @@ Test tiers and how to add tests are in [AGENTS.md §8](../../../AGENTS.md). CI i
 ```bash
 pnpm run test -- --fast                              # clippy, svelte-check, OQ-linked backend tests only
 pnpm run test                                        # full suite: lint, audits, Trivy, all backend tests, Vitest, Playwright E2E -> docs/report.html
-node scripts/test-with-postgres-tmpfs.mjs            # backend tests on the tmpfs PostgreSQL (docker-compose.test.yml, 127.0.0.1:5433)
+node scripts/test.mjs            # backend tests on the tmpfs PostgreSQL (docker-compose.test.yml, 127.0.0.1:5433)
 pnpm --dir frontend run check && pnpm --dir frontend run test
 ```
 

@@ -30,6 +30,7 @@ import {
   expandReports,
   collectJUnit,
   acStatus,
+  acId,
   baseUrlFrom,
   toPosix,
 } from "./lib.mjs";
@@ -107,7 +108,9 @@ const copyIfExists = (srcRel, destName) => {
   }
 };
 
-const previousFeatures = features.filter((f) => (f.order ?? 0) < (feature.order ?? 0) && f.verifiedAt);
+const skipRegression = feature.type === "qualification" || process.argv.includes("--skip-regression");
+if (skipRegression) console.log(`ℹ️ Regression re-runs skipped (${feature.type === "qualification" ? "qualification runs the full suite itself" : "--skip-regression"}).`);
+const previousFeatures = skipRegression ? [] : features.filter((f) => (f.order ?? 0) < (feature.order ?? 0) && f.verifiedAt);
 const allE2e = [feature, ...previousFeatures];
 const e2eFailures = [];
 const e2eReports = [];
@@ -182,6 +185,49 @@ const runFeatureE2e = (feat, isRegression) => {
     if (status !== "PASSED") e2eFailures.push(`Flow ${flowId}: no passing test named with the flow ID (status=${status}).`);
   }
 
+  // Qualification gate: every proves[] id must be machine-proven here —
+  // FLOW/e2eAC ids by a passing E2E test in this run, backend ACs by a named test
+  // in the sources (+ the full commands already passed in verify-ticket), OQ ids by
+  // registration in OQ_DEFINITIONS with their tests present.
+  if (feature.type === "qualification") {
+    const walkFiles = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walkFiles(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
+    const testText = [...walkFiles(path.join(process.cwd(), "backend/tests")), ...walkFiles(path.join(process.cwd(), "backend/src")).filter((f) => f.endsWith(".rs")), ...walkFiles(path.join(process.cwd(), "frontend/e2e")), ...walkFiles(path.join(process.cwd(), "frontend/src")).filter((f) => f.endsWith(".test.ts"))]
+      .map((f) => fs.readFileSync(f, "utf8")).join("\n").toLowerCase().replace(/-/g, "_");
+    const suitePath = path.join(process.cwd(), "scripts/run-full-suite.mjs");
+    const suiteText = fs.existsSync(suitePath) ? fs.readFileSync(suitePath, "utf8") : "";
+    const e2eUnion = new Set(features.flatMap((f) => f.e2eAcceptanceCriteria || []));
+    const qcIds = (feature.acceptanceCriteria || []).map((ac) => acId(ac) || ac).filter((id) => /^QC-/.test(String(id)));
+    if (qcIds.length !== (feature.qualification?.requires || []).length) e2eFailures.push(`Qualification: ${qcIds.length} QC criteria but ${(feature.qualification?.requires || []).length} requires entries — one QC per required run.`);
+    for (const id of feature.proves || []) {
+      if (/^OQ-\d+$/.test(id)) {
+        if (!suiteText.includes(id)) e2eFailures.push(`Qualification proves ${id}, but it is not registered in OQ_DEFINITIONS (scripts/run-full-suite.mjs).`);
+        const entry = (manifest.oqDelta?.toAdd || []).find((e) => e.id === id);
+        for (const t of entry?.tests || []) if (!testText.includes(t.toLowerCase().replace(/-/g, "_"))) e2eFailures.push(`Qualification proves ${id}, but its test ${t} is not in the test sources.`);
+      } else if (id.startsWith("FLOW-") || e2eUnion.has(id)) {
+        if (acStatus(tests, id) !== "PASSED") e2eFailures.push(`Qualification proves ${id}, but no passing E2E test is named with it in this run.`);
+      } else if (!testText.includes(id.toLowerCase().replace(/-/g, "_"))) {
+        e2eFailures.push(`Qualification proves ${id}, but no backend/E2E test is named with it in the sources.`);
+      }
+    }
+    // The OQ report from the full-suite run (verify-ticket's `pnpm run test`) must show
+    // every registered OQ QUALIFIED — a FAILED badge or a missing row fails qualification.
+    const reportPath = path.join(process.cwd(), "docs/report.html");
+    if (!fs.existsSync(reportPath)) {
+      e2eFailures.push(`Qualification: docs/report.html missing — run the full suite (pnpm run test) via this module's verificationCommands first.`);
+    } else {
+      const html = fs.readFileSync(reportPath, "utf8");
+      const defIds = [...new Set([...suiteText.matchAll(/id:\s*['"](OQ-\d+)['"]/g)].map((m) => m[1]))];
+      for (const oid of defIds) {
+        const at = html.indexOf(oid);
+        if (at === -1) { e2eFailures.push(`Qualification: OQ report is missing a row for ${oid} (registered in OQ_DEFINITIONS).`); continue; }
+        const rowEnd = html.indexOf("</tr>", at);
+        const win = html.slice(at, rowEnd === -1 ? at + 2000 : rowEnd);
+        if (win.includes("FAILED") || win.includes("badge fail")) e2eFailures.push(`Qualification: OQ ${oid} is FAILED in docs/report.html — every OQ must be QUALIFIED.`);
+        else if (!win.includes("QUALIFIED")) e2eFailures.push(`Qualification: OQ ${oid} row in docs/report.html shows no QUALIFIED status.`);
+      }
+    }
+  }
+
   // Evidence completeness: videos/traces for UI features (any ticket with wireframeView)
   const uiFeature = (feature.tickets || []).some((id) => { const t = tickets.find((x) => x.id === id); return t?.wireframeView || t?.screens?.length; });
   copyIfExists("test-results", "test-results") || copyIfExists("frontend/test-results", "test-results");
@@ -192,9 +238,10 @@ const runFeatureE2e = (feat, isRegression) => {
   }
 
   // Acceptance criteria roll-up (all ACs of the feature, incl. technical ones — technical are proved by ticket gates)
-  const acRollup = (feature.acceptanceCriteria || []).map((id) => {
-    if (String(id).startsWith("TAC-")) {
-      const t = tickets.find((t) => (t.acceptanceCriteria || []).some((ac) => (typeof ac === "string" ? ac : ac.id) === id));
+  const acRollup = (feature.acceptanceCriteria || []).map((raw) => {
+    const id = acId(raw) || String(raw);
+    if (id.startsWith("TAC-")) {
+      const t = tickets.find((t) => (t.acceptanceCriteria || []).some((ac) => acId(ac) === id));
       return { id, status: t?.lastVerifiedAt ? "PASSED (ticket gate)" : "UNVERIFIED" };
     }
     return acResults.find((r) => r.id === id) || { id, status: "NOT_IN_E2E_GATE" };

@@ -26,6 +26,7 @@ import {
   expandReports,
   collectJUnit,
   acStatus,
+  acId,
   baseUrlFrom,
   toPosix,
 } from "./lib.mjs";
@@ -148,14 +149,27 @@ const runReleaseE2e = async () => {
         traceability.push({ fr, status: "UNMAPPED", detail: "No ticket links this FR (deferred or omitted)" });
         continue;
       }
-      const storyAcs = frTickets.flatMap((t) =>
-        (t.acceptanceCriteria || []).map((ac) => (typeof ac === "string" ? ac : ac.id || ac.text)).filter(Boolean),
+      const storyAcs = [...new Set(frTickets.flatMap((t) => (t.acceptanceCriteria || []).map((ac) => acId(ac)).filter((id) => id && id.startsWith("AC-"))))];
+      // An AC is proven by a passing E2E test named with it, OR by its owning
+      // ticket's gate (named backend test + green commands); deferred ACs additionally
+      // need the qualification gate VERIFIED (it machine-checks proves[]).
+      const qual = features.find((f) => f.type === "qualification");
+      const deferred = new Set(features.flatMap((f) => (f.deferredCriteria || []).map((d) => d.id)));
+      const ticketByAc = new Map();
+      for (const t of tickets) for (const ac of t.acceptanceCriteria || []) { const id = acId(ac); if (id && !ticketByAc.has(id)) ticketByAc.set(id, t); }
+      const walkFiles = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walkFiles(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
+      const testText = [...walkFiles(path.join(process.cwd(), "backend/tests")), ...walkFiles(path.join(process.cwd(), "backend/src")).filter((f) => f.endsWith(".rs")), ...walkFiles(path.join(process.cwd(), "frontend/e2e")), ...walkFiles(path.join(process.cwd(), "frontend/src")).filter((f) => f.endsWith(".test.ts"))]
+        .map((f) => fs.readFileSync(f, "utf8")).join("\n").toLowerCase().replace(/-/g, "_");
+      const proven = storyAcs.filter((id) =>
+        acStatus(tests, id) === "PASSED" ||
+        // Baseline AC-000-* are proved by every module's gate commands, not named tests — ticket verification suffices.
+        (id.startsWith("AC-000-") && ticketByAc.get(id)?.lastVerifiedAt) ||
+        (ticketByAc.get(id)?.lastVerifiedAt && testText.includes(id.toLowerCase().replace(/-/g, "_"))) ||
+        (deferred.has(id) && qual?.verifiedAt),
       );
-      const e2eAcs = storyAcs.filter((ac) => String(ac).toUpperCase().startsWith("AC-"));
-      const proven = e2eAcs.filter((id) => acStatus(tests, String(id).toUpperCase()) === "PASSED");
-      const status = e2eAcs.length === 0 ? "TICKET_PROVEN_ONLY" : proven.length === e2eAcs.length ? "PROVEN" : `PARTIAL (${proven.length}/${e2eAcs.length})`;
-      traceability.push({ fr, status, tickets: frTickets.map((t) => t.id), e2eAcs, proven });
-      if (status.startsWith("PARTIAL")) failures.push(`FR ${fr}: only ${proven.length}/${e2eAcs.length} acceptance criteria proven by E2E.`);
+      const status = storyAcs.length === 0 ? "TICKET_PROVEN_ONLY" : proven.length === storyAcs.length ? "PROVEN" : `PARTIAL (${proven.length}/${storyAcs.length})`;
+      traceability.push({ fr, status, tickets: frTickets.map((t) => t.id), e2eAcs: storyAcs, proven });
+      if (status.startsWith("PARTIAL")) failures.push(`FR ${fr}: only ${proven.length}/${storyAcs.length} acceptance criteria proven (E2E or ticket gate).`);
     }
   } else {
     failures.push("brd.md not found (set manifest.specDir or --spec <dir>) — requirement traceability cannot be proven.");

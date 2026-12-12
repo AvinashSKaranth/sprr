@@ -18,6 +18,7 @@ const fileEnv = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) : 
 const cfg = { ...fileEnv, ...process.env };
 
 const dbUrl = cfg.DATABASE_URL ?? 'postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db';
+const redisUrl = cfg.REDIS_URL ?? 'redis://:sprr-redis-change-me@127.0.0.1:6379';
 const backendPort = cfg.PORT ?? '3000';
 const frontendPort = cfg.FRONTEND_PORT ?? '5173';
 
@@ -35,12 +36,11 @@ function isTcpPortOpen(host, port, timeoutMs = 1000) {
   });
 }
 
-async function ensureDatabase() {
-
-  let host = '127.0.0.1';
-  let port = '5432';
+async function ensureService(name, url, defaultHost, defaultPort, composeService) {
+  let host = defaultHost;
+  let port = defaultPort;
   try {
-    const parsed = new URL(dbUrl);
+    const parsed = new URL(url);
     host = parsed.hostname || host;
     port = parsed.port || port;
   } catch {
@@ -48,34 +48,47 @@ async function ensureDatabase() {
   }
 
   if (await isTcpPortOpen(host, port)) {
-    console.log(`[dev] PostgreSQL is already running on ${host}:${port}.`);
+    console.log(`[dev] ${name} is already running on ${host}:${port}.`);
     return;
   }
 
   if (!['127.0.0.1', 'localhost'].includes(host)) {
-    throw new Error(`PostgreSQL at ${host}:${port} is not reachable.`);
+    throw new Error(`${name} at ${host}:${port} is not reachable.`);
   }
 
-  console.log(`[dev] PostgreSQL not running on ${host}:${port}; starting Docker Compose postgres...`);
-  const up = spawnSync('docker', ['compose', 'up', '-d', '--wait', 'postgres'], {
+  console.log(`[dev] ${name} not running on ${host}:${port}; starting Docker Compose ${composeService}...`);
+  const up = spawnSync('docker', ['compose', 'up', '-d', '--wait', composeService], {
     cwd: root,
     stdio: 'inherit',
   });
   if (up.status !== 0) {
-    throw new Error('Failed to start local PostgreSQL via `docker compose up -d postgres`.');
+    throw new Error(`Failed to start local ${name} via \`docker compose up -d ${composeService}\`.`);
   }
 }
 
-await ensureDatabase();
+await ensureService('PostgreSQL', dbUrl, '127.0.0.1', '5432', 'postgres');
+await ensureService('Redis', redisUrl, '127.0.0.1', '6379', 'redis');
+
+// PUBLIC_BASE_URL doubles as the demo URL when a public hostname is configured
+// in .env (see SPRR_DEV_HOST / SPRR_ALLOWED_HOSTS there); otherwise localhost.
+const appUrl = cfg.PUBLIC_BASE_URL && !cfg.PUBLIC_BASE_URL.endsWith('/')
+  ? cfg.PUBLIC_BASE_URL
+  : `http://localhost:${frontendPort}`;
 
 console.log('\n==============================================================');
 console.log('  SPRR Dev Environment Ready');
-console.log(`  App UI (Frontend):  http://localhost:${frontendPort}`);
+console.log(`  App UI (Frontend):  ${appUrl}`);
 console.log(`  API (Backend):      http://localhost:${backendPort}`);
 console.log(`  OpenAPI Docs:       http://localhost:${backendPort}/docs`);
 console.log('==============================================================\n');
 
 const concurrentlyBin = resolve(root, 'node_modules/concurrently/dist/bin/concurrently.js');
+// Forward demo-exposure settings from .env to the Vite child (vite.config.ts
+// reads SPRR_DEV_HOST / SPRR_ALLOWED_HOSTS). Unset in .env = localhost only.
+const childEnv = { ...process.env };
+for (const key of ['SPRR_DEV_HOST', 'SPRR_ALLOWED_HOSTS', 'SPRR_HMR_HOST']) {
+  if (cfg[key]) childEnv[key] = cfg[key];
+}
 const child = spawn(
   process.execPath,
   [
@@ -87,7 +100,7 @@ const child = spawn(
     'node scripts/dev-backend.mjs',
     `pnpm --dir frontend dev --port ${frontendPort} --strictPort`,
   ],
-  { cwd: root, stdio: 'inherit' },
+  { cwd: root, stdio: 'inherit', env: childEnv },
 );
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

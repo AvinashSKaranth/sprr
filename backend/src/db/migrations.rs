@@ -28,8 +28,7 @@ pub fn resolve_migrations_dir() -> Option<PathBuf> {
     None
 }
 
-/// Filter dialect-tagged blocks (`-- @postgres`, `-- @all`), skipping `-- @sqlite`
-/// for backwards compatibility with older migration files.
+/// Filter dialect-tagged blocks (`-- @postgres`, `-- @all`).
 pub fn filter_sql_for_postgres(sql: &str) -> String {
     let mut out = String::new();
     let mut include = true;
@@ -38,9 +37,6 @@ pub fn filter_sql_for_postgres(sql: &str) -> String {
         let trimmed = line.trim();
         if trimmed.eq_ignore_ascii_case("-- @postgres") || trimmed.eq_ignore_ascii_case("-- @all") {
             include = true;
-            continue;
-        } else if trimmed.eq_ignore_ascii_case("-- @sqlite") {
-            include = false;
             continue;
         }
         if include {

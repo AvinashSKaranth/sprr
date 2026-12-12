@@ -58,7 +58,7 @@ SPRR provides a multi-tenant application foundation. A team can create a workspa
 - **NFR-001 Security and isolation.** The server checks active session or API key, module action, ownership, and workspace scope. Cookie-authenticated mutations require CSRF validation. Security headers include CSP and production HSTS. Rate-limited traffic receives `429`.
 - **NFR-002 Auditability.** Audit entries expose actor, tenant, action, resource, time, and available details. Tenant events use a hash chain and have read-only API routes. Provider administration records platform audit events. QMS provides ALCOA+ traceability and release criteria.
 - **NFR-003 Reliability and operations.** Keep sessions and queued work in the database so they can be inspected or revoked across app processes. Recover expired worker claims and track scheduled occurrences. Use configured limits for inputs, uploads, pagination, and authentication attempts.
-- **NFR-004 Compatibility and maintainability.** Support SQLite and PostgreSQL migration paths, the generated TypeScript API contract, Svelte 5, and accessible shared UI components.
+- **NFR-004 Compatibility and maintainability.** Support PostgreSQL migration paths, the generated TypeScript API contract, Svelte 5, and accessible shared UI components.
 - **NFR-005 Release evidence.** The [QMS coverage rule](../../qms/rules/testing-coverage.md) specifies greater than 95% line and branch coverage at release. Tests, scans, and review provide evidence through the repo's [verification entrypoint](../../scripts/run-full-suite.mjs).
 
 ## Baseline exclusions

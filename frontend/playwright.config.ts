@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 if (process.env.SPRR_E2E !== '1') {
-  throw new Error('Run pnpm run test (or node scripts/test-with-postgres-tmpfs.mjs --e2e) to provision an isolated test database.');
+  throw new Error('Run pnpm run test (or node scripts/test.mjs --e2e) to provision an isolated test database.');
 }
 
 const backendPort = '3301';

@@ -6,7 +6,6 @@ use std::fmt;
 /// Backing store for shared counters (rate limits). Sessions live in the database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CacheKind {
-    Memory,
     Redis,
 }
 
@@ -81,12 +80,11 @@ impl Config {
         let database_url = var("DATABASE_URL")
             .unwrap_or_else(|| "postgres://postgres:postgrespassword@127.0.0.1:5432/sprr_db".into());
         // SESSION_STORE is the pre-v2 name of CACHE_STORE.
-        let cache_kind = match var("CACHE_STORE").or_else(|| var("SESSION_STORE")).unwrap_or_else(|| "memory".into()).to_lowercase().as_str() {
+        let cache_kind = match var("CACHE_STORE").or_else(|| var("SESSION_STORE")).unwrap_or_else(|| "redis".into()).to_lowercase().as_str() {
             "redis" => CacheKind::Redis,
-            "memory" | "cookie" => CacheKind::Memory,
             other => {
-                errors.push(format!("CACHE_STORE='{other}' is not one of memory|redis"));
-                CacheKind::Memory
+                errors.push(format!("CACHE_STORE='{other}' is not supported; only 'redis' is supported"));
+                CacheKind::Redis
             }
         };
         let port = match var("PORT") {
@@ -132,7 +130,7 @@ impl Config {
     /// rejects what can't work at all.
     pub fn problems(&self) -> Vec<String> {
         let mut e = Vec::new();
-        if self.cache_kind == CacheKind::Redis && self.redis_url.is_none() {
+        if self.redis_url.is_none() {
             e.push("CACHE_STORE=redis needs REDIS_URL".into());
         }
         if self.is_development {
@@ -156,12 +154,6 @@ impl Config {
         }
         if !self.database_url_set {
             e.push("DATABASE_URL must be set in production".into());
-        }
-        if self.cache_kind == CacheKind::Memory {
-            e.push(
-                "CACHE_STORE=memory with Postgres: rate limits would be per-replica. Set CACHE_STORE=redis and REDIS_URL"
-                    .into(),
-            );
         }
         e
     }
@@ -198,21 +190,19 @@ mod tests {
         let mut c = prod();
         c.data_encryption_key = DEV_SECRET.into();
         c.public_base_url = None;
-        c.cache_kind = CacheKind::Memory;
         c.database_url_set = false;
-        assert_eq!(c.problems().len(), 4, "{:?}", c.problems());
+        assert_eq!(c.problems().len(), 3, "{:?}", c.problems());
         let mut c = prod();
         c.data_encryption_key = "change-me-in-production-min-32-chars-secret".into();
         assert_eq!(c.problems().len(), 1);
         let mut c = prod();
         c.redis_url = None;
         assert_eq!(c.problems().len(), 1);
-        // Development tolerates defaults.
+        // Development tolerates defaults (except missing REDIS_URL).
         let mut c = prod();
         c.is_development = true;
         c.data_encryption_key = DEV_SECRET.into();
         c.public_base_url = None;
-        c.cache_kind = CacheKind::Memory;
         assert!(c.problems().is_empty());
     }
 }

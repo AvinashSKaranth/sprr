@@ -9,7 +9,7 @@ All code in this repository enforces standard OWASP Top 10 web application defen
 ## 2. Broken Authentication & Session Management (A07:2021)
 - Passwords must be hashed using **Argon2id** with high-entropy salts. Plaintext passwords never reach storage or logs.
 - Session IDs must use cryptographically secure UUID v4 tokens with a 7-day maximum TTL.
-- Session tokens must be stored in Redis (production) or thread-safe In-Memory store (local dev).
+- Session tokens must be stored in PostgreSQL; distributed rate-limit counters must be stored in Redis.
 - Cookies must carry `HttpOnly; SameSite=Lax; Secure` flags (in production).
 
 ## 3. Broken Access Control & Tenancy (A01:2021)
