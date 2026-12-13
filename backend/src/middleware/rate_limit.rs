@@ -14,6 +14,8 @@ use serde_json::json;
 pub struct RateLimiter {
     /// Key prefix so several limiters never share counters.
     name: &'static str,
+    /// Optional global namespace prefix (e.g. `REDIS_KEY_PREFIX` in parallel tests).
+    key_prefix: String,
     conn: Box<ConnectionManager>,
     max_requests: usize,
     window_duration: Duration,
@@ -22,8 +24,10 @@ pub struct RateLimiter {
 impl RateLimiter {
     pub async fn new_redis(name: &'static str, redis_url: &str, max_requests: usize, window_secs: u64) -> Result<Self, redis::RedisError> {
         let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
+        let key_prefix = std::env::var("REDIS_KEY_PREFIX").unwrap_or_default();
         Ok(Self {
             name,
+            key_prefix,
             conn: Box::new(conn),
             max_requests,
             window_duration: Duration::from_secs(window_secs),
@@ -38,7 +42,7 @@ impl RateLimiter {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() / window_secs)
             .unwrap_or(0);
-        let redis_key = format!("ratelimit:{key}:{bucket}");
+        let redis_key = format!("{}ratelimit:{key}:{bucket}", self.key_prefix);
 
         let count_res: Result<usize, _> = redis::cmd("INCR")
             .arg(&redis_key)

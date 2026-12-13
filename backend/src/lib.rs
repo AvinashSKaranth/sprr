@@ -19,6 +19,7 @@ use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetReques
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 
 pub mod authz;
+pub mod cache;
 pub mod config;
 pub mod db;
 pub mod middleware;
@@ -82,9 +83,15 @@ impl AppOptions {
 
 pub async fn build_app(
     config: &Config,
-    db: Db,
+    mut db: Db,
     opts: AppOptions,
 ) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(url) = config.redis_url.as_deref() {
+        let cache = cache::RedisCache::connect(url)
+            .await
+            .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))?;
+        db = db.with_cache(cache);
+    }
     if !config.superadmin_emails.is_empty() {
         let mut params: Vec<DbValue> = vec![DbValue::Bool(true)];
         params.extend(config.superadmin_emails.iter().map(|e| DbValue::from(e.as_str())));

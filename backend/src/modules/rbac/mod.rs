@@ -189,6 +189,7 @@ pub async fn add_membership(db: &Db, user_id: i64, tenant_id: &str, role_ids: &[
             .await?;
         }
     }
+    db.cache_del(&format!("perm:{user_id}:{tenant_id}")).await;
     Ok(membership_id)
 }
 
@@ -506,6 +507,7 @@ async fn apply_permissions(
     write_permissions(&txdb, role_id, &perms).await?;
     drop(txdb);
     tx.commit().await?;
+    st.db.cache_incr(&format!("perm_ver:{tenant}")).await;
     record(&st.audit, p, tenant, "ROLE_PERMISSIONS", "roles", &role_id.to_string(), json!({ "permissions": perms })).await;
     Ok(())
 }
@@ -539,6 +541,7 @@ async fn delete_role(
     st.db
         .query("DELETE FROM roles WHERE role_id = ?", &[DbValue::from(role_id)])
         .await?;
+    st.db.cache_incr(&format!("perm_ver:{tenant}")).await;
     record(&st.audit, &p, &tenant, "ROLE_DELETE", "roles", &role_id.to_string(), json!({ "name": get_str(&role, "name") })).await;
     Ok(Json(json!({ "message": "Role deleted", "type": "success" })))
 }
@@ -640,6 +643,7 @@ async fn remove_member(
     ensure_admin_remains(&txdb, &tenant).await?;
     drop(txdb);
     tx.commit().await?;
+    st.db.cache_del(&format!("perm:{user_id}:{tenant}")).await;
     record(&st.audit, &p, &tenant, "MEMBER_REMOVE", "users", &user_id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "Member removed", "type": "success" })))
 }

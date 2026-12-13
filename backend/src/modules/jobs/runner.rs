@@ -123,7 +123,11 @@ pub async fn enqueue(db: &Db, tenant_id: &str, job_type: &str, payload: &Value, 
             ],
         )
         .await?;
-    Ok(rows.first().and_then(|r| get_i64(r, "job_id")).unwrap_or_default())
+    let job_id = rows.first().and_then(|r| get_i64(r, "job_id")).unwrap_or_default();
+    if o.delay_secs <= 0 {
+        db.cache_publish("jobs:wake", "1").await;
+    }
+    Ok(job_id)
 }
 
 /// Next fire time strictly after `after`, or an error for a bad expression.
@@ -176,13 +180,40 @@ impl JobRunner {
         Ok(jobs.len())
     }
 
-    /// `workers` independent loops polling every `poll` until `shutdown` flips.
+    /// `workers` independent loops polling every `poll` (or woken early via Redis Pub/Sub) until `shutdown` flips.
     pub fn spawn(self, workers: usize, poll: StdDuration, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let pubsub_task = self.db.cache.as_ref().map(|cache| {
+            let url = cache.redis_url().to_string();
+            let channel = cache.prefixed("jobs:wake");
+            let wake_tx = wake.clone();
+            let mut stop = shutdown.clone();
+            tokio::spawn(async move {
+                use futures::StreamExt;
+                let Ok(client) = redis::Client::open(url.as_str()) else { return };
+                let Ok(mut pubsub) = client.get_async_pubsub().await else { return };
+                if pubsub.subscribe(&channel).await.is_err() {
+                    return;
+                }
+                let mut stream = pubsub.on_message();
+                loop {
+                    tokio::select! {
+                        msg = stream.next() => {
+                            if msg.is_none() { break; }
+                            wake_tx.notify_one();
+                        }
+                        r = stop.changed() => if r.is_err() || *stop.borrow() { break },
+                    }
+                }
+            })
+        });
+
         let loops: Vec<JoinHandle<()>> = (0..workers.max(1))
             .map(|i| {
                 let mut me = self.clone();
                 me.worker_id = format!("{}-{i}", self.worker_id);
                 let mut stop = shutdown.clone();
+                let wake_rx = wake.clone();
                 tokio::spawn(async move {
                     let mut every = tokio::time::interval(poll);
                     loop {
@@ -190,6 +221,11 @@ impl JobRunner {
                             _ = every.tick() => {
                                 if let Err(e) = me.tick().await {
                                     tracing::warn!(worker = %me.worker_id, "job tick failed: {}", e.message);
+                                }
+                            }
+                            _ = wake_rx.notified() => {
+                                if let Err(e) = me.tick().await {
+                                    tracing::warn!(worker = %me.worker_id, "job wake tick failed: {}", e.message);
                                 }
                             }
                             r = stop.changed() => if r.is_err() || *stop.borrow() { break },
@@ -202,6 +238,9 @@ impl JobRunner {
         tokio::spawn(async move {
             for l in loops {
                 let _ = l.await;
+            }
+            if let Some(t) = pubsub_task {
+                let _ = t.await;
             }
         })
     }

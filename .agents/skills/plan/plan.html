@@ -56,7 +56,7 @@ flowchart TB
   S11["<b>Phase 2b · Reuse before adding</b><br/>Board, calendar, my-items, pickers, search<br/>= one generated endpoint<br/>with different query params"]
   S12["<b>Phase 2b · Screens</b><br/>One entry per SCR: crud-view (default) |<br/>custom (needs why) | static<br/>calls listed in trigger order,<br/>each starting with an API-nnn"]
   S13["<b>Phase 2b · Consistency check</b><br/>Every TR has its API · every API is called<br/>or internal · no duplicate routes<br/>If not: fix design, repeat 2b"]
-  S14["<b>Phase 2 · Per-module fields</b><br/>Scope globs, filesToModify, AC lists<br/>(story ACs + baseline AC-000-*)<br/>verification + E2E commands via<br/>test runner --sqlite · runtime block<br/>coverageCommand only if gate is a %"]
+  S14["<b>Phase 2 · Per-module fields</b><br/>Scope globs, filesToModify, AC lists<br/>(story ACs + baseline AC-000-*)<br/>verification + E2E commands via<br/>test runner · runtime block<br/>coverageCommand only if gate is a %"]
   S15["<b>Phase 3 · Validate</b><br/>Run validate-plan-dag.mjs manifest --seal"]
   S16["<b>Gate:</b> all checks pass?<br/>Errors &rarr; fix manifest, re-run<br/>(coverage error = spec id, no owner)<br/>Pass &darr; plan is sealed:<br/>plan-lock.json hashes ACs, commands,<br/>flows, E2E gates, runtime"]
   S17["<b>Phase 4 · Sync tickets + closing qualification ticket</b><br/>Renders CONTEXT.md + tickets/MOD-xxx.md<br/>(§0 context in every ticket)<br/>Last ticket type=qualification: no code,<br/>depends on all modules, runs fast OQ suite,<br/>full suite + full E2E, audits, drift,<br/>OQ report QUALIFIED as evidence"]
@@ -152,7 +152,7 @@ wizard/multi-entity detail) has no home for the highly-custom grouped List (SCR-
 <li>Does not write migrations, models, routes or UI — that is <code>/build</code>, one sealed module at a time.</li>
 <li>Does not copy spec text into tickets: tickets are id-pointers + build-only guidance (<code>notes</code>).</li>
 <li>Does not pick the stack/runtime: <code>runtime.startCommand</code> is always <code>null</code> and every E2E goes
-through <code>scripts/test.mjs --sqlite</code> (template rule, validator-enforced).</li>
+through <code>scripts/test.mjs</code> (template rule, validator-enforced).</li>
 </ul>
 
 <footer>Sources: <code>.agents/skills/plan/SKILL.md</code>, <code>assets/plan-templates.md</code>,

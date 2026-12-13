@@ -109,11 +109,17 @@ const copyIfExists = (srcRel, destName) => {
 };
 
 const skipRegression = feature.type === "qualification" || process.argv.includes("--skip-regression");
+// --union: one Playwright invocation for this module's spec AND every earlier module's, so the
+// ~15-18s stack boot (compose up/wait + createdb + backend + Vite) is paid once, not N times.
+const union = process.argv.includes("--union");
 if (skipRegression) console.log(`ℹ️ Regression re-runs skipped (${feature.type === "qualification" ? "qualification runs the full suite itself" : "--skip-regression"}).`);
 const previousFeatures = skipRegression ? [] : features.filter((f) => (f.order ?? 0) < (feature.order ?? 0) && f.verifiedAt);
 const allE2e = [feature, ...previousFeatures];
 const e2eFailures = [];
 const e2eReports = [];
+
+// "node scripts/test.mjs --e2e e2e/profiles.spec.ts --reporter=junit" -> "e2e/profiles.spec.ts"
+const specArgOf = (f) => (String(f.e2eCommand || "").match(/--e2e\s+(\S+)/) || [])[1] || null;
 
 const runFeatureE2e = (feat, isRegression) => {
   const report = feat.e2eReport || (Array.isArray(feat.e2eReports) ? feat.e2eReports[0] : null) || path.join(".spec", "evidence", feat.id, "results.xml");
@@ -153,12 +159,35 @@ const runFeatureE2e = (feat, isRegression) => {
   let appResult;
   try {
     appResult = await withApp({ ...runtime, appLogPath }, async () => {
-      const results = [];
-      results.push(runFeatureE2e(feature, false));
-      for (const prev of previousFeatures) {
-        results.push(runFeatureE2e(prev, true));
+      if (!union || previousFeatures.length === 0) {
+        const results = [runFeatureE2e(feature, false)];
+        for (const prev of previousFeatures) results.push(runFeatureE2e(prev, true));
+        return results;
       }
-      return results;
+      const specs = [feature, ...previousFeatures].map(specArgOf).filter(Boolean);
+      const report = feature.e2eReport || (Array.isArray(feature.e2eReports) ? feature.e2eReports[0] : null) || path.join(".spec", "evidence", feature.id, "results.xml");
+      fs.mkdirSync(path.dirname(path.resolve(report)), { recursive: true });
+      console.log(`\n▶️  Union E2E — ${feature.id} + ${previousFeatures.length} earlier module(s), one invocation: ${specs.join(" ")}`);
+      const result = runCommand(
+        `node scripts/test.mjs --e2e ${specs.map((s) => JSON.stringify(s)).join(" ")} --reporter=junit`,
+        {
+          timeout: Number(runtime.e2eTimeoutMs ?? 900000),
+          env: {
+            E2E_BASE_URL: baseUrlFrom(runtime),
+            PLAYWRIGHT_JUNIT_OUTPUT_NAME: path.resolve(report),
+            PLAYWRIGHT_JUNIT_OUTPUT_FILE: path.resolve(report),
+          },
+        },
+      );
+      fs.writeFileSync(path.join(evDir, `${feature.id}-union-e2e.log`), result.output || "(no output)", "utf8");
+      const collected = [];
+      if (fs.existsSync(path.resolve(report))) {
+        const dest = path.join(evDir, `${feature.id}-union-${path.basename(report)}`);
+        fs.copyFileSync(path.resolve(report), dest);
+        collected.push(dest);
+      }
+      e2eReports.push(...collected);
+      return [{ ok: result.ok, output: result.output, reports: collected }];
     });
   } catch (err) {
     console.error(`❌ Feature ${feature.id} gate FAILED:\n${err.message}`);

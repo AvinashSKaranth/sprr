@@ -85,11 +85,8 @@ const walk = (dir, out = []) => {
 };
 const rel = (p) => path.relative(cwd, p).split(path.sep).join("/");
 
-// Tables and columns: the init template (the baseline `pnpm run init` copies, gitignored in migrations/), then migrations.
-const sqlFiles = [
-  ...walk(path.join(cwd, "scripts/templates")).filter((f) => /initial_up\.sql$/.test(f)),
-  ...walk(path.join(cwd, "migrations/up")).filter((f) => f.endsWith(".sql")).sort(),
-];
+// Tables and columns from committed migrations.
+const sqlFiles = walk(path.join(cwd, "migrations/up")).filter((f) => f.endsWith(".sql")).sort();
 const tables = {};
 for (const f of sqlFiles) {
   const sql = fs.readFileSync(f, "utf8").replace(/--.*$/gm, "");
