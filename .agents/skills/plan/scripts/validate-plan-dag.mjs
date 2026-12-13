@@ -367,8 +367,8 @@ for (const m of [...modules].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
     }
   }
   for (const tr of m.transitions || []) {
-    const n = apis.filter((a) => a.transition === tr).length;
-    if (n !== 1) errors.push(`${tag}: ${tr} needs exactly one custom API with "transition": "${tr}" (found ${n}).`);
+    const n = apis.filter((a) => a.transition === tr || (a.kind === "generated" && Array.isArray(a.transitions) && a.transitions.includes(tr))).length;
+    if (n !== 1) errors.push(`${tag}: ${tr} needs exactly one API (custom with "transition": "${tr}" or generated with "transitions": [..., "${tr}"]) (found ${n}).`);
   }
   for (const id of m.screens || []) {
     const s = scr.find((x) => x.id === id);

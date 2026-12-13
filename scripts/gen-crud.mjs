@@ -41,8 +41,10 @@ const fields = specs.map((s) => {
   return { name: m[1], type: m[2], required: m[3] === '!' };
 });
 
-// ponytail: naive singular (projects → project); rename the pk by hand for irregular plurals.
-const pk = `${name.replace(/s$/, '')}_id`;
+// Handle common plurals (-ies -> -y, -ses -> -s, trailing -s); rename pk by hand for irregulars.
+const singular = name.endsWith('ies') ? `${name.slice(0, -3)}y` : name.endsWith('ses') ? name.slice(0, -2) : name.replace(/s$/, '');
+const pk = `${singular}_id`;
+const searchCols = fields.filter((f) => f.type === 'string' || f.type === 'text').map((f) => `"${f.name}"`);
 const title = name.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 const rustDir = path.join(root, 'backend/src/modules', name);
 if (fs.existsSync(rustDir)) die(`backend/src/modules/${name} already exists.`);
@@ -142,8 +144,7 @@ ${fields.map((f) => `        .column("${f.name}", "${rule(f)}")`).join('\n')}
         .modified_at("modified_at")
         .safe_delete("is_deleted")
         .version_column("version")
-        .require_scope(["tenant_id"])
-        .search_columns([${fields.filter((f) => f.type === 'string' || f.type === 'text').map((f) => `"${f.name}"`).join(', ')}])
+        .require_scope(["tenant_id"])${searchCols.length ? `\n        .search_columns([${searchCols.join(', ')}])` : ''}
         .hooks(hooks)
         .build()
 }

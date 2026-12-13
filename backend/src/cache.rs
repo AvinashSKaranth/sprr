@@ -7,6 +7,7 @@ pub struct RedisCache {
     conn: ConnectionManager,
     key_prefix: String,
     redis_url: String,
+    ttl_secs: u64,
 }
 
 impl RedisCache {
@@ -21,7 +22,17 @@ impl RedisCache {
             conn,
             key_prefix,
             redis_url: redis_url.to_string(),
+            ttl_secs: 60,
         })
+    }
+
+    pub fn with_ttl(mut self, ttl_secs: u64) -> Self {
+        self.ttl_secs = ttl_secs.max(1);
+        self
+    }
+
+    pub fn ttl_secs(&self) -> u64 {
+        self.ttl_secs
     }
 
     pub fn redis_url(&self) -> &str {
