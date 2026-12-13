@@ -18,7 +18,8 @@ import path from "node:path";
 const args = process.argv.slice(2);
 const get = (f, fb = null) => { const i = args.indexOf(f); return i !== -1 && args[i + 1] ? args[i + 1] : fb; };
 const dryRun = args.includes("--dry-run");
-const manifestPath = path.resolve(get("--manifest", ".spec/plan-manifest.json"));
+const positional = args.find((a) => !a.startsWith("-"));
+const manifestPath = path.resolve(get("--manifest", positional || ".spec/plan-manifest.json"));
 if (!fs.existsSync(manifestPath)) { console.error(`❌ Manifest not found at: ${manifestPath}`); process.exit(1); }
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
 const reqDir = path.dirname(manifestPath);

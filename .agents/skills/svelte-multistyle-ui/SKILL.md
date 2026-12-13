@@ -7,16 +7,6 @@ description: How to use, configure, and theme the svelte-multistyle-ui Svelte 5 
 
 A Svelte 5 component library where every component renders in many visual **styles** (Material, Fluent, Brutalist, Liquid Glass, …) and many color **themes** (default, ocean, forest, …). Use this skill to help users consume the library and to write custom themes.
 
-## In SPRR (read this first)
-
-- Already installed (`svelte-multistyle-ui` 0.2.1 in `frontend/package.json`). Do not `pnpm add` it again.
-- `frontend/src/main.ts` imports `svelte-multistyle-ui/theme.css`; `frontend/src/routes/+layout.svelte` calls `initMultistyleUI`. Do not repeat either in a page, and do not pass `style` / `theme` per component: the user picks them in the shell.
-- Import only names that this skill lists under **Components**. `QueryableSelect` and `CrudPage` are app components in `frontend/src/lib/components/`, not library exports.
-- Button `variant` is `filled` (default, the primary action) / `outlined` / `text` / `tonal`. Alert `variant` is `info` / `success` / `warning` / `error`. `contained` and `danger` do not exist: no CSS matches them. Do not copy them from older pages.
-- Icons: `<i class={iconClass} aria-hidden="true">add</i>` with `import { iconClass } from 'svelte-multistyle-ui'` (Material Symbols Outlined). Page rules are in the [ux](../ux/SKILL.md) skill.
-- Page `<style>` blocks use `--t-*` tokens only, never hex colors.
-- Generator: run `pnpm --dir frontend gen --input page.yaml --output src/routes/<name>/+page.svelte`.
-
 ## How the style/theme split works
 
 Every component accepts two props:
@@ -54,7 +44,7 @@ import 'svelte-multistyle-ui/theme.css';   // full preset set (+ dark mode overr
 
 Dark/light mode is toggled by adding `dark` / `light` classes to `<html>`. `mode: "system"` makes the library follow the OS preference. See `references/config.md`.
 
-## Available styles (12)
+## Available styles (13)
 
 | Style | Notes |
 |---|---|
@@ -71,7 +61,7 @@ Dark/light mode is toggled by adding `dark` / `light` classes to `<html>`. `mode
 | `carbon` | IBM Carbon |
 | `liquid-glass` | glassmorphism blur |
 
-Not every component has an explicit override for every style — when a component has no `<component>-<style>` override it falls back to the style's base look. Floating-label form fields (Input/Textarea/Select/DatePicker) are enabled for `material` and `material3` only; other styles render a normal label above the field.
+Not every component has an explicit override for every style — when a component has no `<component>-<style>` override it falls back to the style's base look. Floating-label form fields (Input/Textarea/Select) are enabled for `material`, `material3`, `fluent`, `carbon`, `bootstrap` only.
 
 ## Available themes (10 presets)
 
@@ -122,7 +112,7 @@ Only override the tokens you want to change — every unset token inherits the b
 Each exported component has a reference page under `references/`. Open the relevant page for its props, bindings, snippets, and callbacks.
 
 **Forms** — `references/<name>.md`:
-[Input](references/Input.md) · [Button](references/Button.md) · [IconButton](references/IconButton.md) · [Textarea](references/Textarea.md) · [InlineEdit](references/InlineEdit.md) · [TextEditor](references/TextEditor.md) · [CodeEditor](references/CodeEditor.md) · [Select](references/Select.md) · [MultiSelect](references/MultiSelect.md) · [Checkbox](references/Checkbox.md) · [Radio](references/Radio.md) · [Toggle](references/Toggle.md) · [Slider](references/Slider.md) · [FileUpload](references/FileUpload.md) · [DatePicker](references/DatePicker.md) · [DropdownMenu](references/DropdownMenu.md) · [SortableList](references/SortableList.md)
+[Input](references/Input.md) · [Button](references/Button.md) · [IconButton](references/IconButton.md) · [Textarea](references/Textarea.md) · [InlineEdit](references/InlineEdit.md) · [TextEditor (alias RichTextEditor)](references/TextEditor.md) · [CodeEditor](references/CodeEditor.md) · [Select](references/Select.md) · [MultiSelect](references/MultiSelect.md) · [Checkbox](references/Checkbox.md) · [Radio](references/Radio.md) · [Toggle](references/Toggle.md) · [Slider](references/Slider.md) · [FileUpload (alias FileDropzone)](references/FileUpload.md) · [DatePicker](references/DatePicker.md) · [DropdownMenu](references/DropdownMenu.md) · [SortableList](references/SortableList.md)
 
 **Layout** — [Card](references/Card.md) · [Divider](references/Divider.md) · [Tabs](references/Tabs.md) · [Carousel](references/Carousel.md) · [Accordion](references/Accordion.md) · [Modal](references/Modal.md) · [Drawer](references/Drawer.md) · [CommandPalette](references/CommandPalette.md) · [Row](references/Row.md) · [Column](references/Column.md) · [Grid](references/Grid.md)
 
@@ -134,13 +124,13 @@ Each exported component has a reference page under `references/`. Open the relev
 
 **Charts** (imported from `svelte-multistyle-ui/charts`; shared Chart.js props in [charts-base](references/charts-base.md)) — [BarChart](references/BarChart.md) · [LineChart](references/LineChart.md) · [PieChart](references/PieChart.md) · [DoughnutChart](references/DoughnutChart.md) · [RadarChart](references/RadarChart.md) · [PolarAreaChart](references/PolarAreaChart.md) · [ScatterChart](references/ScatterChart.md) · [BubbleChart](references/BubbleChart.md) · [StackedBarChart](references/StackedBarChart.md) · [StackedLineChart](references/StackedLineChart.md) · [ComboChart](references/ComboChart.md) · [MermaidChart for text-defined diagrams](references/MermaidChart.md)
 
-**Advanced** — [GraphEditor for flowcharts, blueprints, and subgraphs](references/GraphEditor.md) · [FAB](references/FAB.md) · [FilterBar](references/FilterBar.md) · [CrudView (with dbmr / custom discovery)](references/CrudView.md)
+**Advanced** — [GraphEditor for flowcharts, blueprints, and subgraphs](references/GraphEditor.md) · [FAB](references/FAB.md) · [FilterBar](references/FilterBar.md) · [CrudView (with dbmr / custom discovery, `hiddenOnCreate`/`hiddenOnEdit`/`immutableOnEdit`, `richtext`/`file` fields, 409 Reload/Overwrite via `onreload`, `requireReason` actions)](references/CrudView.md)
 
 **Config & actions** — [config (initMultistyleUI)](references/config.md) · [theme-system](references/theme-system.md) · [portal](references/portal.md) · [generator CLI](references/generator-cli.md)
 
 ## CLI generator
 
-The library ships a YAML → Svelte page generator under `cli/`. It is exposed as the `svelte-multistyle-ui generate` command (in SPRR: `pnpm --dir frontend gen`). `--style`, `--theme` and `--mode` are accepted but ignored: style, theme and mode come from `initMultistyleUI`.
+The library ships a YAML → Svelte page generator under `cli/`. It is exposed as the `svelte-multistyle-ui generate` command and the `pnpm gen` script.
 
 ```bash
 npx svelte-multistyle-ui generate --input page.yaml --output ./src/routes/example/+page.svelte
@@ -207,10 +197,14 @@ body:
 npx svelte-multistyle-ui generate \
   --input page.yaml \
   --output ./src/routes/page.svelte \
+  --style material \
+  --theme ocean \
+  --mode light \
   --dry-run        # print to stdout, do not write a file
   --watch          # re-generate on YAML changes
 ```
 
+When working inside the `svelte-multistyle-ui` repo, see `package.json` scripts: `pnpm gen` and `pnpm gen:sample`.
 
 ## Conventions to follow when advising users
 
@@ -221,3 +215,6 @@ npx svelte-multistyle-ui generate \
 - Content is rendered via Svelte 5 snippets (`{#snippet children()}…{/snippet}` and `{@render children?.()}`). For components that take a trigger + content (Popover), there is a named `content` snippet.
 - Overlays (`Modal`, `Drawer`, `CommandPalette`) use the `portal` action to escape transformed ancestors.
 
+## When working inside this repo (library dev)
+
+If the user is editing the library itself (adding a component, a style override, or a theme preset), also read the project `CLAUDE.md` — it has the conventions for the two-prop API, class naming (`s-<component>`, `s-<component>-<style>`, `theme-<theme>`), and where styles live (`<component>-styles.css`). This skill focuses on *using* the library and *theming* it; the repo `CLAUDE.md` focuses on *extending* it.

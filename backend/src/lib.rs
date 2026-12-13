@@ -87,7 +87,7 @@ pub async fn build_app(
     opts: AppOptions,
 ) -> Result<App, Box<dyn std::error::Error + Send + Sync>> {
     if let Some(url) = config.redis_url.as_deref() {
-        let cache = cache::RedisCache::connect(url)
+        let cache = cache::RedisCache::connect_with_prefix(url, config.redis_key_prefix.clone())
             .await
             .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))?;
         db = db.with_cache(cache);
@@ -159,7 +159,7 @@ pub async fn build_app(
             .redis_url
             .as_deref()
             .ok_or_else(|| "CACHE_STORE=redis needs REDIS_URL".to_string())?;
-        RateLimiter::new_redis(name, url, n, 60)
+        RateLimiter::new_redis_with_prefix(name, url, n, 60, config.redis_key_prefix.clone())
             .await
             .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))
     };

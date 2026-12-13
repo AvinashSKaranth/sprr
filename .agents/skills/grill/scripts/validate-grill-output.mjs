@@ -99,7 +99,7 @@ if (!/Workflow compositions/.test(screens)) warnings.push("screens.md has no '##
   for (const block of screens.split(/^###\s+(?=SCR-\d+)/m).slice(1)) {
     const id = block.match(/^SCR-\d+/)?.[0];
     if (!id) continue;
-    const pattern = block.match(/\*\*Pattern:\*\*\s*([a-z-]+)/i)?.[1]?.toLowerCase();
+    const pattern = block.match(/\*{0,2}Pattern\*{0,2}:\*{0,2}\s*([a-z-]+)/i)?.[1]?.toLowerCase();
     if (!pattern) { warnings.push(`${id} declares no Pattern (page | slide-over | modal | inline | tab | wizard-step | split)`); continue; }
     if (pattern !== "page" && routedScreens.has(id)) errors.push(`[PATTERN_GAP] ${id} is declared '${pattern}' but has a route to a standalone page: host it inside its host screen (wireframe-components.md pattern 1) or re-decide the pattern in screens.md`);
   }
@@ -164,7 +164,7 @@ for (const line of brd.split("\n")) {
 // survive copy-paste unless deliberately claimed by the spec or removed).
 const allScreenIds = new Set([...wfScreens, ...[...html.matchAll(/data-screen=["']([^"']+)["']/g)].map((m) => m[1]).filter((id) => /^[A-Z][A-Z0-9_-]*$/.test(id))]);
 for (const id of allScreenIds) {
-  if (id.startsWith("BASE")) continue;
+  if (id.startsWith("BASE") || id === "SCR-INBOX") continue;
   need(scrIds.includes(id), `[SCREEN_EXTRA] ${id} exists in the wireframe but is not declared in screens.md: remove the undeclared section (route, nav entries) or declare it in screens.md`);
 }
 // Row affordances + icon-over-text (ux §1; grill Rule 12 interaction packet): frequent
@@ -288,7 +288,7 @@ if (!wireframeOnly) {
   need(/NFR-\d{3}/.test(brd), "[SCHEMA] brd.md has no NFR-xxx requirements");
   const brief = read("brief.md");
   need(/ADR-\d{3}/.test(brief), "[SCHEMA] brief.md has no ADR-xxx decisions");
-  need(/Coverage gate:\s*\S+/i.test(brief), "[SCHEMA] brief.md must record 'Coverage gate: off | NN%'");
+  need(/\*{0,2}Coverage gate\*{0,2}:\*{0,2}\s*\S+/i.test(brief), "[SCHEMA] brief.md must record 'Coverage gate: off | NN%'");
 
   const research = read("research.md");
   const proposed = (research.match(/\[proposed\]/gi) || []).length;

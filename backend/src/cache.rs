@@ -11,8 +11,12 @@ pub struct RedisCache {
 
 impl RedisCache {
     pub async fn connect(redis_url: &str) -> Result<Self, redis::RedisError> {
-        let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
         let key_prefix = std::env::var("REDIS_KEY_PREFIX").unwrap_or_default();
+        Self::connect_with_prefix(redis_url, key_prefix).await
+    }
+
+    pub async fn connect_with_prefix(redis_url: &str, key_prefix: String) -> Result<Self, redis::RedisError> {
+        let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
         Ok(Self {
             conn,
             key_prefix,

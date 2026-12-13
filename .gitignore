@@ -5,7 +5,7 @@ backend/target/
 *.db-wal
 **/target/
 **/*.rs.bk
-
+.demo/
 # Node & Frontend
 frontend/node_modules/
 frontend/dist/
