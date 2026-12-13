@@ -133,7 +133,8 @@ const cmdLayer = (c) => {
   return "all";
 };
 const layerFingerprint = (layer) => {
-  const files = ticketFiles(ticket).filter((f) =>
+  const all = [...new Set([...ticketFiles(ticket), ...changedFiles])];
+  const files = all.filter((f) =>
     layer === "backend" ? (f.startsWith("backend/") || f.startsWith("migrations/"))
     : layer === "frontend" ? f.startsWith("frontend/")
     : true
@@ -143,9 +144,14 @@ const layerFingerprint = (layer) => {
 
 // --quick runs only the OQ command (narrowed to this ticket's oqDelta if present) from the
 // sealed set, and skips layers with no changed files — unless the diff touches shared code
-// (util/lib/authz/rbac/outbox/auth/frontend lib), in which case it escalates to all sealed commands.
-const SHARED_RE = /^(backend\/src\/(util\.rs|lib\.rs|authz\.rs)|backend\/src\/modules\/(mod\.rs|rbac\/|outbox\/|auth\/)|frontend\/src\/lib\/)/;
-const sharedTouched = changedFiles.filter((f) => SHARED_RE.test(f));
+// or another module's backend directory, in which case it escalates to all sealed commands.
+const SHARED_RE = /^(backend\/src\/(util\.rs|lib\.rs|authz\.rs|cache\.rs|config\.rs|db\/|middleware\/)|backend\/Cargo\.toml|backend\/src\/modules\/(mod\.rs|rbac\/|outbox\/|auth\/)|frontend\/src\/lib\/)/;
+const ownMods = new Set((ticket.scope || []).map((s) => s.match(/backend\/src\/modules\/([^/*]+)/)?.[1]).filter(Boolean));
+const crossModTouched = changedFiles.filter((f) => {
+  const m = f.match(/^backend\/src\/modules\/([^/]+)\//)?.[1];
+  return m && !ownMods.has(m);
+});
+const sharedTouched = [...new Set([...changedFiles.filter((f) => SHARED_RE.test(f)), ...crossModTouched])];
 const ticketOqs = (ticket.oqDelta?.toAdd || []).map((o) => o.id).filter(Boolean);
 let commands = (ticket.verificationCommands || []).filter((c) => !quick || /pnpm run test -- --fast/.test(c));
 if (quick && sharedTouched.length) {

@@ -213,8 +213,6 @@ impl Principal {
     }
 }
 
-const AUTH_CACHE_TTL_SECS: u64 = 60;
-
 #[derive(Serialize, Deserialize)]
 struct CachedMembership {
     ver: String,
@@ -259,7 +257,7 @@ pub async fn load_membership(
     };
     if let Some(cache) = &db.cache {
         cache
-            .set_json_ex(&perm_key, &CachedMembership { ver: current_ver, data: data.clone() }, AUTH_CACHE_TTL_SECS)
+            .set_json_ex(&perm_key, &CachedMembership { ver: current_ver, data: data.clone() }, cache.ttl_secs())
             .await;
     }
     Ok(data)
@@ -442,7 +440,7 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
             expires_at_unix: exp.timestamp(),
         };
         if let Some(cache) = &db.cache {
-            let ttl = (exp.timestamp() - n.timestamp()).clamp(1, AUTH_CACHE_TTL_SECS as i64) as u64;
+            let ttl = (exp.timestamp() - n.timestamp()).clamp(1, cache.ttl_secs() as i64) as u64;
             cache.set_json_ex(&cache_key, &s, ttl).await;
         }
         s
@@ -535,8 +533,8 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
     };
     if let Some(cache) = &db.cache {
         let ttl = exp
-            .map(|e| (e.timestamp() - n.timestamp()).clamp(1, AUTH_CACHE_TTL_SECS as i64) as u64)
-            .unwrap_or(AUTH_CACHE_TTL_SECS);
+            .map(|e| (e.timestamp() - n.timestamp()).clamp(1, cache.ttl_secs() as i64) as u64)
+            .unwrap_or_else(|| cache.ttl_secs());
         cache
             .set_json_ex(
                 &cache_key,
@@ -616,7 +614,7 @@ async fn scope_for(g: &Guard, p: Option<Principal>, method: &Method) -> Result<(
                 .and_then(|r| get_str(r, "status"))
                 .unwrap_or_else(|| "active".into());
             if let Some(cache) = &g.db.cache {
-                cache.set_json_ex(&status_key, &s, AUTH_CACHE_TTL_SECS).await;
+                cache.set_json_ex(&status_key, &s, cache.ttl_secs()).await;
             }
             s
         };
@@ -639,17 +637,25 @@ async fn scope_for(g: &Guard, p: Option<Principal>, method: &Method) -> Result<(
             )))
         }
         (Level::Global, _) if action != Action::Write => {
-            // ponytail: loads every tenant id per request; swap for a scope-less system
-            // context if tenant counts grow large.
-            let all: Vec<Value> = g
-                .db
-                .query("SELECT tenant_id FROM tenants", &[])
-                .await?
-                .iter()
-                .filter_map(|r| get_str(r, "tenant_id"))
-                .map(Value::from)
-                .collect();
-            Scope::new([("tenant_id", Value::Array(all))])
+            let ids: Vec<String> = if let Some(cached) = match &g.db.cache {
+                Some(c) => c.get_json::<Vec<String>>("all_tenants").await,
+                None => None,
+            } {
+                cached
+            } else {
+                let rows: Vec<String> = g
+                    .db
+                    .query("SELECT tenant_id FROM tenants", &[])
+                    .await?
+                    .iter()
+                    .filter_map(|r| get_str(r, "tenant_id"))
+                    .collect();
+                if let Some(cache) = &g.db.cache {
+                    cache.set_json_ex("all_tenants", &rows, cache.ttl_secs()).await;
+                }
+                rows
+            };
+            Scope::new([("tenant_id", Value::Array(ids.into_iter().map(Value::from).collect()))])
         }
         // Tenant-wide, and global creates land in the active workspace.
         _ => Scope::new([("tenant_id", json!(tenant))]),

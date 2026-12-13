@@ -18,6 +18,7 @@ pub struct Config {
     /// `true` when DATABASE_URL was set explicitly (production must not use the default).
     pub database_url_set: bool,
     pub cache_kind: CacheKind,
+    pub cache_ttl_secs: u64,
     pub redis_url: Option<String>,
     pub redis_key_prefix: String,
     pub port: u16,
@@ -105,6 +106,7 @@ impl Config {
             database_url,
             database_url_set,
             cache_kind,
+            cache_ttl_secs: var("CACHE_TTL_SECS").and_then(|v| v.parse::<u64>().ok()).unwrap_or(60).max(1),
             redis_url: var("REDIS_URL").or_else(|| is_development.then(|| "redis://127.0.0.1:6379".into())),
             redis_key_prefix: var("REDIS_KEY_PREFIX").unwrap_or_default(),
             port,
@@ -170,6 +172,7 @@ mod tests {
             database_url: "postgres://x".into(),
             database_url_set: true,
             cache_kind: CacheKind::Redis,
+            cache_ttl_secs: 60,
             redis_url: Some("redis://r".into()),
             redis_key_prefix: String::new(),
             port: 3000,

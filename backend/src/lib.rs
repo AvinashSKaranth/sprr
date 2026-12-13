@@ -89,7 +89,8 @@ pub async fn build_app(
     if let Some(url) = config.redis_url.as_deref() {
         let cache = cache::RedisCache::connect_with_prefix(url, config.redis_key_prefix.clone())
             .await
-            .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))?;
+            .map_err(|e| format!("CACHE_STORE=redis but Redis is unreachable: {e}"))?
+            .with_ttl(config.cache_ttl_secs);
         db = db.with_cache(cache);
     }
     if !config.superadmin_emails.is_empty() {

@@ -214,6 +214,7 @@ pub async fn provision_tenant(db: &Db, name: &str, owner: i64) -> ApiResult<Stri
     add_membership(&txdb, owner, &tenant_id, &[admin_role]).await?;
     drop(txdb);
     tx.commit().await?;
+    db.cache_del("all_tenants").await;
     Ok(tenant_id)
 }
 

@@ -69,18 +69,8 @@ function changedBackendFilters() {
     const mod = f.match(/^backend\/src\/modules\/([^/]+)\//)?.[1];
     if (mod) {
       filters.add(mod);
-    } else if (f === "backend/src/authz.rs" || f === "backend/src/cache.rs") {
-      filters.add("authz");
-      filters.add("session");
-      filters.add("rbac");
-    } else if (f.startsWith("backend/src/db/")) {
-      filters.add("db");
-    } else if (f === "backend/src/config.rs") {
-      filters.add("config");
-    } else if (f === "backend/src/util.rs") {
-      filters.add("util");
     } else {
-      // Shared entrypoint/Cargo/tests changed: run full backend suite.
+      // Shared code (util/authz/cache/config/db/middleware/lib/Cargo/tests): run full backend suite.
       return { skip: false, filters: [] };
     }
   }
@@ -95,6 +85,7 @@ export async function runMain() {
   const changed = args.includes("--changed");
   const testArgs = args.filter((arg) => arg !== "--e2e" && arg !== "--changed");
 
+  let changedFilters = [];
   if (!e2e && changed) {
     const { skip, filters } = changedBackendFilters();
     if (skip) {
@@ -104,7 +95,7 @@ export async function runMain() {
     }
     if (filters.length > 0) {
       console.log(`[test] --changed: filtering backend tests by [${filters.join(", ")}]`);
-      testArgs.push(...filters);
+      changedFilters = filters;
     }
   }
 
@@ -113,9 +104,14 @@ export async function runMain() {
       const defaultThreads = String(Math.min(cpus().length || 1, 8));
       const threads = process.env.SPRR_TEST_THREADS || testArgs.find((a) => a.startsWith("--threads="))?.split("=")[1] || defaultThreads;
       const rest = testArgs.filter((a) => !a.startsWith("--threads="));
-      return spawnSync("cargo", ["test", "--manifest-path", "backend/Cargo.toml", "--", `--test-threads=${threads}`, ...rest], {
-        cwd: root, env, stdio: "inherit",
-      });
+      const batches = changedFilters.length > 1 ? changedFilters.map((f) => [f, ...rest]) : [[...changedFilters, ...rest]];
+      for (const batch of batches) {
+        const res = spawnSync("cargo", ["test", "--manifest-path", "backend/Cargo.toml", "--", `--test-threads=${threads}`, ...batch], {
+          cwd: root, env, stdio: "inherit",
+        });
+        if (res.error || (res.status ?? 1) !== 0) return res;
+      }
+      return { status: 0 };
     }
     const requireFrontend = createRequire(new URL("../frontend/package.json", import.meta.url));
     const playwright = requireFrontend.resolve("@playwright/test/cli");

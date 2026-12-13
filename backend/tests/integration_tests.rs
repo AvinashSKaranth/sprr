@@ -58,6 +58,7 @@ impl Default for Opts {
 }
 
 static MIGRATIONS_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+static SELF_REG_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 async fn test_db() -> Db {
     let url = std::env::var("DATABASE_URL")
@@ -80,6 +81,7 @@ async fn setup(o: Opts) -> T {
         database_url: String::new(),
         database_url_set: true,
         cache_kind: CacheKind::Redis,
+        cache_ttl_secs: 60,
         redis_url: Some(redis_url),
         redis_key_prefix,
         port: 0,
@@ -160,6 +162,7 @@ impl T {
 
     /// Registers a new account + workspace; returns (token, tenant_id, email).
     async fn register(&self, prefix: &str) -> (String, String, String) {
+        let _guard = SELF_REG_LOCK.read().await;
         let email = uniq(prefix);
         let r = self
             .post("/api/auth/register", None, json!({ "email": email, "password": "password123", "tenant_name": prefix }))
@@ -1106,31 +1109,34 @@ async fn superadmin_registers_external_providers() {
         StatusCode::OK
     );
 
-    // Superadmin disables self-registration
-    assert_eq!(
-        t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": false })))
-            .await
-            .status,
-        StatusCode::OK
-    );
-    assert_eq!(t.call(Method::GET, "/api/auth/providers", None, None).await.body["allow_self_registration"], false);
-    assert_eq!(
-        t.post("/api/auth/register", None, json!({ "email": "blocked@example.com", "password": "correct-horse-battery" }))
-            .await
-            .status,
-        StatusCode::FORBIDDEN
-    );
-    let magic = t.post("/api/auth/email/magic-link", None, json!({ "email": "blocked@example.com" })).await;
-    assert_eq!(
-        t.post("/api/auth/email/verify", None, json!({ "email": "blocked@example.com", "code": magic.body["dev_code"] })).await.status,
-        StatusCode::FORBIDDEN,
-    );
-    assert_eq!(
-        t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": true })))
-            .await
-            .status,
-        StatusCode::OK
-    );
+    // Superadmin disables self-registration (serialize against parallel register() calls).
+    {
+        let _self_reg_guard = SELF_REG_LOCK.write().await;
+        assert_eq!(
+            t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": false })))
+                .await
+                .status,
+            StatusCode::OK
+        );
+        assert_eq!(t.call(Method::GET, "/api/auth/providers", None, None).await.body["allow_self_registration"], false);
+        assert_eq!(
+            t.post("/api/auth/register", None, json!({ "email": "blocked@example.com", "password": "correct-horse-battery" }))
+                .await
+                .status,
+            StatusCode::FORBIDDEN
+        );
+        let magic = t.post("/api/auth/email/magic-link", None, json!({ "email": "blocked@example.com" })).await;
+        assert_eq!(
+            t.post("/api/auth/email/verify", None, json!({ "email": "blocked@example.com", "code": magic.body["dev_code"] })).await.status,
+            StatusCode::FORBIDDEN,
+        );
+        assert_eq!(
+            t.call(Method::PATCH, "/api/auth/admin/settings", Some(&root_tok), Some(json!({ "allow_self_registration": true })))
+                .await
+                .status,
+            StatusCode::OK
+        );
+    }
     let audit = t.app.db.query(
         "SELECT action, details FROM platform_auth_audit WHERE resource_id = ? ORDER BY platform_auth_audit_id",
         &[dbmr::DbValue::from("okta-prod")],
