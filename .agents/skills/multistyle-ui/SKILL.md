@@ -1,6 +1,6 @@
 ---
 name: multistyle-ui
-description: Build standalone HTML pages with multistyle-ui, a framework-free classless CSS UI library (12 styles, 30 themes, light/dark) loaded from a CDN, optionally with Alpine.js. Use when the user wants a plain HTML/CSS/JS page or prototype with polished components (buttons, forms, modals, drawers, toasts, tabs, tables, command palette, charts, code, icons), asks for Material/Fluent/Brutalist/Neon-style pages without React or a build step, or mentions multistyle-ui, `MS.set`, or `style-*`/`theme-*`/`mode-*` classes. In SPRR this is for the standalone `.spec/<REQ>/wireframe.html` prototype only. Not for the Svelte app in `frontend/` (use svelte-multistyle-ui: different class names and tokens), React, or Tailwind/Bootstrap questions.
+description: Build standalone HTML pages with multistyle-ui, a framework-free classless CSS UI library (12 styles, 30 themes, light/dark) loaded from a CDN, optionally with Alpine.js. Use when the user wants a plain HTML/CSS/JS page or prototype with polished components (buttons, forms, modals, drawers, toasts, tabs, tables, command palette, charts, code, icons), asks for Material/Fluent/Brutalist/Neon-style pages without React or a build step, or mentions multistyle-ui, `MS.set`, or `style-*`/`theme-*`/`mode-*` classes. Not for React (use react-multistyle-ui) or Tailwind/Bootstrap questions.
 ---
 
 # multistyle-ui
@@ -45,7 +45,7 @@ Typography, buttons, all inputs, checkbox/radio, `input[role=switch]`, range, se
 
 ## 5. Opt-in class cheat sheet
 - Buttons: `.secondary .outline .ghost .contrast .success .warning .error .info .tonal`; `.sm .lg .icon .fab`.
-- Layout: `.container .container-fluid .grid` (`--cols` / `--min`), `.row .col .column`, `.row.justify-between|center|end .align-start|center|end`.
+- Layout: `.container .container-fluid .grid` (`--cols` / `--min`), `.row .col .column`, `.row.justify-between|center|end .align-start|center|end`, `.ms-shell-topbar` / `.layout-topbar` (topbar app-shell without sidebar: `> header > nav` + `> main` + `> footer`).
 - `.badge .chip(.sm .lg) .avatar(.sm .lg, data-status) .avatar-group .skeleton(.circle .text .rect) .stepper .pagination .carousel(.full) .rating .rating-display .dropzone .divider .vr .chart .table-wrap`.
 - Cards: `article.flat|.elevated|.compact|.spacious|.p-0`. Progress: `.sm .lg .striped .animated`.
 - Dialogs: `dialog[data-size=sm|md|lg|full]`, `dialog.drawer[data-side=left|right|top|bottom]`, `dialog.command`. Dialog close: empty `<button rel="prev">` or `[data-ms-close]`.
@@ -53,9 +53,9 @@ Typography, buttons, all inputs, checkbox/radio, `input[role=switch]`, range, se
 
 ## 6. JS API (`window.MS`)
 - `MS.set({style,theme,mode,font,primary,secondary,surface}, el?)`, `MS.get(el?)`, `MS.toggleMode()`, `MS.styles / themes / modes / fonts`.
-- `MS.toast(msg,{type,timeout,dismissible,title,position,icon})`; `MS.open(sel)`, `MS.close(sel)`; `MS.command(sel)`; `MS.paginate(nav,{total,current,window})`; `MS.multiselect(el)`; `MS.inlineEdit(el,opts)`; `MS.filterBar(el,opts)`, `MS.filter`; `MS.crud(el,opts)`, `MS.dbmr`; `MS.graphEditor(el,opts)`, `MS.graph`; `MS.code(el,{language,lines})`; `MS.chart(canvas,cfg)`; `MS.editor(el)`; `MS.mermaid(el)`; `MS.resolveColor(x)`.
+- `MS.toast(msg,{type,timeout,dismissible,title,position,icon})`; `MS.open(sel)`, `MS.close(sel)`; `MS.command(sel)`; `MS.paginate(nav,{total,current,window})`; `MS.multiselect(el)`; `MS.inlineEdit(el,opts)`; `MS.dropzone(el)`; `MS.filterBar(el,opts)`, `MS.filter`; `MS.crud(el,opts)` (supports `hiddenOnCreate`/`hiddenOnEdit`/`immutableOnEdit`, `richtext`/`file` fields, 409 Reload/Overwrite via `onreload`, `requireReason` actions), `MS.dbmr` (includes `get`, `forceOverwrite`); `MS.graphEditor(el,opts)`, `MS.graph`; `MS.code(el,{language,lines})`; `MS.chart(canvas,cfg)`; `MS.editor(el)`; `MS.mermaid(el)`; `MS.resolveColor(x)`.
 - Events: `ms:change`, `ms:command`, `ms:sort`, `ms:page`, `ms:select`, `ms:dismiss`, `ms:inline-edit`, `ms:filter`, `ms:search`, `ms:crud-save`, `ms:crud-delete`, `ms:graph-change`.
-- Declarative: `select[data-ms=style|theme|mode|font]`, `data-ms-mode-toggle`, `data-ms-open="#id"`, `data-ms-close`, `data-ms-toast` (`-type -title -position`), `data-ms-dismiss`, `data-ms-sortable`, `data-ms-multiselect`, `data-ms-inline-edit` (`-multiline -rows`), `data-ms-filter-bar`, `data-ms-crud`, `data-ms-graph-editor`, `data-ms-counter`, `data-ms-code`, `data-ms-autoplay|arrows|dots`, `data-ms-pages`, `data-ms-select`, `data-ms-hover-popover`, `data-ms-chart` (`-data -options`), `data-ms-editor`, body `data-ms-persist`, `data-ms-fonts="off"`, `data-ms-icons="off"`.
+- Declarative: `select[data-ms=style|theme|mode|font]`, `data-ms-mode-toggle`, `data-ms-open="#id"`, `data-ms-close`, `data-ms-toast` (`-type -title -position`), `data-ms-dismiss`, `data-ms-sortable`, `data-ms-multiselect`, `data-ms-inline-edit` (`-multiline -rows`), `data-ms-dropzone` (`data-accept -multiple -name -label`), `data-ms-filter-bar` / `data-ms-filterbar`, `data-ms-crud`, `data-ms-graph-editor`, `data-ms-counter`, `data-ms-code`, `data-ms-autoplay|arrows|dots`, `data-ms-pages`, `data-ms-select`, `data-ms-hover-popover`, `data-ms-chart` (`-data -options`), `data-ms-editor`, body `data-ms-persist`, `data-ms-fonts="off"`, `data-ms-icons="off"`.
 
 ## 7. Alpine
 Load after multistyle. `$store.ms` (reactive style/theme/mode/font) and `$ms` (the MS object):
@@ -74,6 +74,5 @@ Chart.js `chart.js@4.x.x/dist/chart.umd.min.js`; Mermaid `mermaid@11.4.1/dist/me
 - Script order: multistyle first, then Alpine; add-on libs `defer`, any order.
 - Use real `<dialog>`, `<button>`, `<label>`; icon-only controls need `aria-label`; `.ms-icon` gets `aria-hidden="true"` plus text.
 - Do not override `--ms-*` tokens on body unless using theme-custom.
-- Tokens here are `--ms-*` and themes are `theme-blue`, `theme-ocean`, ...; the Svelte library uses `--t-*` and a different theme list (no `blue`, has `default`). Never mix the two.
 - Inline `<script>` in dynamically inserted HTML will not run; call MS APIs explicitly.
 - Template ids (dialogs, tab panels) must be unique per page.

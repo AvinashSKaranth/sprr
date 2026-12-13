@@ -23,7 +23,7 @@
     "openapi-fetch": "^0.17.0",
     "qrcode": "^1.5.4",
     "svelte": "^5.60.0",
-    "svelte-multistyle-ui": "0.2.1"
+    "svelte-multistyle-ui": "0.2.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

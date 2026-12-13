@@ -35,6 +35,7 @@ const manifestPath = path.resolve(get("--manifest", ".spec/plan-manifest.json"))
 // --quick: run every static check but only the OQ (`--fast`) verification command. Never records
 // lastVerifiedAt/fingerprintAtVerify, so it cannot satisfy verify-feature.
 const quick = process.argv.includes("--quick");
+const noCache = process.argv.includes("--no-cache");
 const cwd = process.cwd();
 
 if (!ticketId) {
@@ -123,26 +124,75 @@ if (drift.length > 0) {
 // 6. Verification commands
 const timeoutMs = Number(manifest.runtime?.verifyTimeoutMs ?? 600000);
 const commandResults = [];
-// --quick runs only the OQ command from the sealed set — unless the diff touches shared
-// code (util/lib/authz/rbac/outbox/auth/frontend lib), in which case it escalates to all
-// sealed commands for this iteration. Shared-code breakage is the whole suite's justification.
+const changedFiles = gitChangedFilesSince(baseRef);
+const backendTouched = changedFiles.some((f) => f.startsWith("backend/") || f.startsWith("migrations/"));
+const frontendTouched = changedFiles.some((f) => f.startsWith("frontend/"));
+const cmdLayer = (c) => {
+  if (/pnpm --dir frontend|vitest|svelte-check/.test(c)) return "frontend";
+  if (/scripts\/test\.mjs|cargo test|cargo clippy/.test(c)) return "backend";
+  return "all";
+};
+const layerFingerprint = (layer) => {
+  const files = ticketFiles(ticket).filter((f) =>
+    layer === "backend" ? (f.startsWith("backend/") || f.startsWith("migrations/"))
+    : layer === "frontend" ? f.startsWith("frontend/")
+    : true
+  );
+  return fingerprintFiles(files, cwd);
+};
+
+// --quick runs only the OQ command (narrowed to this ticket's oqDelta if present) from the
+// sealed set, and skips layers with no changed files — unless the diff touches shared code
+// (util/lib/authz/rbac/outbox/auth/frontend lib), in which case it escalates to all sealed commands.
 const SHARED_RE = /^(backend\/src\/(util\.rs|lib\.rs|authz\.rs)|backend\/src\/modules\/(mod\.rs|rbac\/|outbox\/|auth\/)|frontend\/src\/lib\/)/;
-const sharedTouched = gitChangedFilesSince(baseRef).filter((f) => SHARED_RE.test(f));
+const sharedTouched = changedFiles.filter((f) => SHARED_RE.test(f));
+const ticketOqs = (ticket.oqDelta?.toAdd || []).map((o) => o.id).filter(Boolean);
 let commands = (ticket.verificationCommands || []).filter((c) => !quick || /pnpm run test -- --fast/.test(c));
 if (quick && sharedTouched.length) {
   commands = ticket.verificationCommands || [];
   warnings.push(`[QUICK_ESCALATED] diff touches shared code (${sharedTouched.join(", ")}) — running all sealed verification commands this iteration.`);
+} else if (quick) {
+  if (!backendTouched && !frontendTouched && changedFiles.length > 0) {
+    commands = [];
+    warnings.push("[QUICK_SKIPPED] only non-code files changed — skipping test commands.");
+  } else if (!backendTouched && frontendTouched) {
+    commands = (ticket.verificationCommands || []).filter((c) => cmdLayer(c) === "frontend");
+  } else if (ticketOqs.length > 0) {
+    commands = commands.map((c) =>
+      /pnpm run test -- --fast/.test(c) ? `pnpm run test -- --oq=${ticketOqs.join(",")}` : c
+    );
+  }
 }
+
+const cachePath = path.join(path.dirname(manifestPath), "evidence", ticketId, "verify-cache.json");
+const prevCache = !quick && !noCache && fs.existsSync(cachePath)
+  ? (() => { try { return JSON.parse(fs.readFileSync(cachePath, "utf8")); } catch { return {}; } })()
+  : {};
+const nextCache = { ...prevCache };
+
 for (const cmd of commands) {
+  const layer = cmdLayer(cmd);
+  const fp = layerFingerprint(layer);
+  if (!quick && !noCache && prevCache[cmd]?.fp === fp && prevCache[cmd]?.ok) {
+    commandResults.push({ command: cmd, status: "CACHED_PASS", outputPreview: "(unchanged layer since last pass)" });
+    continue;
+  }
   const result = runCommand(cmd, { cwd, timeout: timeoutMs });
   // A cargo test filter that matches nothing exits 0: that is "no tests", not "tests pass".
   if (result.ok && /scripts\/test\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
     failures.push(`[NO_TESTS] \`${cmd}\` ran 0 tests. Name the module's backend tests so they contain the filter word (e.g. <module>_ac_001_g01_...).`);
+    delete nextCache[cmd];
   } else if (result.ok) {
     commandResults.push({ command: cmd, status: "PASSED", outputPreview: result.output.slice(-300) });
+    nextCache[cmd] = { fp, ok: true };
   } else {
     failures.push(`[COMMAND_FAILED] \`${cmd}\` exited non-zero:\n${result.output.slice(-1500)}`);
+    delete nextCache[cmd];
   }
+}
+if (!quick) {
+  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+  fs.writeFileSync(cachePath, JSON.stringify(nextCache, null, 2) + "\n");
 }
 
 // Every acceptance criterion of the module needs a named test: `AC-004-B01` in an E2E title or

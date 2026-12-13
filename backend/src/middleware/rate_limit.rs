@@ -23,8 +23,18 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub async fn new_redis(name: &'static str, redis_url: &str, max_requests: usize, window_secs: u64) -> Result<Self, redis::RedisError> {
-        let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
         let key_prefix = std::env::var("REDIS_KEY_PREFIX").unwrap_or_default();
+        Self::new_redis_with_prefix(name, redis_url, max_requests, window_secs, key_prefix).await
+    }
+
+    pub async fn new_redis_with_prefix(
+        name: &'static str,
+        redis_url: &str,
+        max_requests: usize,
+        window_secs: u64,
+        key_prefix: String,
+    ) -> Result<Self, redis::RedisError> {
+        let conn = ConnectionManager::new(redis::Client::open(redis_url)?).await?;
         Ok(Self {
             name,
             key_prefix,

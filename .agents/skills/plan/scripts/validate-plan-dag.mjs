@@ -102,7 +102,7 @@ const byId = new Map(modules.map((m) => [m.id, m]));
 // 1. Module structure
 // ---------------------------------------------------------------------------
 if (manifest.version !== 4) errors.push(`Manifest version must be 4 (one-table-per-module plan); got ${manifest.version}. v3 manifests no longer validate: re-plan and re-seal.`);
-if (modules.length === 0) errors.push("Manifest contains zero modules.");
+if (modules.length === 0) errors.push("Manifest contains zero modules (expected top-level \"modules\": [...], with \"linkedStories\" and \"oqDelta\" at root).");
 // No module-count cap and no minimum module size: a 30-50 module requirement plans
 // 30-50 build modules. Sizing is one primary table per module (checked in 1b).
 
@@ -244,7 +244,7 @@ for (const q of qualifications) {
 // share no owned files (declared wiring files excluded — merged serially by the integrator)
 // and no seam targets a same-level module. Absent/false (the default) means sequential.
 {
-  const WIRING = new Set(["backend/src/modules/mod.rs", "backend/src/lib.rs", "backend/src/openapi.rs", "backend/src/modules/rbac/mod.rs", "backend/tests/integration_tests.rs", "frontend/src/routes/+layout.svelte", "frontend/src/lib/router/index.svelte.ts", "frontend/src/lib/api/schema.d.ts", "frontend/src/lib/api/index.ts", "frontend/openapi.json"]);
+  const WIRING = new Set(["backend/src/modules/mod.rs", "backend/src/lib.rs", "backend/src/openapi.rs", "backend/src/modules/rbac/mod.rs", "backend/tests/integration_tests.rs", "scripts/run-full-suite.mjs", "frontend/src/routes/+layout.svelte", "frontend/src/lib/router/index.svelte.ts", "frontend/src/lib/api/schema.d.ts", "frontend/src/lib/api/index.ts", "frontend/openapi.json"]);
   const levelOf = new Map();
   const level = (id, seen = new Set()) => {
     if (levelOf.has(id)) return levelOf.get(id);

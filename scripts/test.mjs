@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -54,19 +54,64 @@ export async function withTestDatabase(run) {
   }
 }
 
+function changedBackendFilters() {
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
+  const diff = spawnSync("git", ["diff", "--name-only", "HEAD"], { cwd: root, encoding: "utf8" });
+  const files = new Set([
+    ...(status.stdout || "").split(/\r?\n/).map((l) => l.slice(3).trim().replace(/^.* -> /, "")).filter(Boolean),
+    ...(diff.stdout || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean),
+  ]);
+  const backendFiles = [...files].filter((f) => f.startsWith("backend/"));
+  if (backendFiles.length === 0) return { skip: true, filters: [] };
+
+  const filters = new Set();
+  for (const f of backendFiles) {
+    const mod = f.match(/^backend\/src\/modules\/([^/]+)\//)?.[1];
+    if (mod) {
+      filters.add(mod);
+    } else if (f === "backend/src/authz.rs" || f === "backend/src/cache.rs") {
+      filters.add("authz");
+      filters.add("session");
+      filters.add("rbac");
+    } else if (f.startsWith("backend/src/db/")) {
+      filters.add("db");
+    } else if (f === "backend/src/config.rs") {
+      filters.add("config");
+    } else if (f === "backend/src/util.rs") {
+      filters.add("util");
+    } else {
+      // Shared entrypoint/Cargo/tests changed: run full backend suite.
+      return { skip: false, filters: [] };
+    }
+  }
+  return { skip: false, filters: [...filters] };
+}
+
 // --- CLI: backend / E2E runner ----------------------------------------------------
 export async function runMain() {
   const frontend = fileURLToPath(new URL("../frontend/", import.meta.url));
   const args = process.argv.slice(2);
   const e2e = args.includes("--e2e");
-  const testArgs = args.filter((arg) => arg !== "--e2e");
+  const changed = args.includes("--changed");
+  const testArgs = args.filter((arg) => arg !== "--e2e" && arg !== "--changed");
+
+  if (!e2e && changed) {
+    const { skip, filters } = changedBackendFilters();
+    if (skip) {
+      console.log("[test] --changed: no backend files changed; skipping cargo test.");
+      process.exitCode = 0;
+      return;
+    }
+    if (filters.length > 0) {
+      console.log(`[test] --changed: filtering backend tests by [${filters.join(", ")}]`);
+      testArgs.push(...filters);
+    }
+  }
 
   function run(env) {
     if (!e2e) {
-      // Default 1 until integration-test isolation lands (per-worker Redis DB, no DROP TABLE in
-      // tests, no unscoped count assertions — see the build skill). Raise with SPRR_TEST_THREADS
-      // or `--threads=N` once those are in place; the unit-test binary (0.27s) does not benefit.
-      const threads = process.env.SPRR_TEST_THREADS || testArgs.find((a) => a.startsWith("--threads="))?.split("=")[1] || "1";
+      const defaultThreads = String(Math.min(cpus().length || 1, 8));
+      const threads = process.env.SPRR_TEST_THREADS || testArgs.find((a) => a.startsWith("--threads="))?.split("=")[1] || defaultThreads;
       const rest = testArgs.filter((a) => !a.startsWith("--threads="));
       return spawnSync("cargo", ["test", "--manifest-path", "backend/Cargo.toml", "--", `--test-threads=${threads}`, ...rest], {
         cwd: root, env, stdio: "inherit",

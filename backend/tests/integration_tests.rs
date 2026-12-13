@@ -57,27 +57,31 @@ impl Default for Opts {
     }
 }
 
+static MIGRATIONS_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+
 async fn test_db() -> Db {
     let url = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://postgres:postgrespassword@localhost:5433/sprr_test".into());
     let a = PostgresAdapter::connect(&url).await.expect("postgres");
-    migrations::run_migrations(a.as_ref()).await.expect("migrations");
+    MIGRATIONS_INIT
+        .get_or_init(|| async {
+            migrations::run_migrations(a.as_ref()).await.expect("migrations");
+        })
+        .await;
     Db::new(a)
 }
 
 async fn setup(o: Opts) -> T {
     let redis_url = std::env::var("REDIS_URL")
         .unwrap_or_else(|_| "redis://127.0.0.1:6380".into());
-    if let Ok(client) = redis::Client::open(redis_url.as_str()) {
-        if let Ok(mut conn) = client.get_multiplexed_async_connection().await {
-            let _: Result<(), _> = redis::cmd("FLUSHDB").query_async(&mut conn).await;
-        }
-    }
+    let base_prefix = std::env::var("REDIS_KEY_PREFIX").unwrap_or_default();
+    let redis_key_prefix = format!("{base_prefix}t:{}:", uuid::Uuid::new_v4().simple());
     let config = Config {
         database_url: String::new(),
         database_url_set: true,
         cache_kind: CacheKind::Redis,
         redis_url: Some(redis_url),
+        redis_key_prefix,
         port: 0,
         host: "127.0.0.1".into(),
         is_development: o.dev,
@@ -1016,8 +1020,9 @@ async fn api_404_returns_json() {
 
 #[tokio::test]
 async fn superadmin_registers_external_providers() {
+    let root_email = uniq("root");
     let t = setup(Opts {
-        superadmins: vec!["root@example.com".into()],
+        superadmins: vec![root_email.clone()],
         ..Default::default()
     })
     .await;
@@ -1040,7 +1045,7 @@ async fn superadmin_registers_external_providers() {
         .post(
             "/api/auth/register",
             None,
-            json!({ "email": "root@example.com", "password": "correct-horse-battery", "tenant_name": "Root" }),
+            json!({ "email": root_email, "password": "correct-horse-battery", "tenant_name": "Root" }),
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED);

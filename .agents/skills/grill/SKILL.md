@@ -39,6 +39,8 @@ Good practice applies by default. Stakeholder owns scope, business-rule trade-of
 
 If a default conflicts with a stakeholder answer, the stakeholder answer wins and the deviation is recorded — defaults fill gaps, they never override settled scope.
 
+**Settled-spec fast-track:** If the user provides an already-settled specification (e.g. a complete seed/spec doc that explicitly settles scope, entities, lifecycles, and edge cases), skip web research (`Searches used: 0/50 · reason: settled spec`) and skip the interactive Q&A wait — write `qa/decisions.md` from the settled spec and proceed directly to Phase 5 (artifacts) and Phase 6 (wireframe).
+
 ## Asking Through Files
 
 When no question tool is available, the stakeholder answers through files: write the single questionnaire as `<req>/qa/round-01-questions.md` (format below), present its path, and continue only after the matching `round-01-answers.md` exists. **Never write an answers file yourself**, and never assume or accept answers on the stakeholder's behalf — the stakeholder holds facts research cannot give you; skipping the stakeholder makes the spec wrong. Only an explicit "No preference" from the stakeholder means accepting your recommendation. After the answers arrive, finish every remaining phase without asking again (post-build audit findings never trigger another round — Phase 7b).

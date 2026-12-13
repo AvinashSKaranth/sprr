@@ -16,6 +16,7 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn, spawnSync } from 'child_process';
@@ -26,7 +27,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const docsDir = path.join(rootDir, 'docs');
-const fastMode = process.argv.includes('--fast') || process.argv.includes('--oq');
+const oqArg = process.argv.find((a) => a.startsWith('--oq='));
+const modArg = process.argv.find((a) => a.startsWith('--module='));
+const fastMode = process.argv.includes('--fast') || process.argv.includes('--oq') || Boolean(oqArg) || Boolean(modArg);
 
 // ==============================================================================
 // Helper Utilities
@@ -279,9 +282,8 @@ async function runBackendTests(env, oqTestFilters = null) {
   console.log(`\n🧪 [6/7] Running ${modeLabel} with ${storageType}...`);
   const start = Date.now();
 
-  // Default 1 until integration-test isolation lands (see scripts/test.mjs). The unit-test binary
-  // is 26 tests / 0.27s, so threading only matters for backend/tests/integration_tests.rs.
-  const cargoArgs = ['test', '--manifest-path', 'backend/Cargo.toml', '--', `--test-threads=${process.env.SPRR_TEST_THREADS || 1}`];
+  const defaultThreads = Math.min(os.cpus().length || 1, 8);
+  const cargoArgs = ['test', '--manifest-path', 'backend/Cargo.toml', '--', `--test-threads=${process.env.SPRR_TEST_THREADS || defaultThreads}`];
   if (oqTestFilters && oqTestFilters.length > 0) {
     cargoArgs.push(...oqTestFilters);
   }
@@ -836,10 +838,21 @@ async function main(testEnv) {
   console.log('==============================================================================');
 
   if (fastMode) {
+    let filters = OQ_BACKEND_TESTS;
+    if (oqArg) {
+      const wanted = new Set(oqArg.slice(5).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
+      filters = [...new Set(
+        OQ_DEFINITIONS.filter((oq) => !oq.frontendOnly && wanted.has(oq.id.toUpperCase())).flatMap((oq) => oq.tests),
+      )];
+    } else if (modArg) {
+      filters = modArg.slice(9).split(',').map((s) => s.trim()).filter(Boolean);
+    }
     const [{ clippy, backend }, svelte] = await Promise.all([
       (async () => ({
         clippy: await runClippy(),
-        backend: await runBackendTests(testEnv, OQ_BACKEND_TESTS),
+        backend: filters.length > 0
+          ? await runBackendTests(testEnv, filters)
+          : { passed: true, testResults: [], durationMs: 0 },
       }))(),
       runSvelteCheck(false),
     ]);

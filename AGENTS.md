@@ -120,8 +120,13 @@ node scripts/db-backup.mjs backup
 # Run backend with PostgreSQL and Redis (configure .env from the repo root)
 cd backend && cargo run
 
-# Run tests using tmpfs PostgreSQL + Redis
+# Run all backend tests using tmpfs PostgreSQL + in-memory Redis (parallel up to 8 threads)
 node scripts/test.mjs
+
+# Filter backend tests by module/name, or only tests for uncommitted/changed files
+node scripts/test.mjs <module_or_filter>
+node scripts/test.mjs --changed
+node scripts/test.mjs --e2e e2e/<module>.spec.ts
 ```
 
 ### Frontend (Svelte 5)
@@ -237,13 +242,20 @@ Each job row stores a JSON `step_state` column (initialized to `{}` on enqueue),
 
 ## 8. Testing Architecture & How to Add Test Cases
 
-### Test Tiers & Run Modes
+### Test Tiers & Filtering During Build
 
-| Mode | Command | When to Run | What Runs |
+| Mode / Filter | Command | When to Run | What Runs |
 |---|---|---|---|
-| **Fast (Lint + OQ)** | `pnpm run test -- --fast` | Between tickets & automatically in `pnpm run build` | `cargo clippy`, `svelte-check`, and **only** backend tests linked in `OQ_DEFINITIONS` (against `tmpfs` Postgres). Skips coverage/regression tests, Vitest, Playwright E2E, audits, and Trivy. |
+| **Targeted Module / Filter** | `node scripts/test.mjs <filter>` | During build-test-fix loops | Only backend tests matching `<filter>` (or `node scripts/test.mjs --e2e e2e/<mod>.spec.ts` for one E2E spec). |
+| **Changed Files Only** | `node scripts/test.mjs --changed` | After quick edits / review fixes | Maps uncommitted/changed `backend/` files to module filters; skips `cargo test` if only `frontend/` or docs changed. |
+| **Specific OQ(s) / Module** | `pnpm run test -- --oq=OQ-001[,OQ-002]` or `--module=<mod>` | Verifying one ticket's OQ or module | `cargo clippy`, `svelte-check`, and only the named OQ(s) or module tests. |
+| **Fast (Lint + All OQs)** | `pnpm run test -- --fast` | Between tickets & automatically in `pnpm run build` | `cargo clippy`, `svelte-check`, and **all** backend tests linked in `OQ_DEFINITIONS` (against `tmpfs` Postgres). Skips coverage/regression tests, Vitest, Playwright E2E, audits, and Trivy. |
 | **Full (Pre-Push)** | `pnpm run test` | Before pushing (enforced by `.githooks/pre-push`) & in CI | `cargo clippy`, `svelte-check` + Vitest, secret scan, `cargo audit` + `pnpm audit`, Trivy, **all** backend unit & integration tests (OQ + coverage + regression), Playwright E2E, and generates `docs/report.html`. |
 
+- **Parallelism & Isolation:** `scripts/test.mjs` and `scripts/run-full-suite.mjs` default to `min(cpus, 8)` test threads (override with `--threads=N` or `SPRR_TEST_THREADS=N`). Each run provisions an isolated `tmpfs` Postgres DB and a unique `REDIS_KEY_PREFIX`, and each integration test `setup()` isolates its own Redis prefix and unique user/tenant rows (`uniq(...)`).
+- **Build Skill Gates (`verify-ticket.mjs`):**
+  - `verify-ticket.mjs --quick` skips unchanged layers (e.g., frontend-only changes skip backend tests) and narrows `--fast` to the ticket's `oqDelta` IDs unless shared code (`util.rs`, `lib.rs`, `authz.rs`, `rbac/`, `outbox/`, `auth/`, `frontend/src/lib/`) is modified.
+  - Full `verify-ticket.mjs` caches passing layer fingerprints in `.spec/evidence/<ticket>/verify-cache.json` (pass `--no-cache` to force re-running unchanged layers).
 - **Build cycle (`pnpm run build`):** Runs `pnpm run test -- --fast` (lint + OQ smoke check of landed tickets) before building and pushing Docker images.
 - **Pre-push gate (`.githooks/pre-push`):** Runs the full `pnpm run test` suite plus `pnpm --dir frontend run build`.
 
