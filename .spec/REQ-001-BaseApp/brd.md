@@ -1,6 +1,6 @@
 # REQ-001 Base App BRD
 
-SPRR provides a multi-tenant application foundation. A team can create a workspace, onboard members, control access, run background work, and review activity. Operators can deploy the same app with SQLite for local development or PostgreSQL for production. This baseline describes the registered routes and shipped tools in the repository.
+SPRR provides a multi-tenant application foundation. A team can create a workspace, onboard members, control access, run background work, and review activity. Operators deploy the app with PostgreSQL. This baseline describes the registered routes and shipped tools in the repository.
 
 ## People and access
 

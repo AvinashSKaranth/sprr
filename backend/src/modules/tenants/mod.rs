@@ -277,12 +277,16 @@ async fn switch(
     if get_str(row, "status").as_deref() == Some("archived") {
         return Err(forbidden("This workspace is archived."));
     }
-    st.db
+    let rows = st
+        .db
         .query(
-            "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ?",
+            "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ? RETURNING token_hash",
             &[DbValue::from(body.tenant_id.as_str()), DbValue::from(sid)],
         )
         .await?;
+    if let Some(h) = rows.first().and_then(|r| get_str(r, "token_hash")) {
+        st.db.cache_del(&format!("sess:{h}")).await;
+    }
     let _ = log_audit_event(&st.audit, &body.tenant_id, &p.user_id.to_string(), "SWITCH_TENANT", "tenants", &body.tenant_id, None).await;
     Ok(Json(json!({ "message": "Workspace switched", "type": "success", "tenant_id": body.tenant_id })))
 }
@@ -456,6 +460,7 @@ async fn set_tenant_status(
             &[DbValue::from(new_status), DbValue::from(tenant_id)],
         )
         .await?;
+    st.db.cache_del(&format!("tenant_status:{tenant_id}")).await;
     let _ = log_audit_event(
         &st.audit,
         tenant_id,

@@ -348,14 +348,40 @@ async fn revoke_sessions(db: &Db, user_id: i64, except: Option<&str>) -> ApiResu
         extra = " AND session_id <> ?";
         params.push(DbValue::from(sid));
     }
-    db.query(
-        &format!(
-            "UPDATE user_sessions SET revoked_at = {} WHERE user_id = ? AND revoked_at IS NULL{extra}",
-            db.ts()
-        ),
-        &params,
-    )
-    .await?;
+    let rows = db
+        .query(
+            &format!(
+                "UPDATE user_sessions SET revoked_at = {} WHERE user_id = ? AND revoked_at IS NULL{extra} RETURNING token_hash",
+                db.ts()
+            ),
+            &params,
+        )
+        .await?;
+    let keys: Vec<String> = rows
+        .iter()
+        .filter_map(|r| get_str(r, "token_hash"))
+        .map(|h| format!("sess:{h}"))
+        .collect();
+    db.cache_del_many(&keys).await;
+    Ok(())
+}
+
+async fn invalidate_user_session_cache(db: &Db, user_id: i64) -> ApiResult<()> {
+    if db.cache.is_none() {
+        return Ok(());
+    }
+    let rows = db
+        .query(
+            "SELECT token_hash FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL",
+            &[DbValue::from(user_id)],
+        )
+        .await?;
+    let keys: Vec<String> = rows
+        .iter()
+        .filter_map(|r| get_str(r, "token_hash"))
+        .map(|h| format!("sess:{h}"))
+        .collect();
+    db.cache_del_many(&keys).await;
     Ok(())
 }
 
@@ -559,12 +585,16 @@ async fn me(p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
 async fn logout(State(st): State<AuthState>, p: Option<Extension<Principal>>) -> ApiResult<Response> {
     if let Some(Extension(p)) = p {
         if let Some(sid) = &p.session_id {
-            st.db
+            let rows = st
+                .db
                 .query(
-                    &format!("UPDATE user_sessions SET revoked_at = {} WHERE session_id = ?", st.db.ts()),
+                    &format!("UPDATE user_sessions SET revoked_at = {} WHERE session_id = ? RETURNING token_hash", st.db.ts()),
                     &[DbValue::from(ts(now())), DbValue::from(sid.as_str())],
                 )
                 .await?;
+            if let Some(h) = rows.first().and_then(|r| get_str(r, "token_hash")) {
+                st.db.cache_del(&format!("sess:{h}")).await;
+            }
             audit(&st, p.tenant_id.as_deref(), p.user_id, "LOGOUT", json!({})).await;
         }
     }
@@ -715,6 +745,7 @@ async fn confirm_verification(
         .await?
         .ok_or_else(|| unauthorized("Verification link is invalid or expired."))?;
     // Email must not have changed since the link was sent.
+    let uid = get_i64(&t, "user_id").unwrap_or_default();
     st.db
         .query(
             &format!(
@@ -723,11 +754,12 @@ async fn confirm_verification(
             ),
             &[
                 DbValue::from(ts(now())),
-                DbValue::from(get_i64(&t, "user_id").unwrap_or_default()),
+                DbValue::from(uid),
                 DbValue::from(get_str(&t, "email").unwrap_or_default()),
             ],
         )
         .await?;
+    invalidate_user_session_cache(&st.db, uid).await?;
     Ok(Json(json!({ "message": "Email verified.", "type": "success" })))
 }
 
@@ -779,14 +811,17 @@ async fn revoke_session(
         .query(
             &format!(
                 "UPDATE user_sessions SET revoked_at = {} WHERE session_id = ? AND user_id = ? \
-                 AND revoked_at IS NULL RETURNING session_id",
+                 AND revoked_at IS NULL RETURNING session_id, token_hash",
                 st.db.ts()
             ),
             &[DbValue::from(ts(now())), DbValue::from(session_id.as_str()), DbValue::from(p.user_id)],
         )
         .await?;
-    if rows.is_empty() {
+    let Some(row) = rows.first() else {
         return Err(not_found("Session not found."));
+    };
+    if let Some(h) = get_str(row, "token_hash") {
+        st.db.cache_del(&format!("sess:{h}")).await;
     }
     audit(&st, p.tenant_id.as_deref(), p.user_id, "SESSION_REVOKE", json!({ "session_id": session_id })).await;
     Ok(Json(json!({ "message": "Session revoked", "type": "success" })))
@@ -845,6 +880,9 @@ async fn issue_recovery_codes(st: &AuthState, user_id: i64, enable: bool) -> Api
             &params,
         )
         .await?;
+    if enable {
+        invalidate_user_session_cache(&st.db, user_id).await?;
+    }
     Ok(codes)
 }
 
@@ -909,6 +947,7 @@ async fn mfa_disable(
             &[DbValue::from(p.user_id)],
         )
         .await?;
+    invalidate_user_session_cache(&st.db, p.user_id).await?;
     audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_DISABLE", json!({})).await;
     Ok(Json(json!({ "message": "Two-factor authentication disabled.", "type": "success" })))
 }
@@ -1050,12 +1089,16 @@ async fn accept_invite(
     }
     // Existing user: move their current session into the new workspace.
     if let Some(sid) = caller.and_then(|c| c.session_id) {
-        st.db
+        let rows = st
+            .db
             .query(
-                "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ?",
+                "UPDATE user_sessions SET tenant_id = ? WHERE session_id = ? RETURNING token_hash",
                 &[DbValue::from(tenant.as_str()), DbValue::from(sid)],
             )
             .await?;
+        if let Some(h) = rows.first().and_then(|r| get_str(r, "token_hash")) {
+            st.db.cache_del(&format!("sess:{h}")).await;
+        }
     }
     Ok(Json(json!({ "message": "Invite accepted", "type": "success", "tenant_id": tenant })).into_response())
 }
@@ -1067,12 +1110,14 @@ async fn accept_invite(
 async fn find_or_provision(st: &AuthState, email: &str) -> ApiResult<RowMap> {
     if let Some(u) = user_by_email(&st.db, email).await? {
         if get_str(&u, "email_verified_at").is_none() {
+            let uid = get_i64(&u, "user_id").unwrap_or_default();
             st.db
                 .query(
                     &format!("UPDATE users SET email_verified_at = {} WHERE user_id = ?", st.db.ts()),
-                    &[DbValue::from(ts(now())), DbValue::from(get_i64(&u, "user_id").unwrap_or_default())],
+                    &[DbValue::from(ts(now())), DbValue::from(uid)],
                 )
                 .await?;
+            invalidate_user_session_cache(&st.db, uid).await?;
         }
         return Ok(u);
     }

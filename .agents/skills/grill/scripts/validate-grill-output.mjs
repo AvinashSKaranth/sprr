@@ -244,8 +244,10 @@ const entries = (text) => text.split(/^(?=\*\*.+?\*\*:)/m).map((e) => ({
 for (const e of entries(platformPart)) if (e.table) for (const name of [e.term, ...e.avoid]) platform.set(norm(name), e.table);
 for (const e of entries(glossary)) for (const a of e.avoid) avoid.set(norm(a), e.term);
 const repoRoot = path.resolve(dir, "..", "..");
-// Tables that exist: the init baseline plus committed migrations.
-const sqlFiles = [path.join(repoRoot, "scripts/templates/initial_up.sql"), ...(fs.existsSync(path.join(repoRoot, "migrations/up")) ? fs.readdirSync(path.join(repoRoot, "migrations/up")).map((t) => path.join(repoRoot, "migrations/up", t)) : [])];
+// Tables that exist from committed migrations.
+const sqlFiles = fs.existsSync(path.join(repoRoot, "migrations/up"))
+  ? fs.readdirSync(path.join(repoRoot, "migrations/up")).sort().map((t) => path.join(repoRoot, "migrations/up", t))
+  : [];
 for (const t of sqlFiles.filter((f) => fs.existsSync(f))) {
   for (const m of fs.readFileSync(t, "utf8").matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/gi)) {
     platform.set(norm(m[1]), m[1]);

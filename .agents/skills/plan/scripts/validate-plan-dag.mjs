@@ -124,13 +124,17 @@ for (const m of modules) {
   if (!Array.isArray(m.scope) || m.scope.length === 0) errors.push(`${tag}: 'scope' must list path globs (e.g. backend/src/modules/<name>/**).`);
   if (!(m.verificationCommands || []).length) errors.push(`${tag}: verificationCommands is empty.`);
   if (m.type !== "qualification" && !(m.verificationCommands || []).some((c) => String(c).includes("pnpm run test -- --fast"))) errors.push(`${tag}: verificationCommands must include the full OQ run (\`pnpm run test -- --fast\`) before this module commits — a later module that breaks an earlier OQ must fail its own gate.`);
+  // The whole backend suite grows ~23s per module; verify-ticket's default 600s cap is reached around MOD-012.
+  const buildCount = modules.filter((x) => x.type === "module" || x.type === "foundation").length;
+  if (buildCount > 8 && Number(manifest.runtime?.verifyTimeoutMs ?? 600000) < 1200000) warnings.push(`runtime.verifyTimeoutMs is ${manifest.runtime?.verifyTimeoutMs ?? 600000}; with ${buildCount} build modules the whole backend suite is projected to exceed 600s around MOD-012. Set 1200000.`);
   if (!m.e2eCommand) errors.push(`${tag}: missing e2eCommand.`);
   // SPRR's Playwright config refuses to run outside the test runner (it provisions the isolated DB and boots the app).
-  const viaRunner = (c) => /scripts\/(?:test-with-postgres-tmpfs|test)\.mjs/.test(c || "");
+  const viaRunner = (c) => /scripts\/test\.mjs/.test(c || "");
   if (fs.existsSync("scripts/test.mjs")) {
     if (m.e2eCommand && !viaRunner(m.e2eCommand)) errors.push(`${tag}: e2eCommand must be \`node scripts/test.mjs --e2e e2e/<module>.spec.ts --reporter=junit\` (bare \`playwright test\` throws in this repo).`);
     for (const c of m.verificationCommands || []) if (/^cargo test/.test(c)) errors.push(`${tag}: verification command "${c}" needs a database; use \`node scripts/test.mjs <test filter>\`.`);
   }
+  for (const c of [...(m.verificationCommands || []), m.e2eCommand || ""]) if (/\b(createdb|dropdb|psql)\b|DATABASE_URL=/.test(String(c))) errors.push(`${tag}: verification command "${c}" provisions a database by hand — only \`node scripts/test.mjs\` may provision the isolated test database (hand-rolled URLs cost minutes per test and can hang).`);
   if (!(m.acceptanceCriteria || []).length) errors.push(`${tag}: no acceptanceCriteria.`);
   for (const ac of m.acceptanceCriteria || []) {
     const raw = typeof ac === "string" ? ac : ac.id || ac.text || "";

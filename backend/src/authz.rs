@@ -138,13 +138,13 @@ impl Perm {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RoleRef {
     pub role_id: i64,
     pub name: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Principal {
     pub user_id: i64,
     pub email: String,
@@ -213,12 +213,33 @@ impl Principal {
     }
 }
 
+const AUTH_CACHE_TTL_SECS: u64 = 60;
+
+#[derive(Serialize, Deserialize)]
+struct CachedMembership {
+    ver: String,
+    data: Option<(Vec<RoleRef>, BTreeMap<String, Perm>)>,
+}
+
 /// Roles and permission union for `user_id` in `tenant_id`. `None` = not a member.
 pub async fn load_membership(
     db: &Db,
     user_id: i64,
     tenant_id: &str,
 ) -> Result<Option<(Vec<RoleRef>, BTreeMap<String, Perm>)>, dbmr::AppError> {
+    let perm_key = format!("perm:{user_id}:{tenant_id}");
+    let ver_key = format!("perm_ver:{tenant_id}");
+    let mut current_ver = "0".to_string();
+    if let Some(cache) = &db.cache {
+        let (perm_raw, ver_raw) = cache.mget2(&perm_key, &ver_key).await;
+        current_ver = ver_raw.unwrap_or_else(|| "0".to_string());
+        if let Some(cached) = perm_raw.and_then(|s| serde_json::from_str::<CachedMembership>(&s).ok()) {
+            if cached.ver == current_ver {
+                return Ok(cached.data);
+            }
+        }
+    }
+
     let rows = db
         .query(
             "SELECT r.role_id, r.name, rp.module_key, rp.can_read, rp.can_write, rp.can_update, \
@@ -231,10 +252,17 @@ pub async fn load_membership(
             &[DbValue::from(user_id), DbValue::from(tenant_id)],
         )
         .await?;
-    if rows.is_empty() {
-        return Ok(None);
+    let data = if rows.is_empty() {
+        None
+    } else {
+        Some(fold_perms(&rows))
+    };
+    if let Some(cache) = &db.cache {
+        cache
+            .set_json_ex(&perm_key, &CachedMembership { ver: current_ver, data: data.clone() }, AUTH_CACHE_TTL_SECS)
+            .await;
     }
-    Ok(Some(fold_perms(&rows)))
+    Ok(data)
 }
 
 pub async fn load_role(
@@ -353,46 +381,88 @@ fn csrf_ok(headers: &HeaderMap) -> bool {
 
 const TOUCH_EVERY_SECS: i64 = 60;
 
+#[derive(Serialize, Deserialize)]
+struct CachedSession {
+    user_id: i64,
+    email: String,
+    is_superadmin: bool,
+    tenant_id: Option<String>,
+    session_id: String,
+    mfa_enabled: bool,
+    totp_name: Option<String>,
+    email_verified: bool,
+    expires_at_unix: i64,
+}
+
 pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal>> {
-    let rows = db
-        .query(
-            "SELECT s.session_id, s.user_id, s.tenant_id, s.expires_at, s.last_seen_at, \
-             u.email, u.is_superadmin, u.totp_enabled_at, u.totp_name, u.email_verified_at \
-             FROM user_sessions s JOIN users u ON u.user_id = s.user_id \
-             WHERE s.token_hash = ? AND s.revoked_at IS NULL",
-            &[DbValue::from(sha256_hex(token))],
-        )
-        .await?;
-    let Some(r) = rows.first() else {
-        return Ok(None);
-    };
+    let token_hash = sha256_hex(token);
+    let cache_key = format!("sess:{token_hash}");
     let n = now();
-    if get_ts(r, "expires_at").is_none_or(|e| e <= n) {
-        return Ok(None);
-    }
-    let session_id = get_str(r, "session_id").unwrap_or_default();
-    if get_ts(r, "last_seen_at").is_none_or(|t| n - t > Duration::seconds(TOUCH_EVERY_SECS)) {
-        let sql = format!("UPDATE user_sessions SET last_seen_at = {} WHERE session_id = ?", db.ts());
-        db.query(&sql, &[DbValue::from(ts(n)), DbValue::from(session_id.clone())])
+
+    let base = if let Some(cached) = match &db.cache {
+        Some(c) => c.get_json::<CachedSession>(&cache_key).await,
+        None => None,
+    } {
+        if cached.expires_at_unix <= n.timestamp() {
+            db.cache_del(&cache_key).await;
+            return Ok(None);
+        }
+        cached
+    } else {
+        let rows = db
+            .query(
+                "SELECT s.session_id, s.user_id, s.tenant_id, s.expires_at, s.last_seen_at, \
+                 u.email, u.is_superadmin, u.totp_enabled_at, u.totp_name, u.email_verified_at \
+                 FROM user_sessions s JOIN users u ON u.user_id = s.user_id \
+                 WHERE s.token_hash = ? AND s.revoked_at IS NULL",
+                &[DbValue::from(token_hash)],
+            )
             .await?;
-    }
-    let user_id = get_i64(r, "user_id").unwrap_or_default();
-    let tenant = get_str(r, "tenant_id");
+        let Some(r) = rows.first() else {
+            return Ok(None);
+        };
+        let Some(exp) = get_ts(r, "expires_at").filter(|e| *e > n) else {
+            return Ok(None);
+        };
+        let session_id = get_str(r, "session_id").unwrap_or_default();
+        if get_ts(r, "last_seen_at").is_none_or(|t| n - t > Duration::seconds(TOUCH_EVERY_SECS)) {
+            let sql = format!("UPDATE user_sessions SET last_seen_at = {} WHERE session_id = ?", db.ts());
+            db.query(&sql, &[DbValue::from(ts(n)), DbValue::from(session_id.clone())])
+                .await?;
+        }
+        let s = CachedSession {
+            user_id: get_i64(r, "user_id").unwrap_or_default(),
+            email: get_str(r, "email").unwrap_or_default(),
+            is_superadmin: get_bool(r, "is_superadmin"),
+            tenant_id: get_str(r, "tenant_id"),
+            session_id,
+            mfa_enabled: get_str(r, "totp_enabled_at").is_some(),
+            totp_name: get_str(r, "totp_name"),
+            email_verified: get_str(r, "email_verified_at").is_some(),
+            expires_at_unix: exp.timestamp(),
+        };
+        if let Some(cache) = &db.cache {
+            let ttl = (exp.timestamp() - n.timestamp()).clamp(1, AUTH_CACHE_TTL_SECS as i64) as u64;
+            cache.set_json_ex(&cache_key, &s, ttl).await;
+        }
+        s
+    };
+
     let mut p = Principal {
-        user_id,
-        email: get_str(r, "email").unwrap_or_default(),
-        is_superadmin: get_bool(r, "is_superadmin"),
+        user_id: base.user_id,
+        email: base.email,
+        is_superadmin: base.is_superadmin,
         tenant_id: None,
-        session_id: Some(session_id),
+        session_id: Some(base.session_id),
         api_key_id: None,
-        mfa_enabled: get_str(r, "totp_enabled_at").is_some(),
-        totp_name: get_str(r, "totp_name"),
-        email_verified: get_str(r, "email_verified_at").is_some(),
+        mfa_enabled: base.mfa_enabled,
+        totp_name: base.totp_name,
+        email_verified: base.email_verified,
         roles: vec![],
         perms: BTreeMap::new(),
     };
-    if let Some(t) = tenant {
-        if let Some((roles, perms)) = load_membership(db, user_id, &t).await? {
+    if let Some(t) = base.tenant_id {
+        if let Some((roles, perms)) = load_membership(db, base.user_id, &t).await? {
             p.tenant_id = Some(t);
             p.roles = roles;
             p.perms = perms;
@@ -401,8 +471,28 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
     Ok(Some(p))
 }
 
+#[derive(Serialize, Deserialize)]
+struct CachedApiKey {
+    principal: Principal,
+    expires_at_unix: Option<i64>,
+}
+
 /// Keys look like `sprr_<8 char prefix>_<secret>`; only the SHA-256 of the whole key is stored.
 async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
+    let key_hash = sha256_hex(key);
+    let cache_key = format!("apikey:{key_hash}");
+    let n = now();
+    if let Some(cached) = match &db.cache {
+        Some(c) => c.get_json::<CachedApiKey>(&cache_key).await,
+        None => None,
+    } {
+        if cached.expires_at_unix.is_some_and(|e| e <= n.timestamp()) {
+            db.cache_del(&cache_key).await;
+            return Err(unauthorized("API key expired."));
+        }
+        return Ok(Some(cached.principal));
+    }
+
     let rows = db
         .query(
             "SELECT k.api_key_id, k.tenant_id, k.role_id, k.expires_at, k.last_used_at, \
@@ -412,14 +502,14 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
              JOIN memberships m ON m.user_id = u.user_id AND m.tenant_id = k.tenant_id \
              JOIN roles r ON r.role_id = k.role_id AND r.tenant_id = k.tenant_id \
              WHERE k.key_hash = ? AND k.revoked_at IS NULL",
-            &[DbValue::from(sha256_hex(key))],
+            &[DbValue::from(key_hash)],
         )
         .await?;
     let Some(r) = rows.first() else {
         return Err(unauthorized("Invalid API key."));
     };
-    let n = now();
-    if get_ts(r, "expires_at").is_some_and(|e| e <= n) {
+    let exp = get_ts(r, "expires_at");
+    if exp.is_some_and(|e| e <= n) {
         return Err(unauthorized("API key expired."));
     }
     let key_id = get_i64(r, "api_key_id").unwrap_or_default();
@@ -430,7 +520,7 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
     let (roles, mut perms) = load_role(db, get_i64(r, "role_id").unwrap_or_default()).await?;
     // Keys are tenant-bound: never cross-tenant.
     perms.values_mut().for_each(|p| p.global = false);
-    Ok(Some(Principal {
+    let p = Principal {
         user_id: get_i64(r, "user_id").unwrap_or_default(),
         email: get_str(r, "email").unwrap_or_default(),
         is_superadmin: false,
@@ -442,7 +532,23 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
         email_verified: get_str(r, "email_verified_at").is_some(),
         roles,
         perms,
-    }))
+    };
+    if let Some(cache) = &db.cache {
+        let ttl = exp
+            .map(|e| (e.timestamp() - n.timestamp()).clamp(1, AUTH_CACHE_TTL_SECS as i64) as u64)
+            .unwrap_or(AUTH_CACHE_TTL_SECS);
+        cache
+            .set_json_ex(
+                &cache_key,
+                &CachedApiKey {
+                    principal: p.clone(),
+                    expires_at_unix: exp.map(|e| e.timestamp()),
+                },
+                ttl,
+            )
+            .await;
+    }
+    Ok(Some(p))
 }
 
 // ---------------------------------------------------------------------------
@@ -494,14 +600,26 @@ async fn scope_for(g: &Guard, p: Option<Principal>, method: &Method) -> Result<(
     let action = g.action.unwrap_or_else(|| Action::from_method(method));
     let level = p.require(g.module, action, Level::Own)?;
     if action != Action::Read {
-        let rows = g
-            .db
-            .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
-            .await?;
-        let status = rows
-            .first()
-            .and_then(|r| get_str(r, "status"))
-            .unwrap_or_else(|| "active".into());
+        let status_key = format!("tenant_status:{tenant}");
+        let status = if let Some(s) = match &g.db.cache {
+            Some(c) => c.get_json::<String>(&status_key).await,
+            None => None,
+        } {
+            s
+        } else {
+            let rows = g
+                .db
+                .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
+                .await?;
+            let s = rows
+                .first()
+                .and_then(|r| get_str(r, "status"))
+                .unwrap_or_else(|| "active".into());
+            if let Some(cache) = &g.db.cache {
+                cache.set_json_ex(&status_key, &s, AUTH_CACHE_TTL_SECS).await;
+            }
+            s
+        };
         if status == "locked" {
             return Err(forbidden("Workspace is locked."));
         }

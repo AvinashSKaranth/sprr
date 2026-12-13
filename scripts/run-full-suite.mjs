@@ -279,7 +279,9 @@ async function runBackendTests(env, oqTestFilters = null) {
   console.log(`\n🧪 [6/7] Running ${modeLabel} with ${storageType}...`);
   const start = Date.now();
 
-  const cargoArgs = ['test', '--manifest-path', 'backend/Cargo.toml', '--', '--test-threads=1'];
+  // Default 1 until integration-test isolation lands (see scripts/test.mjs). The unit-test binary
+  // is 26 tests / 0.27s, so threading only matters for backend/tests/integration_tests.rs.
+  const cargoArgs = ['test', '--manifest-path', 'backend/Cargo.toml', '--', `--test-threads=${process.env.SPRR_TEST_THREADS || 1}`];
   if (oqTestFilters && oqTestFilters.length > 0) {
     cargoArgs.push(...oqTestFilters);
   }

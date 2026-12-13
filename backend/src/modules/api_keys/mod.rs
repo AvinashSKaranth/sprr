@@ -167,9 +167,13 @@ async fn revoke(
         sql.push_str(" AND created_by = ?");
         params.push(DbValue::from(p.user_id.to_string()));
     }
-    sql.push_str(" RETURNING api_key_id");
-    if st.db.query(&sql, &params).await?.is_empty() {
+    sql.push_str(" RETURNING api_key_id, key_hash");
+    let rows = st.db.query(&sql, &params).await?;
+    let Some(row) = rows.first() else {
         return Err(not_found("API key not found."));
+    };
+    if let Some(h) = get_str(row, "key_hash") {
+        st.db.cache_del(&format!("apikey:{h}")).await;
     }
     let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "API_KEY_REVOKE", "api_keys", &id.to_string(), None).await;
     Ok(Json(json!({ "message": "API key revoked", "type": "success" })))

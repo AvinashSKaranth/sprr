@@ -67,7 +67,7 @@ for (const rawLine of diffText.split(/\r?\n/)) {
       if (/\bformat!\s*\(\s*"(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(code) && /\{[^}]*\}/.test(code) && !/placeholders/.test(code)) {
         addFinding('CRITICAL', 'raw-sql-interpolation', currentFile, lineNo, 'Potential raw SQL string interpolation in format!(); verify parameterized `?` bindings.');
       }
-      if (/Arc::new\s*\(\s*(?:db|SqliteAdapter|PostgresAdapter)/.test(code)) {
+      if (/Arc::new\s*\(\s*(?:db|PostgresAdapter)/.test(code)) {
         addFinding('HIGH', 'double-arc-db', currentFile, lineNo, 'Do not wrap db/adapter in Arc::new; connect() already returns Arc<Self>.');
       }
       if (currentFile.startsWith('backend/src/modules/') && /\.(?:unwrap|expect)\s*\(/.test(code) && !/\.unwrap_or/.test(code)) {

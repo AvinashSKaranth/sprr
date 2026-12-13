@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-import { existsSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import { execSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = process.cwd();
 const args = process.argv.slice(2);
 
@@ -78,26 +76,7 @@ if (existsSync(resolve(root, '.git')) && existsSync(resolve(root, '.githooks')))
   }
 }
 
-// 4. Generate initial migration if migrations/up has no baseline file yet
-const upDir = resolve(root, 'migrations/up');
-const downDir = resolve(root, 'migrations/down');
-const hasMigrations =
-  existsSync(upDir) && readdirSync(upDir).some((f) => f.endsWith('_create_initial_schema.sql'));
-
-if (!hasMigrations) {
-  const upTemplatePath = resolve(__dirname, 'templates/initial_up.sql');
-  const downTemplatePath = resolve(__dirname, 'templates/initial_down.sql');
-  if (existsSync(upTemplatePath) && existsSync(downTemplatePath)) {
-    const filename = '20261121000000_create_initial_schema.sql';
-    mkdirSync(upDir, { recursive: true });
-    mkdirSync(downDir, { recursive: true });
-    copyFileSync(upTemplatePath, resolve(upDir, filename));
-    copyFileSync(downTemplatePath, resolve(downDir, filename));
-    console.log(`Created initial migration: migrations/up/${filename} & migrations/down/${filename}`);
-  }
-}
-
-// 5. Install JS dependencies with pnpm
+// 4. Install JS dependencies with pnpm
 run('pnpm install', root);
 run('pnpm install', resolve(root, 'frontend'));
 

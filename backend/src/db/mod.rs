@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use dbmr::adapters::PostgresAdapter;
 use dbmr::{DatabaseAdapter, DbValue, RowMap};
+use crate::cache::RedisCache;
 use crate::config::Config;
 
 pub mod migrations;
@@ -13,11 +14,41 @@ pub mod migrations;
 #[derive(Clone)]
 pub struct Db {
     pub adapter: Arc<dyn DatabaseAdapter>,
+    pub cache: Option<RedisCache>,
 }
 
 impl Db {
     pub fn new(adapter: Arc<dyn DatabaseAdapter>) -> Self {
-        Self { adapter }
+        Self { adapter, cache: None }
+    }
+
+    pub fn with_cache(mut self, cache: RedisCache) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
+    pub async fn cache_del(&self, key: &str) {
+        if let Some(c) = &self.cache {
+            c.del(&[key.to_string()]).await;
+        }
+    }
+
+    pub async fn cache_del_many(&self, keys: &[String]) {
+        if let Some(c) = &self.cache {
+            c.del(keys).await;
+        }
+    }
+
+    pub async fn cache_incr(&self, key: &str) {
+        if let Some(c) = &self.cache {
+            c.incr(key).await;
+        }
+    }
+
+    pub async fn cache_publish(&self, channel: &str, msg: &str) {
+        if let Some(c) = &self.cache {
+            c.publish(channel, msg).await;
+        }
     }
 
     pub async fn query(&self, sql: &str, params: &[DbValue]) -> Result<Vec<RowMap>, dbmr::AppError> {
@@ -28,7 +59,8 @@ impl Db {
     /// Dropping both without commit rolls back.
     pub async fn begin(&self) -> Result<(dbmr::Transaction, Db), dbmr::AppError> {
         let tx = dbmr::Transaction::begin(self.adapter.as_ref()).await?;
-        let db = Db::new(tx.adapter());
+        let mut db = Db::new(tx.adapter());
+        db.cache = self.cache.clone();
         Ok((tx, db))
     }
 

@@ -27,11 +27,7 @@ jobs:
         run: cargo clippy --manifest-path backend/Cargo.toml -- -D warnings
 
       - name: Run Backend Tests on In-Memory Postgres (tmpfs)
-        run: |
-          mkdir -p migrations/up migrations/down
-          cp scripts/templates/initial_up.sql migrations/up/20261121000000_create_initial_schema.sql
-          cp scripts/templates/initial_down.sql migrations/down/20261121000000_create_initial_schema.sql
-          node scripts/test.mjs
+        run: node scripts/test.mjs
 
       - name: Run Cargo Audit
         run: |
@@ -106,8 +102,4 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build Stack with Compose
-        run: |
-          mkdir -p migrations/up migrations/down
-          cp scripts/templates/initial_up.sql migrations/up/20261121000000_create_initial_schema.sql
-          cp scripts/templates/initial_down.sql migrations/down/20261121000000_create_initial_schema.sql
-          SESSION_SECRET="$(openssl rand -hex 32)" docker compose build
+        run: SESSION_SECRET="$(openssl rand -hex 32)" docker compose build

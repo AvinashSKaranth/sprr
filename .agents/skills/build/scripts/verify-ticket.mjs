@@ -32,6 +32,9 @@ import {
 const { get } = parseArgs(process.argv);
 const ticketId = get("--ticket");
 const manifestPath = path.resolve(get("--manifest", ".spec/plan-manifest.json"));
+// --quick: run every static check but only the OQ (`--fast`) verification command. Never records
+// lastVerifiedAt/fingerprintAtVerify, so it cannot satisfy verify-feature.
+const quick = process.argv.includes("--quick");
 const cwd = process.cwd();
 
 if (!ticketId) {
@@ -120,10 +123,20 @@ if (drift.length > 0) {
 // 6. Verification commands
 const timeoutMs = Number(manifest.runtime?.verifyTimeoutMs ?? 600000);
 const commandResults = [];
-for (const cmd of ticket.verificationCommands || []) {
+// --quick runs only the OQ command from the sealed set — unless the diff touches shared
+// code (util/lib/authz/rbac/outbox/auth/frontend lib), in which case it escalates to all
+// sealed commands for this iteration. Shared-code breakage is the whole suite's justification.
+const SHARED_RE = /^(backend\/src\/(util\.rs|lib\.rs|authz\.rs)|backend\/src\/modules\/(mod\.rs|rbac\/|outbox\/|auth\/)|frontend\/src\/lib\/)/;
+const sharedTouched = gitChangedFilesSince(baseRef).filter((f) => SHARED_RE.test(f));
+let commands = (ticket.verificationCommands || []).filter((c) => !quick || /pnpm run test -- --fast/.test(c));
+if (quick && sharedTouched.length) {
+  commands = ticket.verificationCommands || [];
+  warnings.push(`[QUICK_ESCALATED] diff touches shared code (${sharedTouched.join(", ")}) — running all sealed verification commands this iteration.`);
+}
+for (const cmd of commands) {
   const result = runCommand(cmd, { cwd, timeout: timeoutMs });
   // A cargo test filter that matches nothing exits 0: that is "no tests", not "tests pass".
-  if (result.ok && /scripts\/(?:test-with-postgres-tmpfs|test)\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
+  if (result.ok && /scripts\/test\.mjs(?!.*--e2e)|^cargo test\b/.test(cmd) && !/test result: ok\. [1-9]\d* passed/.test(result.output)) {
     failures.push(`[NO_TESTS] \`${cmd}\` ran 0 tests. Name the module's backend tests so they contain the filter word (e.g. <module>_ac_001_g01_...).`);
   } else if (result.ok) {
     commandResults.push({ command: cmd, status: "PASSED", outputPreview: result.output.slice(-300) });
@@ -159,10 +172,21 @@ if (untested.length) failures.push(`[AC_UNTESTED] no test is named with: ${untes
       const seg = segs.find((s) => new RegExp(`id:\\s*['"]${e.id}['"]`).test(s)) || "";
       for (const t of e.tests || []) if (!seg.includes(t)) failures.push(`[OQ_TESTS_NOT_IN_ENTRY] ${e.id} is registered but its tests[] in OQ_DEFINITIONS does not list ${t}.`);
     }
+    const missing = [];
     for (const t of e.tests || []) {
       const norm = t.toLowerCase().replace(/-/g, "_");
-      if (deferredNorm.some((d) => norm.includes(d))) continue; // deferred ACs are proved at qualification, not demanded here
-      if (!testText.includes(norm)) failures.push(`[OQ_TEST_MISSING] ${e.id} test ${t} not found in backend/frontend test sources.`);
+      const deferred = deferredNorm.some((d) => norm.includes(d));
+      if (testText.includes(norm)) continue;
+      missing.push(t);
+      // A registered test that does not exist must never sit under a QUALIFIED doc. Deferred ACs are
+      // proved at qualification, but the OQ doc must stay PLANNED until its test lands (B-09).
+      if (deferred) warnings.push(`[OQ_TEST_DEFERRED] ${e.id} test ${t} is registered but not written yet — keep qms/OQs/${e.id}-*.md at PLANNED until it lands.`);
+      else failures.push(`[OQ_TEST_MISSING] ${e.id} test ${t} not found in backend/frontend test sources.`);
+    }
+    if (missing.length) {
+      const docName = oqDocs.find((f) => f.startsWith(e.id + "-"));
+      const docText = docName ? fs.readFileSync(path.join(cwd, "qms/OQs", docName), "utf8") : "";
+      if (/status:\s*"?QUALIFIED"?/.test(docText)) failures.push(`[OQ_QUALIFIED_WITH_MISSING_TESTS] ${e.id} doc is QUALIFIED but ${missing.length} registered test(s) are absent (${missing.join(", ")}). Flip the doc back to PLANNED until its tests land.`);
     }
   }
 }
@@ -196,6 +220,10 @@ if (failures.length > 0) {
 }
 
 // 7. Record verification proof
+if (quick) {
+  console.log(`✅ Quick checks PASSED for ${ticketId} (${commandResults.length} OQ command(s)); run the full gate before committing.`);
+  process.exit(0);
+}
 ticket.lastVerifiedAt = new Date().toISOString();
 ticket.fingerprintAtVerify = fingerprintFiles(ticketFiles(ticket));
 saveManifest(manifestPath, manifest);

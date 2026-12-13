@@ -9,8 +9,6 @@
  * CLI half (node scripts/test.mjs [--e2e] [filter...]):
  *  - backend: cargo test (--test-threads=1) with the filter args after `--`
  *  - --e2e:   Playwright CLI in frontend/ (SPRR_E2E=1, throwaway STORAGE_DIR)
- * `test-with-postgres-tmpfs.mjs` and `test-database.mjs` remain as compatibility
- * shims re-exporting/running this file.
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -34,10 +32,16 @@ function compose(args) {
 }
 
 export async function withTestDatabase(run) {
-  const env = { ...process.env, CACHE_STORE: "redis", REDIS_URL: "redis://127.0.0.1:6380", NODE_ENV: "development" };
+  const id = randomUUID().replaceAll("-", "");
+  const name = `sprr_test_${id}`;
+  const env = {
+    ...process.env,
+    CACHE_STORE: "redis",
+    REDIS_URL: "redis://127.0.0.1:6380",
+    REDIS_KEY_PREFIX: `${name}:`,
+    NODE_ENV: "development",
+  };
   compose(["up", "--wait", "--wait-timeout", "60"]);
-  compose(["exec", "-T", "redis-test", "redis-cli", "FLUSHALL"]);
-  const name = `sprr_test_${randomUUID().replaceAll("-", "")}`;
   const command = ["exec", "-T", "postgres-test"];
   compose([...command, "createdb", "-U", "postgres", name]);
   try {
@@ -59,7 +63,12 @@ export async function runMain() {
 
   function run(env) {
     if (!e2e) {
-      return spawnSync("cargo", ["test", "--manifest-path", "backend/Cargo.toml", "--", "--test-threads=1", ...testArgs], {
+      // Default 1 until integration-test isolation lands (per-worker Redis DB, no DROP TABLE in
+      // tests, no unscoped count assertions — see the build skill). Raise with SPRR_TEST_THREADS
+      // or `--threads=N` once those are in place; the unit-test binary (0.27s) does not benefit.
+      const threads = process.env.SPRR_TEST_THREADS || testArgs.find((a) => a.startsWith("--threads="))?.split("=")[1] || "1";
+      const rest = testArgs.filter((a) => !a.startsWith("--threads="));
+      return spawnSync("cargo", ["test", "--manifest-path", "backend/Cargo.toml", "--", `--test-threads=${threads}`, ...rest], {
         cwd: root, env, stdio: "inherit",
       });
     }

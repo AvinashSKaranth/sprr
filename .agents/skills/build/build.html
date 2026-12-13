@@ -34,6 +34,7 @@ manifest + lock, <code>CONTEXT.md</code>, <code>dependencies.md</code>, <code>ti
 <div class="cards">
   <div class="card"><b>1 module / session</b><span>claim one MOD, build it end to end, commit it, fresh context for the next — strictly in DAG order</span></div>
   <div class="card"><b>Gates decide</b><span>a module is finished only when <code>verify-feature.mjs</code> marks it VERIFIED — never edit status, criteria, commands or the lock by hand</span></div>
+  <div class="card"><b>Quick loop, gate once</b><span>iterate with <code>verify-ticket --quick</code> (static checks + OQ <code>--fast</code> only); the full 5-command gate runs <b>once</b> on the final tree before commit — tests only via <code>scripts/test.mjs</code>, never a hand-rolled database</span></div>
   <div class="card"><b>Generate first</b><span><code>gen-crud.mjs</code> tables + CrudView pages, then customise; hand-writing generated code is the main failure source</span></div>
   <div class="card"><b>Ends with proof</b><span>last module is <code>qualification</code> (no code): fast OQ → full suite/E2E → audits/drift → OQ report, then release gate + PR</span></div>
 </div>
@@ -48,23 +49,25 @@ flowchart TB
   S4["<b>1 · Schema</b><br/>gen-crud per design table (incl. mapper/tag;<br/>delete extra pages/nav) · relations declared<br/>for ?include= · unique/search/fk in DDL+rules<br/>router.readOnly: no write routes mounted<br/>extends: migration-add columns on platform table"]
   S5["<b>2 · Roles</b><br/>product role rows in rbac system_roles()<br/>+ module permissions + shape test"]
   S6["<b>3 · Backend</b><br/>dbmr models + column rules · custom APIs<br/>exactly as designed (one per TR: state+guard<br/>checks, 409/422 with spec messages, audit,<br/>outbox/jobs) · openapi.rs + gen-api.mjs<br/>seams owned here: wired into earlier handlers"]
-  S7["<b>4 · Backend tests + OQ</b><br/>in integration_tests.rs, named<br/>slug_ac_story_kindNN_slug — one per criterion<br/>+ AC-000 baseline cases · deferred ACs<br/>skipped here (proved at their target module)<br/>OQ doc must exist (plan CR merged first): write<br/>its good+bad tests, register in OQ_DEFINITIONS,<br/>full OQ run green, flip doc QUALIFIED"]
+  S7["<b>4 · Backend tests + OQ</b><br/>in integration_tests.rs, named<br/>slug_ac_story_kindNN_slug — one per criterion<br/>+ AC-000 baseline cases · deferred ACs<br/>skipped here (proved at their target module)<br/>OQ doc must exist (plan CR merged first): write<br/>its good+bad tests, register in OQ_DEFINITIONS,<br/>full OQ run green, flip doc QUALIFIED — only<br/>when every named test exists + exercises it<br/>(else stays PLANNED, criterion deferred)"]
   S8["<b>5 · Frontend</b><br/>one route per screen: crud-view customised<br/>(columns, badges, actions, detailMode) or<br/>custom from the named library components<br/>$lib/api only · ACCESS guard per route<br/>data-test attributes for E2E"]
   S8U["<b>6 · Frontend unit tests (Vitest)</b><br/>co-located frontend/src/**/*.test.ts<br/>business logic + custom components + UI unit cases<br/>named with criterion ids · runs in gate<br/>commands BEFORE E2E (logic defects fail here first)"]
   S9["<b>7 · E2E tests</b><br/>frontend/e2e/slug.spec.ts via test runner<br/>one test per FLOW + per e2eAC, ids in titles<br/>no FLOW owned: one minimal journey smoke<br/>test naming incoming deferred ACs here"]
-  S10["<b>Phase 4 · Ticket gate</b><br/>verify-ticket.mjs: lock integrity ·<br/>placeholder/secret scan · scope-drift report<br/>verificationCommands all green (0-test runs fail)<br/>incl. full OQ run (pnpm run test -- --fast)<br/>before commit · named test per non-deferred AC<br/>OQ doc exists (CR merged) + registration + entry names"]
-  S11["<b>Phase 5 · Feature gate</b><br/>orchestrator complete (DONE, fingerprint matched)<br/>then verify-feature.mjs: this module's E2E + regression<br/>of earlier modules (--skip-regression allowed<br/>mid-build; qualification auto-skips, it runs all)<br/>passing test per e2eAC + FLOW · evidence archived<br/>→ VERIFIED (the only finish line)"]
-  S12["<b>End of ticket · Adversarial review</b><br/>only after the build → test → fix loop above is green<br/>(both gates pass) — review the module diff<br/>(git diff startedAtCommit, working tree) last,<br/>before committing — same model fine, fresh context"]
+  S10["<b>Phase 4a · Iterate cheaply (loop)</b><br/>verify-ticket.mjs --quick: lock integrity ·<br/>placeholder/secret + scope-drift scans · named-test ·<br/>OQ doc/registration checks · duplicate-helper scan<br/>+ only pnpm run test -- --fast (OQ suite)<br/>(never writes lastVerifiedAt) · plus scripts/test.mjs<br/>module filter · diff touches shared code (util/lib/<br/>rbac/outbox/auth/lib/**) → auto-escalates to whole suite<br/><b>Tests only via scripts/test.mjs — never hand-roll a DB</b>"]
+  S10B["<b>Phase 4b · Pre-commit gate (once, final tree)</b><br/>verify-ticket.mjs (all 5 sealed commands: filtered +<br/>whole backend, frontend check, Vitest, full --fast OQ;<br/>0-test runs fail) → orchestrator complete<br/>→ verify-feature --union (below) → VERIFIED<br/>suites default single-threaded until test isolation<br/>lands (SPRR_TEST_THREADS knob); test profile opt-level 2"]
+  S11["<b>Phase 5 · Feature gate</b><br/>verify-feature.mjs --union: this module's E2E + regression<br/>of earlier modules in ONE Playwright invocation<br/>(one DB/backend/Vite boot; --skip-regression for<br/>review-fix rounds touching frontend only)<br/>passing test per e2eAC + FLOW · evidence archived<br/>→ VERIFIED (the only finish line)"]
+  S12["<b>End of ticket · Adversarial review</b><br/>only after 4b is green on the final tree — review<br/>the module diff (git diff startedAtCommit) last,<br/>before committing — same model fine, fresh context<br/>max 2 rounds (+1 narrowed-residual exception,<br/>recorded in review-log.md) · fixes re-verify via 4a,<br/>then the full 4b gate once more"]
   S13["<b>Commit module</b><br/>orchestrator stage → git add declared files + $req<br/>commit feat(MOD-00n)<br/>fresh context for the next module"]
   S15["<b>Qualification module</b> (in DAG order, builds no code)<br/>fast OQ suite → full suite + full E2E (JUnit)<br/>audits → strict drift → docs/report.html<br/>verify-feature machine-checks proves[]:<br/>FLOW/e2eAC passing here, backend ACs named,<br/>every OQ QUALIFIED per-OQ, QC count = requires"]
   S16["<b>Cross-module review</b><br/>whole-branch diff: same rule written differently,<br/>flows breaking at handoffs, duplicated code<br/>fix CRITICAL/HIGH, log the rest — fixes<br/>invalidate qualification evidence (re-run S15)"]
   S17["<b>Release sequence</b><br/>pre-push gate → verify-release.mjs<br/>(full E2E, FR→AC traceability via E2E or ticket-gate<br/>proof, audits/coverage, evidence report)<br/>commit evidence (.spec) → spec-drift --strict<br/>→ --snapshot + commit → raise-pr.mjs<br/>(pre-PR audit re-derives proof; clean tree required)"]
   END(["Done: RELEASE PROVEN + PR opened with prUrl<br/>written back to the manifest · headless last line<br/>MODULE_DONE MOD-00n per module"])
 
-  START --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S8U --> S9 --> S10 --> S11 --> S12 --> S13 --> S15 --> S16 --> S17 --> END
-  S10 -- "fail: fix first error" --> S6
+  START --> S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7 --> S8 --> S8U --> S9 --> S10 --> S10B --> S11 --> S12 --> S13 --> S15 --> S16 --> S17 --> END
+  S10 -- "fail: fix first error, re-run --quick" --> S6
+  S10B -- "fail: fix + rerun full gate" --> S6
   S11 -- "fail: fix + rerun" --> S6
-  S12 -- "CRITICAL/HIGH: fix + retest both gates" --> S10
+  S12 -- "CRITICAL/HIGH: fix → 4a quick re-verify → 4b gate once" --> S10
   S13 -- "next module in DAG order (fresh context; parallel-flagged modules may overlap in worktrees)" --> S2
   S15 -- "fail: fix owning module, re-verify it" --> S13
   S16 -- "fixes invalidate evidence" --> S15
@@ -72,9 +75,10 @@ flowchart TB
 </div>
 
 <p><b>Reading the chart:</b> the spine runs top-to-bottom, and the loop-back edges are the actual control flow —
-per module: <i>build (backend + frontend) → ticket gate → feature gate, looping fixes until both gates are
-green — only then adversarial review at the very end of the ticket → (CRITICAL/HIGH: back into the loop,
-fix + retest both gates, review again) → commit</i>, then the outer loop claims the next module in DAG
+per module: <i>build (backend + frontend) → iterate cheaply with the <code>--quick</code> gate (static checks + OQ-only
+<code>--fast</code>; whole suite only when shared code changed) → one full pre-commit gate (<code>verify-ticket</code> all five
+commands + <code>verify-feature --union</code>) — only then adversarial review at the very end of the ticket →
+(CRITICAL/HIGH: back to <code>--quick</code> fixes, then the full gate once more, review again) → commit</i>, then the outer loop claims the next module in DAG
 order (fresh context; `parallel:true` modules may overlap in worktrees). After the last build ticket:
 <i>qualification full-test run → (fail: fix owning module, re-verify it) → re-run qualification →
 cross-module review → (fixes invalidate evidence → re-run qualification) → release sequence →
@@ -92,9 +96,14 @@ tests-to-write, so a fresh build session needs nothing outside the repo.</p>
 <tr><td>Traceability counts ticket-gate proof; baseline AC-000 exempt from named-test rule</td><td><code>verify-release.mjs</code></td><td>—</td></tr>
 <tr><td>Release sequence commits evidence before raise-pr; stale-evidence tolerates `.spec/`</td><td><code>build/SKILL.md</code> §Release, <code>raise-pr.mjs</code></td><td>—</td></tr>
 <tr><td>Table shape + screen `library=`/`host=` visible to the builder</td><td>SKILL §3.1 translation rules (relations, readOnly)</td><td><code>sync-tickets.mjs</code> §1b rendering</td></tr>
-<tr><td>`--sqlite` no longer poisons gate commands</td><td>— (runner is repo-level)</td><td><code>scripts/test.mjs</code> strips the flag</td></tr>
 <tr><td>Blog MOD-001 platform-auth seam declared</td><td>SKILL seams step (§3.7)</td><td>blog plan SEAM-013 (auth/mod.rs, password.rs)</td></tr>
 <tr><td>Optional `parallel: true` per module (same-wave, file-disjoint, no same-level seams; default sequential)</td><td><code>build-orchestrator.mjs</code> readiness + <code>next</code> ready set; SKILL <i>Parallel modules</i> (worktrees, serial wiring merge)</td><td>plan validator (level/overlap/seam checks), templates field rule, lock hash</td></tr>
+<tr><td>Quick loop + gate-once (full gate preruns measured 17×/4 modules; `--fast` only while iterating, all five sealed commands once pre-commit)</td><td><code>verify-ticket.mjs --quick</code> (static checks + OQ command only, shared-code auto-escalation, never writes `lastVerifiedAt`); SKILL §4a/4b/4c</td><td>plan-templates verificationCommands semantics (no re-seal — subset selection), validator timeout warning (&gt;8 modules)</td></tr>
+<tr><td>E2E regression in one boot (`--union` instead of one Playwright invocation per module)</td><td><code>verify-feature.mjs --union</code> (single invocation, union JUnit scan unchanged)</td><td>—</td></tr>
+<tr><td>Hand-rolled test databases banned (57.8m of ad-hoc `createdb`/`DATABASE_URL` runs in one module)</td><td>SKILL Core Rule 7 (only <code>scripts/test.mjs</code> provisions)</td><td>plan validator rejects `createdb|dropdb|psql|DATABASE_URL=` in sealed commands</td></tr>
+<tr><td>OQ QUALIFIED integrity (no flip on missing/proxy tests; deferred tests warn, QUALIFIED-with-missing fails)</td><td><code>verify-ticket.mjs</code> `[OQ_TEST_DEFERRED]` / `[OQ_QUALIFIED_WITH_MISSING_TESTS]`; SKILL §3 step 4</td><td>plan-templates oqDelta clause (criterion → `deferredCriteria` when proof needs a later table)</td></tr>
+<tr><td>Review rounds: max 2 + narrowed-residual exception (round-2 ≤1 localized CRITICAL/HIGH may take one more cycle, logged)</td><td>SKILL §4c</td><td>—</td></tr>
+<tr><td>Test threading honesty (default serial until isolation lands; unit tests 0.27s — no gain there) + test-profile opt-level (crypto at opt-0 was the real lever)</td><td>— (repo-level)</td><td><code>scripts/test.mjs</code> / `run-full-suite.mjs` `SPRR_TEST_THREADS` knob (default 1); `docker-compose.test.yml` `max_connections=300`; `backend/Cargo.toml` `[profile.test] opt-level=2`</td></tr>
 </table>
 
 <footer>Sources: <code>.agents/skills/build/SKILL.md</code> + <code>scripts/*.mjs</code> ·
