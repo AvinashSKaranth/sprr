@@ -112,6 +112,14 @@ for (const relPath of ticketFiles(ticket)) {
       failures.push(`[SECRET_LEAK] "${relPath}" matched hardcoded ${s.name} pattern.`);
     }
   }
+  // Custom Svelte product pages should use svelte-multistyle-ui components, not bare HTML form controls.
+  if (/^frontend\/src\/routes\/.+\.svelte$/.test(toPosix(relPath)) && !relPath.endsWith("+layout.svelte")) {
+    const fullSrc = fs.readFileSync(full, "utf8");
+    const bareControls = (content.match(/<(input|select|textarea|button)\b/g) || []).length;
+    if (bareControls >= 2 && !/from\s+['"]svelte-multistyle-ui['"]/.test(fullSrc)) {
+      warnings.push(`[UNSTYLED_HTML] "${relPath}" adds ${bareControls} bare HTML control(s) without importing svelte-multistyle-ui. Use Input/Textarea/Select/Button/TextEditor (see sprr skill).`);
+    }
+  }
 }
 
 // 5. Scope drift report (non-fatal, but loudly reported)

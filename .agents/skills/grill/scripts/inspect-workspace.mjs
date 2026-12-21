@@ -104,7 +104,7 @@ const modulesDir = path.join(cwd, "backend/src/modules");
 const modules = fs.existsSync(modulesDir)
   ? fs.readdirSync(modulesDir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => ({
       module: e.name,
-      api: [...libRs.matchAll(new RegExp(`nest\\(\\s*"([^"]+)",\\s*${e.name}\\w*_router`, "g"))].map((m) => m[1]),
+      api: [...new Set([...libRs.matchAll(new RegExp(`nest\\(\\s*"([^"]+)",\\s*(?:(?:modules::)?${e.name}::(?:\\w+::)?(?:\\w*_)?(?:router|routes)|${e.name}\\w*_router)\\b`, "g"))].map((m) => m[1]))],
       summary: (readSafe(`backend/src/modules/${e.name}/mod.rs`).match(/^\/\/!\s*(.+)$/m) || [])[1] || "",
     }))
   : [];
