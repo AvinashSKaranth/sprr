@@ -3,12 +3,13 @@
 <script>
 wfModules.push({
     labels: { task: 'task' },                       // EXAMPLE: entity display names
-    // Routes: one per SCR. `:id` routes are detail pages. `roles` limits who may open it.
+    // Routes: only primary top-level destinations get `nav: true`. Detail (`:id`), create/editor
+    // (`/new`, `/:id`), public (`/p/:slug`), and sub-pages MUST omit `nav` (or set `nav: false`).
     routes: [                                    // EXAMPLE
       { path: '/tasks', screen: 'SCR-EX1', title: 'Tasks', module: 'Work', nav: true },
-      { path: '/tasks/board', screen: 'SCR-EX2', title: 'Board', module: 'Work', nav: true },
-      { path: '/tasks/:id', screen: 'SCR-EX3', title: 'Task', module: 'Work', entity: 'task' },
-      { path: '/tasks/overview', screen: 'SCR-EX4', title: 'Overview', module: 'Work', nav: true },
+      { path: '/tasks/board', screen: 'SCR-EX2', title: 'Board', module: 'Work', nav: false },
+      { path: '/tasks/:id', screen: 'SCR-EX3', title: 'Task', module: 'Work', entity: 'task', nav: false },
+      { path: '/tasks/overview', screen: 'SCR-EX4', title: 'Overview', module: 'Work', nav: false },
     ],
     // Permissions: role -> entity -> letters (c)reate (r)ead (u)pdate (d)elete. Own-record rules go in `owns`.
     perms: { admin: { task: 'crud' }, member: { task: 'cru' }, guest: { task: 'r' } }, // EXAMPLE

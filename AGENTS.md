@@ -28,6 +28,7 @@ Specialized personas configured with YAML frontmatter supporting **Execution Sym
 ### B. Agent Skills ([`.agents/skills/`](.agents/skills))
 On-demand procedural workflows and reference manuals progressively disclosed to agents:
 
+- [`sprr`](.agents/skills/sprr/SKILL.md): Compact platform reference (auth/RBAC/`Guard`, `gen-crud`, `util`, `audit`, `outbox`, `jobs`, Svelte 5/`$lib` stores, testing) — read this instead of exploring core files per module.
 - [`dbmr`](.agents/skills/dbmr/SKILL.md): Complete guide to building Rust services with `dbmr` (models, Axum routers, row scopes, optimistic locking, relations, OpenAPI, health).
 - [`svelte-multistyle-ui`](.agents/skills/svelte-multistyle-ui/SKILL.md): Design system guide for 12 visual styles, 10 color themes, component props, and YAML generator CLI.
 - [`ux`](.agents/skills/ux/SKILL.md): The single UX skill for SPRR — stack rules (tokens, Material icons, Stepper, CrudView, select choice), universal build rules + good-design checklist (journey/friction, five states, Critical Four, WCAG-AA, anti-slop), evidence-based audit (severity 0–4 findings with builder directives), and the audit→fix→re-verify redesign loop. Modes: BUILD / AUDIT / REDESIGN.

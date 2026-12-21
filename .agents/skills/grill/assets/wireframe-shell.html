@@ -104,9 +104,9 @@
 </head>
 <body class="style-material theme-blue mode-light" x-data="app()" x-cloak @hashchange.window="route()" @keydown.escape.window="hint(null)">
 
-<div class="wf-app" :class="{ 'wf-no-side': navGroups().length === 0 }">
+<div class="wf-app" :class="{ 'wf-no-side': navGroups().length === 0 || shell === 'topbar', 'wf-topnav-shell': shell === 'topbar' }">
   <!-- Product navigation: real labels grouped by module. No SCR ids here (they live in the demo drawer). -->
-  <aside class="wf-side" aria-label="Main" x-show="navGroups().length > 0">
+  <aside class="wf-side" aria-label="Main" x-show="shell !== 'topbar' && navGroups().length > 0">
     <div class="wf-brand" x-text="appName"></div>
     <template x-for="g in navGroups()" :key="g.module">
       <nav :aria-label="g.module">
@@ -123,6 +123,14 @@
   <div class="wf-main">
     <header class="wf-top">
       <button class="icon ghost wf-menu-btn" aria-label="Menu" @click="MS.open('#wf-nav')"><span class="ms-icon" aria-hidden="true">menu</span></button>
+      <a href="#/" class="wf-brand-top" x-show="shell === 'topbar'" x-text="appName" @click.prevent="go(homeFor())" style="text-decoration:none;color:inherit"></a>
+      <nav class="wf-topnav" aria-label="Primary" x-show="shell === 'topbar'">
+        <template x-for="r in navRoutes()" :key="r.path">
+          <button class="wf-link" :aria-current="isActive(r) ? 'page' : null" @click="go(r.path)">
+            <span x-text="r.title"></span>
+          </button>
+        </template>
+      </nav>
       <input class="wf-search" type="search" placeholder="Search…" aria-label="Search" x-model="search">
       <button class="ghost" @click="go('/inbox')" data-test="inbox">Inbox <span class="badge" x-show="unread()" x-text="unread()"></span></button>
       <button class="ghost" @click="go('/base/settings')" data-test="settings">Settings</button>
@@ -250,6 +258,7 @@
 function spec() {
   return {
     appName: 'Acme Tasks',                       // EXAMPLE
+    shell: 'sidebar',                            // 'sidebar' | 'topbar' (use 'topbar' for reader/public products)
     roles: [                                     // EXAMPLE: base-app Roles (Tenant Admin is built in) plus the product roles seeded in `roles`
       { id: 'admin', label: 'Tenant Admin', home: '/tasks' },
       { id: 'member', label: 'Member', home: '/tasks' },
@@ -258,7 +267,7 @@ function spec() {
     me: { admin: 'u1', member: 'u2', guest: 'u3' }, // which fixture user each role acts as
     labels: { user: 'user' },
     routes: [
-      { path: '/inbox', screen: 'SCR-INBOX', title: 'Inbox', module: 'Me', nav: true, badge: 'unread' },
+      { path: '/inbox', screen: 'SCR-INBOX', title: 'Inbox', module: 'Me', nav: false, badge: 'unread' },
     ],
     perms: {}, states: {}, transitions: [], forms: {}, defaults: {}, hooks: {}, flows: [],
     fixtures: () => ({
@@ -319,7 +328,8 @@ function app() {
     go(path) { location.hash = path; },
     is(screen) { return this.screen === screen && !this.screenDenied(); },
     isActive(r) { return this.path === r.path || (this.path.startsWith(r.path + '/') && !this.routes.some(o => o.nav && o !== r && this.path.startsWith(o.path) && o.path.length > r.path.length)); },
-    homeFor() { return (this.roles.find(r => r.id === this.role) || {}).home || this.routes[0].path; },
+    homeFor() { return (this.roles.find(r => r.id === this.role) || {}).home || (this.routes.find(r => !r.platform && r.path !== '/inbox') || this.routes[0]).path; },
+    navRoutes() { return this.routes.filter(r => r.nav && this.canOpen(r)); },
     navGroups() {
       const groups = [];
       for (const r of this.routes.filter(r => r.nav && this.canOpen(r))) {

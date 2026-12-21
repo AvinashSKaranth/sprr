@@ -129,6 +129,38 @@ const stubs = wfDepth.filter((s) => s.chars < 900 && s.controls < 2);
 if (stubs.length) errors.push(`[THIN_SCREEN] stub screens: ${stubs.map((s) => s.id).join(", ")}. Build each as screens.md describes it: its content, filters, actions, and empty state.`);
 const medianControls = wfDepth.map((s) => s.controls).sort((a, b) => a - b)[wfDepth.length >> 1] ?? 0;
 if (wfDepth.length >= 8 && medianControls < 3) errors.push(`[THIN_SCREEN] half of the ${wfDepth.length} screens have fewer than 3 controls (buttons, inputs, links). Thinnest: ${[...wfDepth].sort((a, b) => a.controls - b.controls).slice(0, 8).map((s) => `${s.id} (${s.controls})`).join(", ")}. Add the actions, filters, and links screens.md lists for them.`);
+// Anti-stub gates: catch scripted boilerplate wireframes that satisfy ID/control counts without real design.
+{
+  const stubReasons = [];
+  if (/\bAcme Tasks\b/.test(visibleHtml)) stubReasons.push('leftover shell brand "Acme Tasks"');
+  const boilerplateHits = (visibleHtml.match(/Screen for [^.<]+ module\.\s*Covers /gi) || []).length;
+  if (boilerplateHits >= 2) stubReasons.push(`${boilerplateHits}x "Screen for <Module> module. Covers …" boilerplate`);
+  const sampleHits = (visibleHtml.match(/\b(?:Sample|Second) [A-Z][a-z]+ [a-z]+/g) || []).length;
+  const emptyHits = (visibleHtml.match(/No [A-Z][^.<]{2,30} yet\. Create the first one\./g) || []).length;
+  if (sampleHits >= 4 && emptyHits >= 2) stubReasons.push(`${sampleHits}x "Sample/Second <title>" rows alongside ${emptyHits}x "No <title> yet." empty states`);
+  if (stubReasons.length) errors.push(`[STUB_WIREFRAME] wireframe contains generated boilerplate (${stubReasons.join("; ")}). Build real domain screens, fixtures, and empty states toggled by state — not copy-pasted stubs.`);
+
+  const trObjs = [...scripts.matchAll(/\{\s*["']?id["']?:\s*['"](TR-\d+)['"][^}]*\}/g)].map((m) => m[0]);
+  const actionN = trObjs.filter((o) => /["']?label["']?:\s*['"]Action \d+['"]/i.test(o)).length;
+  if (actionN >= 3) errors.push(`[FAKE_TRANSITIONS] ${actionN} transitions use placeholder labels ("Action N"). Name every transition with its real domain action.`);
+  const trSigs = trObjs.map((o) => [o.match(/["']?entity["']?:\s*['"]([^'"]*)['"]/)?.[1], o.match(/["']?from["']?:\s*(\[[^\]]*\])/)?.[1], o.match(/["']?to["']?:\s*['"]([^'"]*)['"]/)?.[1]].join("|"));
+  const sigCounts = new Map();
+  for (const s of trSigs) if (s !== "||") sigCounts.set(s, (sigCounts.get(s) || 0) + 1);
+  const topTrSig = [...sigCounts.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (topTrSig && topTrSig[1] >= 8 && topTrSig[1] / trObjs.length >= 0.5) errors.push(`[FAKE_TRANSITIONS] ${topTrSig[1]}/${trObjs.length} transitions share the exact same entity/from/to (${topTrSig[0]}). Model each transition's real states.`);
+
+  const flowStepBodies = [...scripts.matchAll(/\bid:\s*['"](FLOW-\d+)['"][\s\S]*?steps:\s*\[([\s\S]*?)\]\s*\}/g)]
+    .map((m) => ({ id: m[1], sig: m[2].replace(/\s+/g, " ").trim() }));
+  const dupGroups = new Map();
+  for (const f of flowStepBodies) dupGroups.set(f.sig, [...(dupGroups.get(f.sig) || []), f.id]);
+  const dupFlows = [...dupGroups.values()].filter((g) => g.length >= 2);
+  if (dupFlows.length) errors.push(`[DUPLICATE_FLOWS] identical step lists shared across flows: ${dupFlows.map((g) => g.join(", ")).join(" | ")}. Each FLOW must replay its own distinct journey.`);
+  // Topbar shell overflows when too many routes mark nav: true.
+  const navTrueCount = (scripts.match(/\bnav:\s*true\b/g) || []).length;
+  if (/shell:\s*['"]topbar['"]/i.test(scripts) && navTrueCount > 6) {
+    warnings.push(`[TOPBAR_CROWDED] shell is 'topbar' with ${navTrueCount} nav:true routes — keep ≤6 primary destinations in the topbar; move secondary screens into tabs, profile menu, or links.`);
+  }
+}
 for (const id of trIds) need(wfActions.has(id), `[WIREFRAME_GAP] transition ${id} has no data-action="${id}" control`);
 for (const id of usIds) need(wfStories.has(id), `[WIREFRAME_GAP] ${id} is not referenced by any data-story`);
 for (const id of flowIds) need(wfFlows.has(id), `[WIREFRAME_GAP] ${id} is not referenced by any data-flow`);

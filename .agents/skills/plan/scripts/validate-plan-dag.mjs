@@ -172,6 +172,13 @@ const integrations = modules.filter((m) => m.type === "integration");
 if (integrations.length > 1) errors.push(`At most one integration module is allowed; got ${integrations.map((m) => m.id).join(", ")}.`);
 const qualifications = modules.filter((m) => m.type === "qualification");
 if (qualifications.length !== 1) errors.push(`Exactly one qualification module is required (the closing OQ/full-E2E ticket); got ${qualifications.length}.`);
+if (integrations.length === 1 && modules.length > 2) {
+  const sortedOrders = modules.map((m) => m.order).sort((a, b) => a - b);
+  const expectedIntegrationOrder = qualifications.length === 1 ? sortedOrders[sortedOrders.length - 2] : sortedOrders[sortedOrders.length - 1];
+  if (integrations[0].order !== expectedIntegrationOrder) {
+    warnings.push(`${integrations[0].id}: integration module is at order ${integrations[0].order}; Core Rule 2 expects it second-to-last (order ${expectedIntegrationOrder}, right before qualification) so cross-module flows run after all feature modules.`);
+  }
+}
 const deferredIds = new Set();
 for (const m of modules) {
   const ownAcs = new Set((m.acceptanceCriteria || []).map(acId).filter(Boolean));
@@ -327,10 +334,15 @@ for (const m of [...modules].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
   for (const e of m.entities || []) if (!tables.some((t) => t.entity === e)) errors.push(`${tag}: design.tables has no table for ${e}.`);
   for (const t of tables) if (t.source !== "platform") genTables.add(t.name);
   for (const t of tables) if (!t.name || !["gen-crud", "platform", "extends"].includes(t.source)) errors.push(`${tag}: table ${JSON.stringify(t.name)} needs source gen-crud | platform | extends.`);
-  // One primary table per build module; mapper/tag/platform/extends tables never count. No cap on module count.
+  // Cohesive capability sizing: a build module owns 1+ primary tables (satellite/child tables fold in;
+  // mappers/tags/platform never count alone). Warn on tiny 0-screen micro-modules that waste session overhead.
   const primaries = tables.filter((t) => (t.source === "gen-crud" || t.source === "extends") && !t.mapper && !t.tag);
   if (m.type === "module" || m.type === "foundation") {
-    if (primaries.length !== 1) errors.push(`${tag}: a ${m.type} module owns exactly one primary table (one table = one module; give child tables their own module, fold mappers/tags in with mapper/tag flags); found ${primaries.length} (${primaries.map((t) => t.name).join(", ") || "none"}).`);
+    if (primaries.length < 1) errors.push(`${tag}: a ${m.type} module must own at least one primary table (gen-crud or extends); found 0.`);
+    const ownAcCount = (m.acceptanceCriteria || []).filter((ac) => !String(acId(ac) || "").startsWith("AC-000-")).length;
+    if (m.type === "module" && (m.screens || []).length === 0 && ownAcCount < 4) {
+      warnings.push(`${tag}: micro-module (0 screens, ${ownAcCount} own ACs) — fold it into its owner capability module to cut session/gate overhead and keep modules independently testable.`);
+    }
   } else if (m.type === "integration" && primaries.length) {
     errors.push(`${tag}: an integration module owns no primary table (found ${primaries.map((t) => t.name).join(", ")}); those tables belong to their own modules.`);
   }

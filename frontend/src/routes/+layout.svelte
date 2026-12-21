@@ -223,6 +223,7 @@
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+    overflow-x: clip;
     font-family: var(--t-font, 'Roboto', system-ui, sans-serif);
     background: var(--t-surface-bg);
     color: var(--t-text);
@@ -233,9 +234,12 @@
     top: 0;
     z-index: 50;
     height: 56px;
+    width: 100%;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 0.5rem;
     padding: 0 1rem 0 1.25rem;
     background: var(--t-primary);
     color: var(--t-card-bg);
@@ -246,6 +250,7 @@
     display: flex;
     align-items: center;
     gap: 1rem;
+    min-width: 0;
   }
 
   .topbar-workspace {
@@ -457,7 +462,15 @@
   }
 
   @media (max-width: 800px) {
-    .sidebar { width: 64px; }
-    nav a span, .workspace, .links, .email { display: none; }
+    .topbar { padding: 0 0.65rem; }
+    .topbar-left { gap: 0.5rem; }
+    .topbar-right { gap: 0.35rem; }
+    .topbar-workspace, .health, .locale-select, .settings-link span, .email { display: none; }
+    .settings-link, .logout { padding: 0.35rem; font-size: 0; }
+    .settings-link i, .logout i { font-size: 1.25rem; }
+    .sidebar { width: 56px; }
+    nav a { margin-left: 0; padding: 0.65rem; justify-content: center; border-radius: 8px; }
+    nav a span, .workspace, .links { display: none; }
+    .content { padding: 1rem; }
   }
 </style>
