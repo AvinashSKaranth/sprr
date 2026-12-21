@@ -1183,9 +1183,9 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "dbmr"
-version = "0.0.6"
+version = "0.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9979035531e95b072c85c6440b72615351e56e3d9fb6cdb7d0b709f99dd8a8f5"
+checksum = "e8e321bbeea3951509d52c73bb07dc260bb0da3dcbb1a1d80bc9cd6ea29b6f66"
 dependencies = [
  "aes-gcm 0.10.3",
  "arc-swap",

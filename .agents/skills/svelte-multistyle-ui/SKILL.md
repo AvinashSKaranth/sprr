@@ -44,6 +44,24 @@ import 'svelte-multistyle-ui/theme.css';   // full preset set (+ dark mode overr
 
 Dark/light mode is toggled by adding `dark` / `light` classes to `<html>`. `mode: "system"` makes the library follow the OS preference. See `references/config.md`.
 
+## Custom Page Starter Snippet (Svelte 5 Runes)
+
+Always import library components instead of bare HTML `<input>` / `<textarea>` / `<select>` / `<button>`, and use `--t-*` tokens (e.g. `var(--t-surface)`, `var(--t-text)`, `var(--t-border)`, `var(--t-primary)`):
+
+```svelte
+<script>
+  import { Button, Input, Textarea, Select, Card, FilterBar, TextEditor, RichTextView } from 'svelte-multistyle-ui';
+  let title = $state(''), category = $state('news'), body = $state(''), summary = $state('');
+  let filters = $state([]), search = $state('');
+  const options = [{ value: 'news', label: 'News' }, { value: 'guide', label: 'Guide' }];
+</script>
+<Card><Input label="Title" bind:value={title} /><Select label="Category" {options} bind:value={category} />
+  <Textarea label="Summary" bind:value={summary} /><TextEditor label="Body" bind:value={body} />
+  <Button variant="filled" onclick={() => {}}>Save</Button></Card>
+```
+
+> **Security:** Never render `TextEditor` / `RichTextEditor` output with raw `{@html}` without sanitizing. Use `<RichTextView html={body} />` or `sanitizeHtml(body)`.
+
 ## Available styles (13)
 
 | Style | Notes |

@@ -8,15 +8,15 @@
       "sourceType": "github"
     },
     "dbmr": {
-      "commit": "b53a1f471eaf46a8f7a3208d6cb5a126074dbba9",
-      "computedHash": "afabef83eca8aa14af89857543dd98fb356e1221aecc8d7d33fd154b7f531855",
+      "commit": "3e643b7d827f63ac77531936286450c5de855293",
+      "computedHash": "d9f6b04ba6e3ebdf2529addaf72ad3850761765a9ff44658add4323ed64ba7aa",
       "skillPath": "skills/dbmr/SKILL.md",
       "source": "AvinashSKaranth/db-model-router-rs",
       "sourceType": "github"
     },
     "multistyle-ui": {
-      "commit": "df249e10ada2dde3513ec6afb785d3b2e77d38c0",
-      "computedHash": "83326abe76fdde1632cd81022d6dd78916a0694f2bb56bd0760483ed08fffbab",
+      "commit": "b5dac7a875ad637b9826678980463c73f30c1df2",
+      "computedHash": "de7f4cc4dc2c8f504eed4c32440293f0ef55dddff42d197967b2c9853badc548",
       "skillPath": "skill/SKILL.md",
       "source": "AvinashSKaranth/multistyle-ui",
       "sourceType": "github"
@@ -36,8 +36,8 @@
       "sourceType": "github"
     },
     "svelte-multistyle-ui": {
-      "commit": "b7b466aa5a0de72ba2eb563ce2671d224f94a2d0",
-      "computedHash": "6e45bd0d646ea2a90786193544b859ca70b03b77df3d2818a0417222da195479",
+      "commit": "2cc264bfa45c96b1c67c6b05e487ee140e5f26a7",
+      "computedHash": "29acf5c30c8617accc66b9899ec5b2ddbb03193ba028a8e87f804c79b23b4256",
       "skillPath": "skill/SKILL.md",
       "source": "AvinashSKaranth/svelte-multistyle-ui",
       "sourceType": "github"
