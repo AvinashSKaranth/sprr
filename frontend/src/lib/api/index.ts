@@ -115,7 +115,11 @@ const id = (n: number) => ({ params: { path: { id: String(n) } } });
 
 // Thin facade so pages read naturally; every call is type-checked against the spec.
 export const api = {
-  getHealth: (): Promise<HealthReport> => fetch('/api/health').then((r) => r.json()),
+  getHealth: async (): Promise<HealthReport> => {
+    const r = await fetch('/api/health', { credentials: 'same-origin' });
+    if (!r.ok) throw new ApiError(r.status, `Health check failed with status ${r.status}`);
+    return r.json();
+  },
 
   // --- auth
   getAuthProviders: () => unwrap(client.GET('/api/auth/providers')),

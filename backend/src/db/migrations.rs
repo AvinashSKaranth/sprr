@@ -194,7 +194,10 @@ pub async fn run_migrations(
             entries.sort();
 
             for path in entries {
-                let filename = path.file_name().unwrap().to_str().unwrap().to_string();
+                let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                    tracing::warn!("Skipping migration with non-UTF-8 filename: {}", path.display());
+                    continue;
+                };
                 if applied_set.contains(&filename) {
                     continue;
                 }
@@ -218,10 +221,9 @@ pub async fn run_migrations(
                             format!("Migration {filename} failed: {} -- statement: {stmt}", e.message())
                         })?;
                     }
-                    let escaped_name = filename.replace('\'', "''");
                     txdb.query(
-                        &format!("INSERT INTO _migrations (name) VALUES ('{escaped_name}')"),
-                        &[],
+                        "INSERT INTO _migrations (name) VALUES ($1)",
+                        &[DbValue::Text(filename.clone())],
                     )
                     .await?;
                 }
@@ -275,10 +277,9 @@ pub async fn rollback_latest_migration(
         for stmt in split_sql_statements(&sql) {
             txdb.query(&stmt, &[]).await?;
         }
-        let escaped_name = latest_name.replace('\'', "''");
         txdb.query(
-            &format!("DELETE FROM _migrations WHERE name = '{escaped_name}'"),
-            &[],
+            "DELETE FROM _migrations WHERE name = $1",
+            &[DbValue::Text(latest_name.clone())],
         )
         .await?;
     }
@@ -316,7 +317,10 @@ pub async fn get_migration_status(
             entries.sort();
 
             for path in entries {
-                let filename = path.file_name().unwrap().to_str().unwrap().to_string();
+                let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                    tracing::warn!("Skipping migration with non-UTF-8 filename: {}", path.display());
+                    continue;
+                };
                 let is_applied = applied_set.contains(&filename);
                 result.push(MigrationStatus {
                     name: filename,

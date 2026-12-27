@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::State,
-    http::{HeaderValue, Request, StatusCode},
+    http::{header, HeaderName, HeaderValue, Method, Request, StatusCode},
     middleware::from_fn_with_state,
     response::{Html, IntoResponse},
     routing::get,
@@ -153,6 +153,8 @@ pub async fn build_app(
         metrics: metrics.clone(),
         database_type: "postgres".into(),
         session_store_type: "database".into(),
+        is_development: config.is_development,
+        metrics_token: config.metrics_token.clone(),
     };
 
     let limiter = |name, n| async move {
@@ -167,12 +169,22 @@ pub async fn build_app(
     let global_limiter = limiter("global", opts.rate_limits.0).await?;
     let auth_limiter = limiter("auth", opts.rate_limits.1).await?;
 
-    let cors_layer = if config.cors_allowed_origins.is_empty() {
-        CorsLayer::new()
-            .allow_origin(cors::Any)
-            .allow_methods(cors::Any)
-            .allow_headers(cors::Any)
-    } else {
+    let allowed_methods = [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::PATCH,
+        Method::DELETE,
+        Method::OPTIONS,
+    ];
+    let allowed_headers = [
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        header::IF_MATCH,
+        HeaderName::from_static("x-csrf-token"),
+        HeaderName::from_static("x-request-id"),
+    ];
+    let cors_layer = if !config.cors_allowed_origins.is_empty() {
         let origins: Vec<HeaderValue> = config
             .cors_allowed_origins
             .iter()
@@ -180,8 +192,23 @@ pub async fn build_app(
             .collect();
         CorsLayer::new()
             .allow_origin(AllowOrigin::list(origins))
-            .allow_methods(cors::Any)
-            .allow_headers(cors::Any)
+            .allow_methods(allowed_methods)
+            .allow_headers(allowed_headers)
+    } else if !config.is_development {
+        let origins: Vec<HeaderValue> = config
+            .public_base_url
+            .iter()
+            .filter_map(|o| HeaderValue::from_str(o.trim_end_matches('/')).ok())
+            .collect();
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(origins))
+            .allow_methods(allowed_methods)
+            .allow_headers(allowed_headers)
+    } else {
+        CorsLayer::new()
+            .allow_origin(cors::Any)
+            .allow_methods(allowed_methods)
+            .allow_headers(allowed_headers)
     };
 
     let auth_rt = auth_router(auth_state).layer(from_fn_with_state(
@@ -189,6 +216,7 @@ pub async fn build_app(
             limiter: auth_limiter,
             trusted_proxy: config.trusted_proxy,
             writes_only: true,
+            fail_closed: true,
         },
         rate_limit_middleware,
     ));
@@ -222,6 +250,7 @@ pub async fn build_app(
                 limiter: global_limiter,
                 trusted_proxy: config.trusted_proxy,
                 writes_only: false,
+                fail_closed: false,
             },
             rate_limit_middleware,
         ))

@@ -3,11 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "pnpm": {
-    "overrides": {
-      "mermaid>dompurify": "3.5.1"
-    }
-  },
+  "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -19,7 +15,7 @@
   },
   "dependencies": {
     "chart.js": "^4.4.8",
-    "mermaid": "^11.4.1",
+    "mermaid": "^12.4.1",
     "openapi-fetch": "^0.17.0",
     "qrcode": "^1.5.4",
     "svelte": "^5.60.0",

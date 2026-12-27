@@ -40,6 +40,20 @@ Modules run in `order`, subject to the DAG: a module may start once every `depen
 
 **Picking the next ticket (loop driver vs orchestrator).** The orchestrator is a deterministic state machine, not an autonomous loop: `next` computes the ready set (dependencies DONE+VERIFIED; `parallel:true` ready modules included), `start` claims one, `complete` closes it. The *loop* is the calling session/driver: after a module commits, re-run `orchestrator next` and claim the first ready ticket it returns (its `readyTickets`/`parallelSafeSubagentBatch`) — never assume the numerically next MOD is available, and never continue in the same session indefinitely. **Context bound:** one module per fresh session/subagent is the hard bound. In a single headless OpenCode session there is no hard token cap; bound growth with compaction budgeting in `opencode.json` — `"compaction": { "auto": true, "keep": { "tokens": 15000 }, "buffer": "40%" }` starts compaction once 60% of the window is used (larger buffer = earlier compaction = smaller working context) — and/or have the external driver spawn a fresh `opencode run` session per module, handing it `--module <next from orchestrator next>`.
 
+#### Pipelined build + review (optional `--pipeline`)
+To avoid blocking the next module on the previous module's review/fix cycle, run two lanes in **separate git worktrees**:
+- **Build lane:** implement `MOD-00n`, pass `4a` (`verify-ticket --quick` + `node scripts/test.mjs <module>`), commit on `feat/MOD-00n`, then hand it off to review:
+  ```bash
+  node .agents/skills/build/scripts/build-orchestrator.mjs ready-for-review --ticket MOD-00n --branch feat/MOD-00n --manifest "$manifest"
+  node .agents/skills/build/scripts/build-orchestrator.mjs next --pipeline --manifest "$manifest"
+  node .agents/skills/build/scripts/build-orchestrator.mjs start --ticket MOD-00n+1 --pipeline --manifest "$manifest"
+  ```
+  Start `MOD-00n+1` in a fresh worktree branched from `feat/MOD-00n`. Never run both lanes in the same working directory.
+- **Review lane (concurrent subagent in `MOD-00n`'s worktree):** run `4c` adversarial review on `feat/MOD-00n`, fix any `CRITICAL`/`HIGH` findings (same 2-round cap + narrowed-residual exception), merge `feat/MOD-00n` into the integration branch, then run the full `4b` gate (`verify-ticket`, `orchestrator complete`, `verify-feature --union`) on the integrated tree.
+- **Shared-contract blocker rule:** if `MOD-00n`'s review fixes a shared file (`lib.rs`, `openapi.rs`, `rbac/mod.rs`, `util.rs`, `integration_tests.rs`, `router/index.svelte.ts`, or a migration), pause `MOD-00n+1` before its `4b` gate and rebase the fix commit onto `MOD-00n+1`.
+- **Resource cap:** set `SPRR_TEST_THREADS=4` per lane when both lanes run backend tests concurrently.
+- **Barriers unchanged:** qualification (`type: "qualification"`) and release never start while any dependency is only `IN_REVIEW` (enforced by `build-orchestrator.mjs`).
+
 #### Parallel modules (optional per-module `parallel: true` in the plan)
 The plan flags a module `parallel: true` only when it shares a DAG level with other flagged modules, their owned files are disjoint (declared wiring files excluded), and no seam targets a same-level module (validator-enforced at seal). Build those concurrently:
 - One **git worktree + fresh subagent context per module**; each runs the full module loop (claim → implement → verify-ticket → verify-feature scoped to own + dependency E2E) inside its worktree.

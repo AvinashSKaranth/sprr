@@ -96,6 +96,7 @@ async fn setup(o: Opts) -> T {
         s3_bucket: None,
         storage_dir: std::env::temp_dir().join("sprr-test-uploads").to_string_lossy().into(),
         max_upload_mb: 1,
+        metrics_token: None,
     };
     let mut providers = AuthProvidersConfig::from_env();
     providers.email_password_enabled = true;

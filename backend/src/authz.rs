@@ -636,7 +636,9 @@ async fn scope_for(g: &Guard, p: Option<Principal>, method: &Method) -> Result<(
                 g.module
             )))
         }
-        (Level::Global, _) if action != Action::Write => {
+        (Level::Global, _)
+            if action == Action::Read && ["audit", "files", "jobs"].contains(&g.module) =>
+        {
             let ids: Vec<String> = if let Some(cached) = match &g.db.cache {
                 Some(c) => c.get_json::<Vec<String>>("all_tenants").await,
                 None => None,

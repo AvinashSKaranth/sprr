@@ -44,7 +44,7 @@ impl RateLimiter {
         })
     }
 
-    async fn check_and_record(&self, key: &str) -> bool {
+    async fn check_and_record(&self, key: &str, fail_closed: bool) -> bool {
         let key = &format!("{}:{key}", self.name);
         let mut conn = (*self.conn).clone();
         let window_secs = self.window_duration.as_secs().max(1);
@@ -71,8 +71,13 @@ impl RateLimiter {
                 count <= self.max_requests
             }
             Err(e) => {
-                tracing::warn!("Redis rate limit check failed ({e}); failing open");
-                true
+                if fail_closed {
+                    tracing::error!("Redis rate limit check failed ({e}); failing closed");
+                    false
+                } else {
+                    tracing::warn!("Redis rate limit check failed ({e}); failing open");
+                    true
+                }
             }
         }
     }
@@ -85,6 +90,8 @@ pub struct RateLimitConfig {
     /// Only count non-GET requests (credential attempts), so session reads like
     /// `/api/auth/me` on every page load never lock a user out.
     pub writes_only: bool,
+    /// Block requests when Redis is unreachable (recommended for auth endpoints).
+    pub fail_closed: bool,
 }
 
 fn extract_client_ip(req: &Request, trusted_proxy: bool) -> String {
@@ -119,7 +126,7 @@ pub async fn rate_limit_middleware(
     }
     let client_key = extract_client_ip(&req, cfg.trusted_proxy);
 
-    if !cfg.limiter.check_and_record(&client_key).await {
+    if !cfg.limiter.check_and_record(&client_key, cfg.fail_closed).await {
         let retry_after = cfg.limiter.window_duration.as_secs().to_string();
         let mut res = (
             StatusCode::TOO_MANY_REQUESTS,

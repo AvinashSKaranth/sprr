@@ -31,7 +31,9 @@ pub fn build_audit_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::Ap
 /// Audit write for handlers: who did what to which record. Every module calls this; do not write a private wrapper.
 /// Best effort: a failed audit write never fails the request.
 pub async fn record(audit: &Model, p: &crate::authz::Principal, tenant: &str, action: &str, resource: &str, id: &str, details: Value) {
-    let _ = log_audit_event(audit, tenant, &p.user_id.to_string(), action, resource, id, Some(details)).await;
+    if let Err(e) = log_audit_event(audit, tenant, &p.user_id.to_string(), action, resource, id, Some(details)).await {
+        tracing::error!(tenant, action, resource, resource_id = id, "Audit log write failed: {e}");
+    }
 }
 
 pub async fn log_audit_event(

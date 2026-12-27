@@ -2,14 +2,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use axum::{
-    extract::{Request, State},
-    http::{header, StatusCode},
+    extract::{Extension, Request, State},
+    http::{header, HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
 use serde_json::json;
+
+use crate::authz::Principal;
+use crate::util::{ct_eq, forbidden, unauthorized};
 
 #[derive(Clone)]
 pub struct MetricsRegistry {
@@ -84,6 +87,38 @@ pub struct HealthState {
     pub metrics: MetricsRegistry,
     pub database_type: String,
     pub session_store_type: String,
+    pub is_development: bool,
+    pub metrics_token: Option<String>,
+}
+
+fn require_metrics_access(
+    state: &HealthState,
+    headers: &HeaderMap,
+    p: Option<&Principal>,
+) -> crate::util::ApiResult<()> {
+    if let Some(expected) = state.metrics_token.as_deref() {
+        let supplied = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .map(|(_, tok)| tok.trim());
+        if supplied.is_some_and(|tok| ct_eq(tok, expected)) {
+            return Ok(());
+        }
+    }
+    if let Some(user) = p {
+        if user.is_superadmin {
+            return Ok(());
+        }
+        if !state.is_development || state.metrics_token.is_some() {
+            return Err(forbidden("Super-admin access or metrics token required."));
+        }
+    }
+    if state.is_development && state.metrics_token.is_none() {
+        return Ok(());
+    }
+    Err(unauthorized("Authentication required."))
 }
 
 pub fn health_api_router(state: HealthState) -> Router {
@@ -168,7 +203,12 @@ sprr_jobs_count{{status=\"dead\"}} {dead}\n",
     )
 }
 
-async fn api_health_handler(State(state): State<HealthState>) -> impl IntoResponse {
+async fn api_health_handler(
+    State(state): State<HealthState>,
+    headers: HeaderMap,
+    p: Option<Extension<Principal>>,
+) -> crate::util::ApiResult<impl IntoResponse> {
+    require_metrics_access(&state, &headers, p.as_ref().map(|e| &e.0))?;
     let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.db).await;
     let (uptime, total, r2xx, r4xx, r5xx) = state.metrics.snapshot();
     let prom_text = format_prometheus(&state, db_up, db_latency_ms, &jobs);
@@ -179,7 +219,7 @@ async fn api_health_handler(State(state): State<HealthState>) -> impl IntoRespon
         StatusCode::SERVICE_UNAVAILABLE
     };
 
-    (
+    Ok((
         code,
         Json(json!({
             "status": overall_status,
@@ -220,18 +260,23 @@ async fn api_health_handler(State(state): State<HealthState>) -> impl IntoRespon
                 "raw": prom_text
             }
         })),
-    )
+    ))
 }
 
-pub async fn prometheus_metrics_handler(State(state): State<HealthState>) -> impl IntoResponse {
+pub async fn prometheus_metrics_handler(
+    State(state): State<HealthState>,
+    headers: HeaderMap,
+    p: Option<Extension<Principal>>,
+) -> crate::util::ApiResult<impl IntoResponse> {
+    require_metrics_access(&state, &headers, p.as_ref().map(|e| &e.0))?;
     let (db_up, db_latency_ms, jobs) = collect_db_and_jobs(&state.db).await;
     let body = format_prometheus(&state, db_up, db_latency_ms, &jobs);
-    (
+    Ok((
         StatusCode::OK,
         [(
             header::CONTENT_TYPE,
             "text/plain; version=0.0.4; charset=utf-8",
         )],
         body,
-    )
+    ))
 }
