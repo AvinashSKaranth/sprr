@@ -235,7 +235,8 @@ fn set_cookies(h: &HeaderMap) -> Vec<String> {
 
 #[tokio::test]
 async fn health_headers_openapi() {
-    let t = setup(Opts { dev: false, ..Default::default() }).await;
+    let sa_email = uniq("health-sa");
+    let t = setup(Opts { dev: false, superadmins: vec![sa_email.clone()], ..Default::default() }).await;
     let r = t.call(Method::GET, "/health", None, None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.body["status"], "ok");
@@ -263,9 +264,15 @@ async fn health_headers_openapi() {
     assert_eq!(t.call(Method::GET, "/readyz", None, None).await.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(t.call(Method::GET, "/livez", None, None).await.status, StatusCode::OK);
 
-    let h = t.call(Method::GET, "/api/health", None, None).await;
+    // Production metrics & detailed health require super-admin or METRICS_TOKEN.
+    assert_eq!(t.call(Method::GET, "/api/health", None, None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.call(Method::GET, "/api/health/metrics", None, None).await.status, StatusCode::UNAUTHORIZED);
+    let sa = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await.body["token"].as_str().unwrap().to_string();
+    let h = t.call(Method::GET, "/api/health", Some(&sa), None).await;
+    assert_eq!(h.status, StatusCode::OK);
     assert_eq!(h.body["database"]["status"], "up");
-    let m = t.call(Method::GET, "/api/health/metrics", None, None).await;
+    let m = t.call(Method::GET, "/api/health/metrics", Some(&sa), None).await;
+    assert_eq!(m.status, StatusCode::OK);
     assert!(m.body.as_str().unwrap().contains("sprr_http_requests_total"));
 }
 
@@ -696,14 +703,29 @@ async fn workspaces_create_and_switch() {
 
 #[tokio::test]
 async fn workspace_billing_lock_and_archive() {
-    let t = setup(Opts::default()).await;
+    let sa_email = uniq("wsbill-sa");
+    let t = setup(Opts { superadmins: vec![sa_email.clone()], ..Default::default() }).await;
     let (tok, first, _) = t.register("wsbill").await;
+    let sa = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await.body["token"].as_str().unwrap().to_string();
     let (member, _) = t.add_member(&tok, "wsbill-member", "Member").await;
     let c = t.post("/api/tenants", Some(&tok), json!({ "name": "Second WS" })).await;
     assert_eq!(c.status, StatusCode::CREATED);
     let second = c.body["tenant_id"].as_str().unwrap().to_string();
 
-    // Admin updates billing details on `second`
+    // Non-super-admin cannot self-upgrade billing_plan
+    assert_eq!(
+        t.call(
+            Method::PATCH,
+            &format!("/api/tenants/{second}"),
+            Some(&tok),
+            Some(json!({ "billing_plan": "pro" })),
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Admin updates billing details and UI settings on `second`
     let upd = t
         .call(
             Method::PATCH,
@@ -713,7 +735,6 @@ async fn workspace_billing_lock_and_archive() {
                 "name": "Second Updated",
                 "billing_name": "Acme Billing LLC",
                 "billing_email": "billing@acme.test",
-                "billing_plan": "pro",
                 "billing_address": "100 Main St",
                 "tax_id": "US-99-12345",
                 "ui_style": "fluent",
@@ -723,11 +744,22 @@ async fn workspace_billing_lock_and_archive() {
         )
         .await;
     assert_eq!(upd.status, StatusCode::OK);
-    assert_eq!(upd.body["billing_plan"], "pro");
     assert_eq!(upd.body["billing_email"], "billing@acme.test");
     assert_eq!(upd.body["ui_style"], "fluent");
     assert_eq!(upd.body["ui_theme"], "ocean");
     assert_eq!(upd.body["ui_font"], "'Inter', system-ui, sans-serif");
+
+    // Super-admin can change billing_plan
+    let plan_upd = t
+        .call(
+            Method::PATCH,
+            &format!("/api/tenants/{second}"),
+            Some(&sa),
+            Some(json!({ "billing_plan": "pro" })),
+        )
+        .await;
+    assert_eq!(plan_upd.status, StatusCode::OK);
+    assert_eq!(plan_upd.body["billing_plan"], "pro");
 
     // Invalid style is rejected
     assert_eq!(
