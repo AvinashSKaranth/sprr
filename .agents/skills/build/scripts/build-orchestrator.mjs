@@ -4,8 +4,9 @@
  * Deterministic DAG + Feature-gate state machine for build.
  *
  * Commands:
- *   node build-orchestrator.mjs next     [--manifest .spec/plan-manifest.json] [--target TCK-002]
- *   node build-orchestrator.mjs start    --ticket TCK-001 [--manifest .spec/plan-manifest.json]
+ *   node build-orchestrator.mjs next     [--manifest .spec/plan-manifest.json] [--target TCK-002] [--pipeline]
+ *   node build-orchestrator.mjs start    --ticket TCK-001 [--manifest .spec/plan-manifest.json] [--pipeline]
+ *   node build-orchestrator.mjs ready-for-review --ticket TCK-001 [--branch feat/TCK-001] [--manifest .spec/plan-manifest.json]
  *   node build-orchestrator.mjs complete --ticket TCK-001 [--manifest .spec/plan-manifest.json]
  *   node build-orchestrator.mjs block    --ticket TCK-001 --reason "Missing API key"
  *   node build-orchestrator.mjs unblock  --ticket TCK-001
@@ -36,6 +37,8 @@ const getArg = (flag, fallback = null) => {
 const manifestPath = path.resolve(getArg("--manifest", ".spec/plan-manifest.json"));
 const ticketId = getArg("--ticket", getArg("--target", null));
 const reason = getArg("--reason", "");
+const branchArg = getArg("--branch", null);
+const pipelineMode = restArgs.includes("--pipeline");
 
 const manifest = loadManifest(manifestPath);
 const tickets = manifest.tickets || [];
@@ -57,21 +60,37 @@ const activeFeature = () => {
   return features.find((f) => !featureVerified(f)) || null;
 };
 
-const evaluateReadiness = (t) => {
+const evaluateReadiness = (t, opts = { pipeline: pipelineMode }) => {
+  const isQualification = t.type === "qualification";
   const unmetDeps = (t.dependsOn || []).filter((depId) => {
     const dep = ticketMap.get(depId);
-    // DONE (ticket gate) is not enough: the dependency's feature/E2E gate must be VERIFIED too.
-    return !dep || dep.status !== "DONE" || !dep.verifiedAt;
+    if (!dep) return true;
+    // In --pipeline mode, non-qualification modules may begin building in a worktree
+    // once a dependency has passed 4a and been handed off to the review lane (IN_REVIEW).
+    // Qualification and strict mode always require DONE + VERIFIED.
+    if (opts.pipeline && !isQualification && dep.status === "IN_REVIEW") return false;
+    return dep.status !== "DONE" || !dep.verifiedAt;
   });
   const oqBlockers = t.blockedByOQ || [];
   const feat = featureOf(t);
   const featureBlocked = hasFeatureGating && feat ? !featureVerified(feat) && activeFeature() !== feat : false;
-  // Modules the plan flagged `parallel: true` may start once their dependencies are
-  // DONE+VERIFIED even if an earlier feature is not yet verified (concurrent worktrees).
-  const laterFeatureLocked = hasFeatureGating && feat ? features.indexOf(feat) > features.findIndex((f) => f === activeFeature()) && t.parallel !== true : false;
+  // Modules flagged `parallel: true` (or eligible in --pipeline mode, excluding qualification)
+  // may start once their dependencies satisfy the rule above even while an earlier feature is in review.
+  const laterFeatureLocked =
+    hasFeatureGating && feat
+      ? features.indexOf(feat) > features.findIndex((f) => f === activeFeature()) &&
+        t.parallel !== true &&
+        !(opts.pipeline && !isQualification)
+      : false;
 
   return {
-    ready: t.status !== "DONE" && t.status !== "BLOCKED" && unmetDeps.length === 0 && oqBlockers.length === 0 && !laterFeatureLocked,
+    ready:
+      t.status !== "DONE" &&
+      t.status !== "IN_REVIEW" &&
+      t.status !== "BLOCKED" &&
+      unmetDeps.length === 0 &&
+      oqBlockers.length === 0 &&
+      !laterFeatureLocked,
     status: t.status || "TODO",
     unmetDependencies: unmetDeps,
     oqBlockers,
@@ -222,23 +241,29 @@ if (subcommand === "next") {
   const active = activeFeature();
   const activeFeatureTickets = active ? pending.filter((t) => (active.tickets || []).includes(t.id)) : pending;
   const readyInFeature = activeFeatureTickets.filter((t) => evaluateReadiness(t).ready);
-  const readyParallel = pending.filter((t) => t.parallel === true && evaluateReadiness(t).ready && !readyInFeature.includes(t));
+  const readyParallel = pending.filter(
+    (t) => (t.parallel === true || pipelineMode) && evaluateReadiness(t).ready && !readyInFeature.includes(t)
+  );
   if (readyParallel.length) readyInFeature.push(...readyParallel);
   const blockedInFeature = activeFeatureTickets
     .filter((t) => !evaluateReadiness(t).ready)
     .map((t) => ({ id: t.id, ...evaluateReadiness(t) }));
+  const awaitingReview = tickets.filter((t) => t.status === "IN_REVIEW").map((t) => ({ id: t.id, branch: t.branch || null, reviewCommit: t.reviewCommit || null }));
 
   console.log(
     JSON.stringify(
       {
         allCompleted: false,
+        pipelineMode,
         progress: {
           done: tickets.filter((t) => t.status === "DONE").length,
+          inReview: awaitingReview.length,
           inProgress: tickets.filter((t) => t.status === "IN_PROGRESS").length,
           todo: tickets.filter((t) => !t.status || t.status === "TODO").length,
           blocked: tickets.filter((t) => t.status === "BLOCKED").length,
           total: tickets.length,
         },
+        awaitingReview,
         features: features.map((f) => ({
           id: f.id,
           order: f.order ?? 0,
@@ -267,6 +292,7 @@ if (subcommand === "status") {
   console.log(JSON.stringify({
     progress: {
       done: tickets.filter((t) => t.status === "DONE").length,
+      inReview: tickets.filter((t) => t.status === "IN_REVIEW").length,
       total: tickets.length,
     },
     features: features.map((f) => ({ id: f.id, order: f.order, verified: featureVerified(f), doneTickets: featureDoneTickets(f), totalTickets: (f.tickets || []).length })),
@@ -314,6 +340,19 @@ if (subcommand === "start") {
   }
   ticket.fingerprintAtStart = fingerprintFiles(ticketFiles(ticket));
   syncRemoteTransition(ticket, "IN_PROGRESS");
+} else if (subcommand === "ready-for-review") {
+  if (ticket.status === "DONE") {
+    console.error(`❌ Cannot move ${ticketId} to IN_REVIEW: ticket is already DONE.`);
+    process.exit(1);
+  }
+  ticket.status = "IN_REVIEW";
+  ticket.reviewStartedAt = new Date().toISOString();
+  if (branchArg) ticket.branch = branchArg;
+  try {
+    ticket.reviewCommit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    ticket.reviewCommit = null;
+  }
 } else if (subcommand === "complete") {
   if (!ticket.lastVerifiedAt) {
     console.error(`❌ Cannot complete ${ticketId} before verify-ticket.mjs passes.`);

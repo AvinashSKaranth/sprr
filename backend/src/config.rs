@@ -38,6 +38,8 @@ pub struct Config {
     pub s3_bucket: Option<String>,
     pub storage_dir: String,
     pub max_upload_mb: usize,
+    /// Optional bearer token protecting `/metrics` and `/api/health` in production.
+    pub metrics_token: Option<String>,
 }
 
 impl fmt::Debug for Config {
@@ -121,6 +123,7 @@ impl Config {
             s3_bucket: var("S3_BUCKET"),
             storage_dir: var("STORAGE_DIR").unwrap_or_else(|| "./data/uploads".into()),
             max_upload_mb: var("MAX_UPLOAD_MB").and_then(|v| v.parse().ok()).unwrap_or(25),
+            metrics_token: var("METRICS_TOKEN"),
         };
         errors.extend(config.problems());
         if errors.is_empty() {
@@ -151,7 +154,7 @@ impl Config {
         }
         match self.public_base_url.as_deref() {
             None => e.push("PUBLIC_BASE_URL must be set in production (used in emailed links and OAuth callbacks)".into()),
-            Some(u) if !u.starts_with("https://") && !u.starts_with("http://") => {
+            Some(u) if !u.starts_with("https://") => {
                 e.push(format!("PUBLIC_BASE_URL='{u}' must start with https://"))
             }
             _ => {}
@@ -187,6 +190,7 @@ mod tests {
             s3_bucket: None,
             storage_dir: "./data/uploads".into(),
             max_upload_mb: 25,
+            metrics_token: None,
         }
     }
 

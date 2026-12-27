@@ -94,6 +94,26 @@ fn clean_filename(name: &str) -> String {
     if cleaned.trim().is_empty() { "file".into() } else { cleaned.trim().to_string() }
 }
 
+/// Allows safe MIME `type/subtype` strings; forces binary download for active/untrusted types.
+fn clean_content_type(raw: &str) -> String {
+    let base = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let Some((ty, sub)) = base.split_once('/') else {
+        return "application/octet-stream".into();
+    };
+    let ok_part = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+'))
+    };
+    if !ok_part(ty) || !ok_part(sub) {
+        return "application/octet-stream".into();
+    }
+    if matches!(base.as_str(), "text/html" | "application/xhtml+xml" | "image/svg+xml" | "text/javascript" | "application/javascript") {
+        return "application/octet-stream".into();
+    }
+    format!("{ty}/{sub}")
+}
+
 /// `multipart/form-data` with one `file` field. Returns the stored row.
 async fn upload(
     State(st): State<FileApi>,
@@ -110,7 +130,7 @@ async fn upload(
         }
     };
     let filename = clean_filename(field.file_name().unwrap_or("file"));
-    let content_type = field.content_type().unwrap_or("application/octet-stream").to_string();
+    let content_type = clean_content_type(field.content_type().unwrap_or("application/octet-stream"));
     // ponytail: buffered in memory (bounded by MAX_UPLOAD_MB); switch to put_multipart
     // streaming if uploads get large.
     let bytes = field.bytes().await.map_err(|e| bad_request(format!("Upload failed (max {} bytes?): {e}", st.max_bytes)))?;
@@ -190,7 +210,7 @@ async fn download(
     let filename = get_str(&row, "filename").unwrap_or_else(|| "file".into());
     Ok((
         [
-            (header::CONTENT_TYPE, get_str(&row, "content_type").unwrap_or_else(|| "application/octet-stream".into())),
+            (header::CONTENT_TYPE, clean_content_type(&get_str(&row, "content_type").unwrap_or_else(|| "application/octet-stream".into()))),
             // Always a download: user-supplied HTML/SVG must never render on our origin.
             (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{filename}\"; filename*=UTF-8''{}", urlencoding::encode(&filename))),
             (header::CONTENT_LENGTH, get_i64(&row, "size_bytes").unwrap_or_default().to_string()),
@@ -227,5 +247,14 @@ mod tests {
         assert_eq!(super::clean_filename("../../etc/passwd"), "passwd");
         assert_eq!(super::clean_filename("C:\\x\\a\"b;c.txt"), "abc.txt");
         assert_eq!(super::clean_filename("  "), "file");
+    }
+
+    #[test]
+    fn content_types_are_sanitised() {
+        assert_eq!(super::clean_content_type("application/pdf"), "application/pdf");
+        assert_eq!(super::clean_content_type("image/png; charset=utf-8"), "image/png");
+        assert_eq!(super::clean_content_type("text/html"), "application/octet-stream");
+        assert_eq!(super::clean_content_type("image/svg+xml"), "application/octet-stream");
+        assert_eq!(super::clean_content_type("bad\r\nheader"), "application/octet-stream");
     }
 }

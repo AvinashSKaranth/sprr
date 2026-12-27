@@ -365,6 +365,9 @@ async fn update_tenant(
         params.push(be.map(DbValue::from).unwrap_or(DbValue::Null));
     }
     if let Some(plan) = body.billing_plan {
+        if !p.is_superadmin {
+            return Err(forbidden("Only platform super-admins can change billing plans."));
+        }
         let plan = plan.trim().to_ascii_lowercase();
         if !matches!(plan.as_str(), "free" | "pro" | "enterprise") {
             return Err(bad_request("Billing plan must be 'free', 'pro', or 'enterprise'."));

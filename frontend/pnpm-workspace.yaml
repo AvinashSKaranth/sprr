@@ -1,0 +1,3 @@
+overrides:
+  "mermaid>dompurify": "3.5.1"
+  "mermaid>katex": "0.18.2"
