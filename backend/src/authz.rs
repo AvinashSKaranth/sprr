@@ -459,13 +459,20 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
         roles: vec![],
         perms: BTreeMap::new(),
     };
-    // Always read is_superadmin live from DB so demotions take effect immediately
-    // even while Redis session cache is warm.
-    if p.is_superadmin {
-        let live = db
-            .query("SELECT is_superadmin FROM users WHERE user_id = ?", &[DbValue::from(base.user_id)])
-            .await?;
-        p.is_superadmin = live.first().is_some_and(|r| get_bool(r, "is_superadmin"));
+    // Always read is_superadmin and email_verified_at live from DB so promotions,
+    // demotions, and verification take effect immediately even while Redis cache is warm.
+    let live = db
+        .query(
+            "SELECT is_superadmin, email_verified_at FROM users WHERE user_id = ?",
+            &[DbValue::from(base.user_id)],
+        )
+        .await?;
+    if let Some(r) = live.first() {
+        p.is_superadmin = get_bool(r, "is_superadmin");
+        p.email_verified = get_str(r, "email_verified_at").is_some();
+    } else {
+        p.is_superadmin = false;
+        p.email_verified = false;
     }
     if let Some(t) = base.tenant_id {
         if let Some((roles, perms)) = load_membership(db, base.user_id, &t).await? {

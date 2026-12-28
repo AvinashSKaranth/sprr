@@ -684,7 +684,6 @@ struct CreateMemberPayload {
     email: String,
     #[serde(default)]
     role_ids: Vec<i64>,
-    password: Option<String>,
 }
 
 /// Tenant admin creates a brand-new account directly. Existing accounts must be invited
@@ -731,16 +730,11 @@ async fn create_member(
     drop(txdb);
     tx.commit().await?;
 
-    let mut reset_token = None;
-    if body.password.is_none() {
-        let raw = random_token(32);
-        tokens::issue(&st.db, tokens::PASSWORD_RESET, Some(user_id), Some(&email), None, Duration::days(3), &raw).await?;
-        let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
-        outbox::queue(&st.db, Some(&tenant), &email, "account_created", &[("link", &link)]).await?;
-        if st.is_development {
-            reset_token = Some(raw);
-        }
-    }
+    let raw = random_token(32);
+    tokens::issue(&st.db, tokens::PASSWORD_RESET, Some(user_id), Some(&email), None, Duration::days(3), &raw).await?;
+    let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
+    outbox::queue(&st.db, Some(&tenant), &email, "account_created", &[("link", &link)]).await?;
+    let reset_token = st.is_development.then_some(raw);
     record(&st.audit, &p, &tenant, "MEMBER_CREATE", "users", &user_id.to_string(), json!({ "email": email, "role_ids": role_ids })).await;
     Ok((
         StatusCode::CREATED,
