@@ -92,10 +92,19 @@ Read one existing module for the shape of handlers, not to copy its private help
 
 8. **Seams owned by this module.** If the ticket's §0/Design lists seams this module owns (files in other modules' scopes, also in `filesToModify`), implement them now, after the module's own code works: wire the producer/widget/hook into the listed earlier-module files exactly as the seam describes. Editing a DONE module's file for a declared seam is allowed (the lock covers the plan, not code) — but the module's own gates must still pass afterwards, and its whole-backend-suite verification command will catch breakage. Never make an undeclared cross-module edit; if a seam is missing, that is a plan defect — stop and report (`MODULE_BLOCKED`).
 
+**Implementation safety checklist (enforced by `prefilter-diff.mjs`):**
+- **SQL & authz:** route raw queries through `Db::query` with `?` (never `.adapter().query()`), read `ctx.user` via `util::ctx_user_id()` (never `.as_str()` on numeric `user_id`), and filter `is_deleted = FALSE` in custom SQL.
+- **Validation & locking:** never strip `version` in `before_save`, never mark `NOT NULL` booleans `boolean|nullable`, and bound numeric inputs (min + max) before DB writes.
+- **Audit & routes:** register `after_delete` alongside `after_create`/`after_update` on `safe_delete` models; if overriding `PATCH` with custom guards, disable generated `PUT`/bulk update routes.
+- **Errors:** never use `let _ =` on DB/audit calls or `version + 1` fallbacks on empty `RETURNING` updates.
+- **Tests:** never commit `assert!(true)` stubs; verify every name in `OQ_DEFINITIONS` exists as `fn <name>` in `backend/tests/integration_tests.rs`.
+- **Frontend:** no unverified `{@html}` (sanitize or render text), no `confirm()`/`alert()`, use `<singular>_id` (not `id=in(...)`) for dbmr queries, and don't double-call `load()` in both `onMount` and `$effect`.
+
 ### 4. Verify, gate, review (once per module)
 
 **4a. Iterate cheaply (build loop).** After each edit batch:
 ```bash
+node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs
 node .agents/skills/build/scripts/verify-ticket.mjs --ticket MOD-00n --manifest "$manifest" --quick
 node scripts/test.mjs <module>          # this module's own backend tests (including the non-OQ ones)
 ```
