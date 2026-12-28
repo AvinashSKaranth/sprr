@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use axum::{middleware::from_fn_with_state, Router};
-use dbmr::core::types::row;
-use dbmr::http::{create_model_router_with, RouterOptions};
-use dbmr::{Context, DatabaseAdapter, DbValue, Model, Query};
+use dbmr::{DatabaseAdapter, DbValue, Model, Transaction};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::authz::{authorize, Guard};
+use dbmr::http::{create_model_router_with, RouterOptions};
+
 use crate::db::Db;
 
 pub fn build_audit_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
@@ -45,66 +45,68 @@ pub async fn log_audit_event(
     resource_id: &str,
     details: Option<Value>,
 ) -> Result<(), dbmr::AppError> {
-    let details_str = details.map(|d| d.to_string()).unwrap_or_default();
-    let ctx = Context::system();
-    // Serialise read-prev-hash + insert so concurrent events cannot fork the chain.
-    // ponytail: in-process lock; with several app instances use a Postgres advisory lock.
-    static CHAIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = CHAIN.lock().await;
-
-    // Compute ALCOA+ hash chain linked to the latest entry for this tenant
-    let prev_hash = match audit_model
-        .find(
-            Query::new()
-                .eq("tenant_id", tenant_id)
-                .sort("-audit_log_id")
-                .limit(1),
-            &ctx,
-        )
-        .await
+    let details_str = details.as_ref().map(|d| d.to_string()).unwrap_or_default();
+    let details_db = match details {
+        Some(d) => DbValue::Json(d),
+        None => DbValue::Null,
+    };
+    let tx = Transaction::begin(audit_model.adapter().as_ref()).await?;
     {
-        Ok(res) => res
-            .data
+        let txdb = tx.adapter();
+        // Per-tenant Postgres transaction advisory lock keeps the hash chain linear across replicas.
+        txdb.query(
+            "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('audit:' || $1))",
+            &[DbValue::Text(tenant_id.to_string())],
+        )
+        .await?;
+
+        let rows = txdb
+            .query(
+                "SELECT entry_hash FROM audit_logs WHERE tenant_id = $1 ORDER BY audit_log_id DESC LIMIT 1",
+                &[DbValue::Text(tenant_id.to_string())],
+            )
+            .await?;
+        let prev_hash = rows
             .first()
             .and_then(|r| match r.get("entry_hash") {
                 Some(DbValue::Text(h)) => Some(h.clone()),
                 _ => None,
             })
-            .unwrap_or_else(|| "GENESIS".to_string()),
-        Err(_) => "GENESIS".to_string(),
-    };
+            .unwrap_or_else(|| "GENESIS".to_string());
 
-    let mut hasher = Sha256::new();
-    hasher.update(prev_hash.as_bytes());
-    hasher.update(b"|");
-    hasher.update(tenant_id.as_bytes());
-    hasher.update(b"|");
-    hasher.update(user_id.as_bytes());
-    hasher.update(b"|");
-    hasher.update(action.as_bytes());
-    hasher.update(b"|");
-    hasher.update(resource.as_bytes());
-    hasher.update(b"|");
-    hasher.update(resource_id.as_bytes());
-    hasher.update(b"|");
-    hasher.update(details_str.as_bytes());
-    let entry_hash = hex::encode(hasher.finalize());
+        let mut hasher = Sha256::new();
+        hasher.update(prev_hash.as_bytes());
+        hasher.update(b"|");
+        hasher.update(tenant_id.as_bytes());
+        hasher.update(b"|");
+        hasher.update(user_id.as_bytes());
+        hasher.update(b"|");
+        hasher.update(action.as_bytes());
+        hasher.update(b"|");
+        hasher.update(resource.as_bytes());
+        hasher.update(b"|");
+        hasher.update(resource_id.as_bytes());
+        hasher.update(b"|");
+        hasher.update(details_str.as_bytes());
+        let entry_hash = hex::encode(hasher.finalize());
 
-    audit_model
-        .insert(
-            row([
-                ("tenant_id", DbValue::Text(tenant_id.to_string())),
-                ("user_id", DbValue::Text(user_id.to_string())),
-                ("action", DbValue::Text(action.to_string())),
-                ("resource", DbValue::Text(resource.to_string())),
-                ("resource_id", DbValue::Text(resource_id.to_string())),
-                ("details", DbValue::Text(details_str)),
-                ("prev_hash", DbValue::Text(prev_hash)),
-                ("entry_hash", DbValue::Text(entry_hash)),
-            ]),
-            &ctx,
+        txdb.query(
+            "INSERT INTO audit_logs (tenant_id, user_id, action, resource, resource_id, details, prev_hash, entry_hash) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            &[
+                DbValue::Text(tenant_id.to_string()),
+                DbValue::Text(user_id.to_string()),
+                DbValue::Text(action.to_string()),
+                DbValue::Text(resource.to_string()),
+                DbValue::Text(resource_id.to_string()),
+                details_db,
+                DbValue::Text(prev_hash),
+                DbValue::Text(entry_hash),
+            ],
         )
         .await?;
+    }
+    tx.commit().await?;
 
     Ok(())
 }

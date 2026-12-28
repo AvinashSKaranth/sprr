@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use crate::authz::{load_role, principal, Action, Level, Principal, API_KEY_PREFIX};
 use crate::db::Db;
-use crate::modules::audit::log_audit_event;
+use crate::modules::audit::record as audit_record;
 use crate::util::{bad_request, forbidden, get_i64, get_str, not_found, now, random_token, sha256_hex, ts, ApiResult};
 
 #[derive(Clone)]
@@ -135,7 +135,7 @@ async fn create(
         )
         .await?;
     let id = rows.first().and_then(|r| get_i64(r, "api_key_id"));
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "API_KEY_CREATE", "api_keys", &id.unwrap_or_default().to_string(), Some(json!({ "name": name, "role_id": body.role_id }))).await;
+    audit_record(&st.audit, &p, &tenant, "API_KEY_CREATE", "api_keys", &id.unwrap_or_default().to_string(), json!({ "name": name, "role_id": body.role_id })).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -175,6 +175,6 @@ async fn revoke(
     if let Some(h) = get_str(row, "key_hash") {
         st.db.cache_del(&format!("apikey:{h}")).await;
     }
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "API_KEY_REVOKE", "api_keys", &id.to_string(), None).await;
+    audit_record(&st.audit, &p, &tenant, "API_KEY_REVOKE", "api_keys", &id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "API key revoked", "type": "success" })))
 }

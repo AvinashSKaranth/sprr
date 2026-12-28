@@ -122,7 +122,7 @@ pub(super) async fn find_db_provider(st: &AuthState, id: &str) -> ApiResult<Opti
     let client_secret = if secret_enc.is_empty() {
         String::new()
     } else {
-        st.secrets.open(&secret_enc).unwrap_or_default()
+        st.secrets.open(&secret_enc, "auth_providers.client_secret_enc").unwrap_or_default()
     };
     let pid = get_str(r, "provider_id").unwrap_or_default();
     let redirect_uri = format!("{}/api/auth/oauth/{}/callback", st.providers.public_base_url, pid);
@@ -259,7 +259,7 @@ pub async fn admin_upsert_provider(
         }
     }
     let secret_enc = match body.client_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => Some(st.secrets.seal(raw)?),
+        Some(raw) => Some(st.secrets.seal(raw, "auth_providers.client_secret_enc")?),
         None => existing.first().and_then(|r| get_str(r, "client_secret_enc")),
     };
 
@@ -400,7 +400,7 @@ pub async fn is_self_registration_allowed(db: &crate::db::Db) -> ApiResult<bool>
         .first()
         .and_then(|r| get_str(r, "setting_value"))
         .map(|v| matches!(v.as_str(), "true" | "1"))
-        .unwrap_or(true))
+        .unwrap_or(false))
 }
 
 pub async fn admin_get_settings(
