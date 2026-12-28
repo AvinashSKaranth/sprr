@@ -524,11 +524,10 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
     let rows = db
         .query(
             "SELECT k.api_key_id, k.tenant_id, k.role_id, k.expires_at, k.last_used_at, \
-             u.user_id, u.email, u.email_verified_at \
+             u.user_id, u.email, u.is_superadmin, u.email_verified_at \
              FROM api_keys k \
              JOIN users u ON CAST(u.user_id AS TEXT) = k.created_by \
              JOIN memberships m ON m.user_id = u.user_id AND m.tenant_id = k.tenant_id \
-             JOIN membership_roles mr ON mr.membership_id = m.membership_id AND mr.role_id = k.role_id \
              JOIN roles r ON r.role_id = k.role_id AND r.tenant_id = k.tenant_id \
              WHERE k.key_hash = ? AND k.revoked_at IS NULL",
             &[DbValue::from(key_hash)],
@@ -549,6 +548,22 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
     let (roles, mut perms) = load_role(db, get_i64(r, "role_id").unwrap_or_default()).await?;
     // Keys are tenant-bound: never cross-tenant.
     perms.values_mut().for_each(|p| p.global = false);
+    let creator_id = get_i64(r, "user_id").unwrap_or_default();
+    let tenant_id = get_str(r, "tenant_id");
+    // Ensure a demoted creator's old key cannot exceed their current permissions.
+    if !get_bool(r, "is_superadmin") {
+        let Some(tid) = tenant_id.as_deref() else {
+            return Err(unauthorized("Invalid API key."));
+        };
+        let Some((_, creator_perms)) = load_membership(db, creator_id, tid).await? else {
+            return Err(unauthorized("API key owner is no longer a workspace member."));
+        };
+        for (module, want) in &perms {
+            if !want.within(&creator_perms.get(module).copied().unwrap_or_default()) {
+                return Err(unauthorized("API key exceeds its owner's current permissions."));
+            }
+        }
+    }
     let p = Principal {
         user_id: get_i64(r, "user_id").unwrap_or_default(),
         email: get_str(r, "email").unwrap_or_default(),
