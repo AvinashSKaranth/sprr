@@ -21,9 +21,9 @@ node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs
 node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs --base origin/main
 ```
 
-The pre-filter deterministically checks added/modified hunks for:
-- **Backend:** raw SQL string interpolation in `format!()`, double `Arc::new(db)`, `unwrap()`/`expect()` panics in `modules/`, fail-open `unwrap_or(true)` security defaults, secret fields in `json!()`, and missing `migrations/down/*.sql` pairs.
-- **Frontend:** raw `fetch()` outside `$lib/api`, emojis in `.svelte`, raw internal IDs (`tenant_id`, `audit_log_id`, `job_id`) rendered in UI, hardcoded hex colors without `--t-*` tokens, and stale `openapi.json` when backend modules change.
+The pre-filter deterministically checks added/modified hunks (and accepts `--base <ref> [--head <ref>]`) for:
+- **Backend:** raw SQL string interpolation in `format!()`, direct `.adapter().query()` with `?`, `ctx.user["user_id"].as_str()`, double `Arc::new(db)`, `unwrap()`/`expect()` panics in `modules/` (excluding `#[cfg(test)]`), fail-open `unwrap_or(true)` defaults, `version` stripped in `before_save`, `boolean|nullable` rules, unchecked `CAST(? AS INTEGER)`, missing `after_delete` audit on `safe_delete` models, custom `.patch()` alongside generated update routes, swallowed `let _ =` DB/audit calls, blind `version + 1` fallbacks, missing `migrations/up` columns, secret fields in `json!()`, and missing `migrations/down/*.sql` / `ON CONFLICT` / FK constraints.
+- **Frontend & tests:** unverified `{@html}`, raw `fetch()` outside `$lib/api`, `id=in(...)` dbmr filters, client-side `.filter()` on `listAuditLogs()`, duplicate `onMount`+`$effect` `load()`, native `confirm()`/`alert()`, emojis in `.svelte`, raw internal IDs (`tenant_id`, `audit_log_id`, `job_id`), hardcoded hex colors without `--t-*` tokens, stubbed `assert!(true)` tests, `OQ_DEFINITIONS` test-name mismatches, stale `openapi.json`, and committed `.webm` Playwright videos.
 
 Pass its output (plus `git diff`) to the LLM reviewer below.
 
