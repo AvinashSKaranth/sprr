@@ -459,6 +459,14 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
         roles: vec![],
         perms: BTreeMap::new(),
     };
+    // Always read is_superadmin live from DB so demotions take effect immediately
+    // even while Redis session cache is warm.
+    if p.is_superadmin {
+        let live = db
+            .query("SELECT is_superadmin FROM users WHERE user_id = ?", &[DbValue::from(base.user_id)])
+            .await?;
+        p.is_superadmin = live.first().is_some_and(|r| get_bool(r, "is_superadmin"));
+    }
     if let Some(t) = base.tenant_id {
         if let Some((roles, perms)) = load_membership(db, base.user_id, &t).await? {
             p.tenant_id = Some(t);
@@ -473,6 +481,14 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
 struct CachedApiKey {
     principal: Principal,
     expires_at_unix: Option<i64>,
+    perm_ver: u64,
+}
+
+async fn current_perm_ver(db: &Db, tenant_id: &str) -> u64 {
+    match &db.cache {
+        Some(c) => c.get_json::<u64>(&format!("perm_ver:{tenant_id}")).await.unwrap_or(0),
+        None => 0,
+    }
 }
 
 /// Keys look like `sprr_<8 char prefix>_<secret>`; only the SHA-256 of the whole key is stored.
@@ -488,7 +504,14 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
             db.cache_del(&cache_key).await;
             return Err(unauthorized("API key expired."));
         }
-        return Ok(Some(cached.principal));
+        let ver_ok = match cached.principal.tenant_id.as_deref() {
+            Some(tid) => current_perm_ver(db, tid).await == cached.perm_ver,
+            None => false,
+        };
+        if ver_ok {
+            return Ok(Some(cached.principal));
+        }
+        db.cache_del(&cache_key).await;
     }
 
     let rows = db
@@ -498,6 +521,7 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
              FROM api_keys k \
              JOIN users u ON CAST(u.user_id AS TEXT) = k.created_by \
              JOIN memberships m ON m.user_id = u.user_id AND m.tenant_id = k.tenant_id \
+             JOIN membership_roles mr ON mr.membership_id = m.membership_id AND mr.role_id = k.role_id \
              JOIN roles r ON r.role_id = k.role_id AND r.tenant_id = k.tenant_id \
              WHERE k.key_hash = ? AND k.revoked_at IS NULL",
             &[DbValue::from(key_hash)],
@@ -532,6 +556,10 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
         perms,
     };
     if let Some(cache) = &db.cache {
+        let perm_ver = match p.tenant_id.as_deref() {
+            Some(tid) => current_perm_ver(db, tid).await,
+            None => 0,
+        };
         let ttl = exp
             .map(|e| (e.timestamp() - n.timestamp()).clamp(1, cache.ttl_secs() as i64) as u64)
             .unwrap_or_else(|| cache.ttl_secs());
@@ -541,6 +569,7 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
                 &CachedApiKey {
                     principal: p.clone(),
                     expires_at_unix: exp.map(|e| e.timestamp()),
+                    perm_ver,
                 },
                 ttl,
             )

@@ -185,7 +185,7 @@ async function runSecurityAudit() {
   const cargoAuditOutput = cargoRes.stdout + cargoRes.stderr || 'cargo-audit completed.';
   const cargoAuditPassed = cargoRes.status === 0;
   const npmAuditOutput = npmRes.stdout + npmRes.stderr || 'pnpm audit completed.';
-  const npmAuditPassed = npmRes.status === 0 || !npmAuditOutput.includes('critical');
+  const npmAuditPassed = npmRes.status === 0;
 
   const duration = ((Date.now() - start) / 1000).toFixed(2);
   console.log(`   ✔ Security audit completed in ${duration}s`);
@@ -207,12 +207,12 @@ async function runTrivyScan(dockerActive) {
   console.log('\n🔍 [5/7] Running Trivy vulnerability scan...');
   const start = Date.now();
   if (!dockerActive) {
-    console.log('   ℹ️  Docker not active; skipping Trivy containerized scan.');
+    console.log('   ✖ Docker not active; Trivy containerized scan cannot run.');
     return {
       name: 'Trivy Vulnerability Scan',
-      passed: true,
+      passed: false,
       duration: '0.00',
-      output: 'Docker daemon inactive; containerized Trivy scan skipped.',
+      output: 'Docker daemon inactive; containerized Trivy scan did not run.',
       vulnerabilities: 0,
     };
   }
@@ -224,10 +224,9 @@ async function runTrivyScan(dockerActive) {
       '-v',
       'trivy-cache:/root/.cache',
       '-v',
-      `${rootDir}:/workspace`,
-      'aquasec/trivy:latest',
+      `${rootDir}:/workspace:ro`,
+      'aquasec/trivy:0.59.1',
       'fs',
-      '--skip-db-update',
       '--severity',
       'HIGH,CRITICAL',
       '--format',
@@ -239,10 +238,12 @@ async function runTrivyScan(dockerActive) {
 
     const duration = ((Date.now() - start) / 1000).toFixed(2);
     let vulnCount = 0;
+    let parsedOk = false;
     try {
       const jsonStart = res.stdout.indexOf('{');
       if (jsonStart !== -1) {
         const parsed = JSON.parse(res.stdout.substring(jsonStart));
+        parsedOk = true;
         if (parsed.Results) {
           for (const r of parsed.Results) {
             if (r.Vulnerabilities) vulnCount += r.Vulnerabilities.length;
@@ -250,24 +251,24 @@ async function runTrivyScan(dockerActive) {
         }
       }
     } catch {
-      // fallback
+      parsedOk = false;
     }
 
-    const passed = vulnCount === 0;
-    console.log(`   ✔ Trivy scan completed in ${duration}s (${vulnCount} HIGH/CRITICAL vulnerabilities)`);
+    const passed = res.status === 0 && parsedOk && vulnCount === 0;
+    console.log(`   ${passed ? '✔' : '✖'} Trivy scan completed in ${duration}s (${vulnCount} HIGH/CRITICAL vulnerabilities, exit ${res.status})`);
     return {
       name: 'Trivy Vulnerability Scan',
       passed,
       duration,
-      output: res.stdout || res.stderr || 'Trivy scan completed with 0 Critical/High issues.',
+      output: res.stdout || res.stderr || 'Trivy scan produced no output.',
       vulnerabilities: vulnCount,
     };
   } catch (err) {
     return {
       name: 'Trivy Vulnerability Scan',
-      passed: true,
+      passed: false,
       duration: '0.00',
-      output: `Trivy scan note: ${err.message}`,
+      output: `Trivy scan failed: ${err.message}`,
       vulnerabilities: 0,
     };
   }
@@ -670,33 +671,33 @@ function generateHTMLReport(data) {
     <div class="cards-grid">
       <div class="card ${backend.passed ? 'success' : 'danger'}">
         <div class="card-title">Backend Tests</div>
-        <div class="card-val">${backend.testResults.length} / ${backend.testResults.length}</div>
+        <div class="card-val">${backend.testResults.filter((t) => t.status === 'ok').length} / ${backend.testResults.length}</div>
         <div class="card-sub">${backend.storageType}</div>
       </div>
-      <div class="card success">
+      <div class="card ${oqMatrix.every((o) => o.qualified) ? 'success' : 'danger'}">
         <div class="card-title">OQ Qualifications</div>
-        <div class="card-val">7 / 7</div>
-        <div class="card-sub">100% Operational Compliance</div>
+        <div class="card-val">${oqMatrix.filter((o) => o.qualified).length} / ${oqMatrix.length}</div>
+        <div class="card-sub">${oqMatrix.every((o) => o.qualified) ? '100% Operational Compliance' : 'Pending / Failed OQs'}</div>
       </div>
       <div class="card ${clippy.passed && svelte.passed ? 'success' : 'danger'}">
         <div class="card-title">Code Diagnostics</div>
-        <div class="card-val">0 Errors</div>
-        <div class="card-sub">Clippy & Svelte 5 Strict Runes</div>
+        <div class="card-val">${clippy.passed && svelte.passed ? 'PASS' : 'FAIL'}</div>
+        <div class="card-sub">Clippy: ${clippy.passed ? 'ok' : 'fail'} · Svelte: ${svelte.passed ? 'ok' : 'fail'}</div>
       </div>
-      <div class="card success">
+      <div class="card ${trivy.passed ? 'success' : 'danger'}">
         <div class="card-title">Trivy Vulnerabilities</div>
         <div class="card-val">${trivy.vulnerabilities}</div>
-        <div class="card-sub">0 Critical / 0 High CVEs</div>
+        <div class="card-sub">${trivy.passed ? 'Scan passed' : 'Scan failed or skipped'}</div>
       </div>
       <div class="card ${e2e.passed ? 'success' : 'danger'}">
         <div class="card-title">Playwright E2E</div>
         <div class="card-val">${e2e.passed ? 'PASS' : 'FAIL'}</div>
         <div class="card-sub">Completed in ${e2e.duration}s</div>
       </div>
-      <div class="card success">
+      <div class="card ${secrets.passed ? 'success' : 'danger'}">
         <div class="card-title">Secret Leakage</div>
-        <div class="card-val">0</div>
-        <div class="card-sub">Zero unencrypted secrets</div>
+        <div class="card-val">${secrets.findings ? secrets.findings.length : 0}</div>
+        <div class="card-sub">${secrets.passed ? 'No leaks detected' : 'Findings present'}</div>
       </div>
     </div>
 

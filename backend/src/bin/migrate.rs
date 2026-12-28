@@ -11,7 +11,12 @@ use migrations::{get_migration_status, rollback_latest_migration, run_migrations
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config = Config::from_env()?;
 
-    println!("🔌 Connecting to PostgreSQL database at: {}", config.database_url);
+    let safe_url = config
+        .database_url
+        .split_once("://")
+        .and_then(|(scheme, rest)| rest.split_once('@').map(|(_, host)| format!("{scheme}://***:***@{host}")))
+        .unwrap_or_else(|| "(redacted)".into());
+    println!("🔌 Connecting to PostgreSQL database at: {safe_url}");
     let db: Arc<dyn DatabaseAdapter> = PostgresAdapter::connect(&config.database_url).await?;
 
     let args: Vec<String> = std::env::args().collect();

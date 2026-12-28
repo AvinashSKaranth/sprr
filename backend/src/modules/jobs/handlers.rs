@@ -37,7 +37,7 @@ async fn process_item(p: ProcessItem, ctx: JobCtx) -> JobOutcome {
     if let Some(wait_secs) = p.wait_secs {
         if !done(&state, "waited") {
             state["waited"] = json!(true);
-            return JobOutcome::Wait { reason: "Waiting for external readiness signal".into(), step_state: state, wait_secs };
+            return JobOutcome::Wait { reason: "Waiting for external readiness signal".into(), step_state: state, wait_secs: wait_secs.clamp(1, 86_400) };
         }
     }
     if !done(&state, "enriched") {

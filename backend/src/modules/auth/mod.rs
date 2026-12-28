@@ -152,6 +152,8 @@ async fn user_by_id(db: &Db, user_id: i64) -> ApiResult<RowMap> {
 async fn insert_user(st: &AuthState, db: &Db, email: &str, password: &str, verified: bool) -> ApiResult<i64> {
     let hash = hash_password(password)?;
     let verified_at = verified.then(|| ts(now()));
+    // Never grant superadmin before email ownership is verified.
+    let is_superadmin = verified && st.superadmins.iter().any(|s| s == email);
     db.query(
         &format!(
             "INSERT INTO users (email, password_hash, is_superadmin, email_verified_at) \
@@ -161,7 +163,7 @@ async fn insert_user(st: &AuthState, db: &Db, email: &str, password: &str, verif
         &[
             DbValue::from(email),
             DbValue::from(hash),
-            DbValue::Bool(st.superadmins.iter().any(|s| s == email)),
+            DbValue::Bool(is_superadmin),
             verified_at.map_or(DbValue::Null, DbValue::from),
         ],
     )
@@ -521,6 +523,70 @@ struct MfaVerifyPayload {
     code: String,
 }
 
+/// Clears pre-verification credentials, MFA factors, sessions, and API keys when an
+/// unverified account's email ownership is proven (prevents pre-hijacking).
+async fn scrub_unverified_account(st: &AuthState, user_id: i64, reset_password: bool) -> ApiResult<()> {
+    let (tx, txdb) = st.db.begin().await?;
+    if reset_password {
+        txdb.query(
+            "UPDATE users SET password_hash = ?, totp_secret = NULL, totp_enabled_at = NULL, totp_name = NULL, totp_recovery_codes = NULL, failed_login_count = 0, locked_until = NULL WHERE user_id = ?",
+            &[DbValue::from(hash_password(&random_token(32))?), DbValue::from(user_id)],
+        )
+        .await?;
+    } else {
+        txdb.query(
+            "UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_name = NULL, totp_recovery_codes = NULL WHERE user_id = ?",
+            &[DbValue::from(user_id)],
+        )
+        .await?;
+    }
+    txdb.query("DELETE FROM passkeys WHERE user_id = ?", &[DbValue::from(user_id)]).await?;
+    let revoked_keys = txdb
+        .query(
+            &format!(
+                "UPDATE api_keys SET revoked_at = {} WHERE created_by = ? AND revoked_at IS NULL RETURNING key_hash",
+                st.db.ts()
+            ),
+            &[DbValue::from(ts(now())), DbValue::from(user_id.to_string())],
+        )
+        .await?;
+    txdb.query(
+        "DELETE FROM auth_tokens WHERE user_id = ? AND purpose IN (?, ?, ?, ?)",
+        &[
+            DbValue::from(user_id),
+            DbValue::from(tokens::MFA),
+            DbValue::from(passkey::PURPOSE_AUTH),
+            DbValue::from(passkey::PURPOSE_REG),
+            DbValue::from(tokens::PASSWORD_RESET),
+        ],
+    )
+    .await?;
+    drop(txdb);
+    tx.commit().await?;
+    for r in &revoked_keys {
+        if let Some(h) = get_str(r, "key_hash") {
+            st.db.cache_del(&format!("apikey:{h}")).await;
+        }
+    }
+    revoke_sessions(&st.db, user_id, None).await?;
+    Ok(())
+}
+
+/// Revokes pending MFA challenges and password-reset tokens for a user.
+async fn revoke_pending_auth_tokens(db: &Db, user_id: i64) -> ApiResult<()> {
+    db.query(
+        "DELETE FROM auth_tokens WHERE user_id = ? AND purpose IN (?, ?, ?)",
+        &[
+            DbValue::from(user_id),
+            DbValue::from(tokens::MFA),
+            DbValue::from(passkey::PURPOSE_AUTH),
+            DbValue::from(tokens::PASSWORD_RESET),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 /// TOTP code or recovery code against the user's stored secrets.
 async fn check_second_factor(st: &AuthState, user: &RowMap, code: &str) -> ApiResult<bool> {
     let user_id = get_i64(user, "user_id").unwrap_or_default();
@@ -531,16 +597,27 @@ async fn check_second_factor(st: &AuthState, user: &RowMap, code: &str) -> ApiRe
             return Ok(true);
         }
     }
-    let mut hashes: Vec<String> = get_str(user, "totp_recovery_codes")
+    // Consume recovery codes atomically under FOR UPDATE to prevent concurrent reuse.
+    let (tx, txdb) = st.db.begin().await?;
+    let rows = txdb
+        .query(
+            "SELECT totp_recovery_codes FROM users WHERE user_id = ? FOR UPDATE",
+            &[DbValue::from(user_id)],
+        )
+        .await?;
+    let mut hashes: Vec<String> = rows
+        .first()
+        .and_then(|r| get_str(r, "totp_recovery_codes"))
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     if mfa::use_recovery_code(&mut hashes, code) {
-        st.db
-            .query(
-                "UPDATE users SET totp_recovery_codes = ? WHERE user_id = ?",
-                &[DbValue::from(json!(hashes).to_string()), DbValue::from(user_id)],
-            )
-            .await?;
+        txdb.query(
+            "UPDATE users SET totp_recovery_codes = ? WHERE user_id = ?",
+            &[DbValue::from(json!(hashes).to_string()), DbValue::from(user_id)],
+        )
+        .await?;
+        drop(txdb);
+        tx.commit().await?;
         return Ok(true);
     }
     Ok(false)
@@ -561,17 +638,49 @@ async fn mfa_verify(
     let Some(ch) = challenges.into_iter().next() else {
         return Err(unauthorized("MFA challenge invalid or expired. Sign in again."));
     };
-    let user = user_by_id(&st.db, get_i64(&ch, "user_id").unwrap_or_default()).await?;
+    let user_id = get_i64(&ch, "user_id").unwrap_or_default();
+    let user = user_by_id(&st.db, user_id).await?;
+    if get_ts(&user, "locked_until").is_some_and(|t| t > now()) {
+        return Err(err(
+            StatusCode::LOCKED,
+            "Too many failed attempts. The account is temporarily locked; try again later or reset your password.",
+        ));
+    }
     if !check_second_factor(&st, &user, &body.code).await? {
+        st.db
+            .query(
+                &format!(
+                    "UPDATE users SET \
+                     locked_until = CASE WHEN failed_login_count + 1 >= ? THEN {ts} ELSE locked_until END, \
+                     failed_login_count = CASE WHEN failed_login_count + 1 >= ? THEN 0 ELSE failed_login_count + 1 END \
+                     WHERE user_id = ?",
+                    ts = st.db.ts()
+                ),
+                &[
+                    DbValue::from(MAX_FAILED_LOGINS),
+                    DbValue::from(ts(now() + Duration::minutes(LOCKOUT_MINUTES))),
+                    DbValue::from(MAX_FAILED_LOGINS),
+                    DbValue::from(user_id),
+                ],
+            )
+            .await?;
         return Err(unauthorized("Invalid authentication code."));
     }
     if !tokens::mark_used(&st.db, get_i64(&ch, "auth_token_id").unwrap_or_default()).await? {
         return Err(unauthorized("MFA challenge already used."));
     }
+    if get_i64(&user, "failed_login_count").unwrap_or(0) > 0 || get_str(&user, "locked_until").is_some() {
+        st.db
+            .query(
+                "UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE user_id = ?",
+                &[DbValue::from(user_id)],
+            )
+            .await?;
+    }
     let data = tokens::data(&ch);
     let s = open_session(
         &st,
-        get_i64(&user, "user_id").unwrap_or_default(),
+        user_id,
         data["tenant_id"].as_str(),
         &headers,
         data["method"].as_str().unwrap_or("password"),
@@ -635,6 +744,7 @@ async fn change_password(
             &[DbValue::from(hash_password(&body.new_password)?), DbValue::from(p.user_id)],
         )
         .await?;
+    revoke_pending_auth_tokens(&st.db, p.user_id).await?;
     revoke_sessions(&st.db, p.user_id, p.session_id.as_deref()).await?;
     audit(&st, p.tenant_id.as_deref(), p.user_id, "PASSWORD_CHANGE", json!({})).await;
     Ok(Json(json!({
@@ -688,6 +798,10 @@ async fn reset_password(
         .await?
         .ok_or_else(|| unauthorized("Reset link is invalid or expired."))?;
     let user_id = get_i64(&t, "user_id").unwrap_or_default();
+    let was_unverified = user_by_id(&st.db, user_id)
+        .await
+        .ok()
+        .is_some_and(|u| get_str(&u, "email_verified_at").is_none());
     st.db
         .query(
             &format!(
@@ -702,7 +816,12 @@ async fn reset_password(
             ],
         )
         .await?;
-    revoke_sessions(&st.db, user_id, None).await?;
+    if was_unverified {
+        scrub_unverified_account(&st, user_id, false).await?;
+    } else {
+        revoke_pending_auth_tokens(&st.db, user_id).await?;
+        revoke_sessions(&st.db, user_id, None).await?;
+    }
     let tenant = pick_tenant(&st.db, user_id, None).await?;
     audit(&st, tenant.as_deref(), user_id, "PASSWORD_RESET", json!({})).await;
     Ok(Json(json!({ "message": "Password reset. Sign in with your new password.", "type": "success" })))
@@ -749,20 +868,32 @@ async fn confirm_verification(
         .ok_or_else(|| unauthorized("Verification link is invalid or expired."))?;
     // Email must not have changed since the link was sent.
     let uid = get_i64(&t, "user_id").unwrap_or_default();
-    st.db
+    let email = get_str(&t, "email").unwrap_or_default();
+    let was_unverified = user_by_id(&st.db, uid)
+        .await
+        .ok()
+        .is_some_and(|u| get_str(&u, "email_verified_at").is_none());
+    let updated = st
+        .db
         .query(
             &format!(
-                "UPDATE users SET email_verified_at = COALESCE(email_verified_at, {}) WHERE user_id = ? AND email = ?",
+                "UPDATE users SET email_verified_at = COALESCE(email_verified_at, {}) WHERE user_id = ? AND email = ? RETURNING user_id",
                 st.db.ts()
             ),
             &[
                 DbValue::from(ts(now())),
                 DbValue::from(uid),
-                DbValue::from(get_str(&t, "email").unwrap_or_default()),
+                DbValue::from(email),
             ],
         )
         .await?;
-    invalidate_user_session_cache(&st.db, uid).await?;
+    if !updated.is_empty() && was_unverified {
+        // Keep the user's current password on explicit email verification, but clear any
+        // pre-verification MFA factors, passkeys, API keys, and sessions.
+        scrub_unverified_account(&st, uid, false).await?;
+    } else {
+        invalidate_user_session_cache(&st.db, uid).await?;
+    }
     Ok(Json(json!({ "message": "Email verified.", "type": "success" })))
 }
 
@@ -835,6 +966,7 @@ async fn revoke_other_sessions(
     p: Option<Extension<Principal>>,
 ) -> ApiResult<impl IntoResponse> {
     let p = session_principal(p)?;
+    revoke_pending_auth_tokens(&st.db, p.user_id).await?;
     revoke_sessions(&st.db, p.user_id, p.session_id.as_deref()).await?;
     audit(&st, p.tenant_id.as_deref(), p.user_id, "SESSION_REVOKE_OTHERS", json!({})).await;
     Ok(Json(json!({ "message": "Other sessions signed out", "type": "success" })))
@@ -846,6 +978,9 @@ async fn revoke_other_sessions(
 
 async fn mfa_setup(State(st): State<AuthState>, p: Option<Extension<Principal>>) -> ApiResult<impl IntoResponse> {
     let p = session_principal(p)?;
+    if !p.email_verified {
+        return Err(forbidden("Verify your email address before setting up two-factor authentication."));
+    }
     if p.mfa_enabled {
         return Err(conflict("Two-factor authentication is already enabled."));
     }
@@ -901,6 +1036,9 @@ async fn mfa_enable(
     Json(body): Json<MfaEnablePayload>,
 ) -> ApiResult<impl IntoResponse> {
     let p = session_principal(p)?;
+    if !p.email_verified {
+        return Err(forbidden("Verify your email address before enabling two-factor authentication."));
+    }
     if p.mfa_enabled {
         return Err(conflict("Two-factor authentication is already enabled."));
     }
@@ -922,6 +1060,8 @@ async fn mfa_enable(
         .query("UPDATE users SET totp_name = ? WHERE user_id = ?", &[DbValue::from(name.as_str()), DbValue::from(p.user_id)])
         .await?;
     let codes = issue_recovery_codes(&st, p.user_id, true).await?;
+    // Revoke other pre-enrollment single-factor sessions.
+    revoke_sessions(&st.db, p.user_id, p.session_id.as_deref()).await?;
     audit(&st, p.tenant_id.as_deref(), p.user_id, "MFA_ENABLE", json!({ "name": name })).await;
     Ok(Json(json!({ "message": "Two-factor authentication enabled.", "recovery_codes": codes })))
 }
@@ -997,7 +1137,7 @@ async fn accept_invite(
     let invite = st
         .db
         .query(
-            "SELECT invite_id, tenant_id, email, role_ids, expires_at, accepted_at FROM invites WHERE token_hash = ?",
+            "SELECT invite_id, tenant_id, email, role_ids, invited_by, expires_at, accepted_at FROM invites WHERE token_hash = ?",
             &[DbValue::from(sha256_hex(raw))],
         )
         .await?
@@ -1012,6 +1152,31 @@ async fn accept_invite(
     }
     let invite_id = get_i64(&invite, "invite_id").unwrap_or_default();
     let tenant = get_str(&invite, "tenant_id").unwrap_or_default();
+    let t_status = st
+        .db
+        .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
+        .await?
+        .first()
+        .and_then(|r| get_str(r, "status"))
+        .unwrap_or_else(|| "active".into());
+    if t_status == "archived" {
+        return Err(forbidden("This workspace is archived."));
+    }
+    // Recheck that the inviter is still an authorized member (unless platform superadmin).
+    if let Some(inviter_id) = get_i64(&invite, "invited_by") {
+        let inviter_sa = user_by_id(&st.db, inviter_id)
+            .await
+            .ok()
+            .is_some_and(|u| crate::util::get_bool(&u, "is_superadmin"));
+        if !inviter_sa {
+            let Some((_, inv_perms)) = crate::authz::load_membership(&st.db, inviter_id, &tenant).await? else {
+                return Err(forbidden("The person who sent this invite is no longer a member of this workspace."));
+            };
+            if !inv_perms.get("users").is_some_and(|perm| perm.allows(crate::authz::Action::Write)) {
+                return Err(forbidden("The person who sent this invite no longer has permission to invite members."));
+            }
+        }
+    }
     let email = normalize_email(&get_str(&invite, "email").unwrap_or_default());
 
     let existing = user_by_email(&st.db, &email).await?;
@@ -1117,6 +1282,9 @@ async fn find_or_provision(st: &AuthState, email: &str) -> ApiResult<RowMap> {
     if let Some(u) = user_by_email(&st.db, email).await? {
         if get_str(&u, "email_verified_at").is_none() {
             let uid = get_i64(&u, "user_id").unwrap_or_default();
+            // Clear any attacker-set password, MFA factors, passkeys, sessions, and API keys
+            // created before email ownership was proven.
+            scrub_unverified_account(st, uid, true).await?;
             st.db
                 .query(
                     &format!("UPDATE users SET email_verified_at = {} WHERE user_id = ?", st.db.ts()),
@@ -1124,6 +1292,7 @@ async fn find_or_provision(st: &AuthState, email: &str) -> ApiResult<RowMap> {
                 )
                 .await?;
             invalidate_user_session_cache(&st.db, uid).await?;
+            return user_by_id(&st.db, uid).await;
         }
         return Ok(u);
     }
