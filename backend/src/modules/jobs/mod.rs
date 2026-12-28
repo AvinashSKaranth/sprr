@@ -158,7 +158,7 @@ async fn transition(
         return Err(conflict(format!("Job is '{status}'; this needs one of: {}", from.join(", "))));
     }
     let tenant = get_str(&job, "tenant_id").unwrap_or_default();
-    audit_record(&st.audit, &p, &tenant, action, "jobs", &id.to_string(), json!({})).await;
+    audit_record(&st.audit, p, &tenant, action, "jobs", &id.to_string(), json!({})).await;
     let job = st.jobs.find_one(Query::new().eq("job_id", id), &ctx).await?.ok_or_else(|| not_found("Job not found"))?;
     Ok(Json(row_to_json(&job)))
 }
