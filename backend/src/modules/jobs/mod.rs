@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 use crate::authz::{authorize, principal, request_ctx, Action, Guard, Level, Principal};
 use crate::db::Db;
-use crate::modules::audit::log_audit_event;
+use crate::modules::audit::record as audit_record;
 use crate::util::{bad_request, conflict, get_str, not_found, now, ts, ApiResult};
 use runner::{enqueue, next_cron, schedule_json, EnqueueOpts, JobRegistry};
 
@@ -103,7 +103,7 @@ async fn enqueue_handler(
         created_by: Some(p.user_id.to_string()),
     };
     let id = enqueue(&st.db, &tenant, job_type, &payload, opts).await?;
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "JOB_ENQUEUED", "jobs", &id.to_string(), Some(json!({ "job_type": job_type }))).await;
+    audit_record(&st.audit, &p, &tenant, "JOB_ENQUEUED", "jobs", &id.to_string(), json!({ "job_type": job_type })).await;
     let job = st.jobs.find_one(Query::new().eq("job_id", id), &dbmr::Context::system()).await?;
     Ok((StatusCode::CREATED, Json(job.map(|j| row_to_json(&j)).unwrap_or(json!({ "job_id": id })))))
 }
@@ -158,7 +158,7 @@ async fn transition(
         return Err(conflict(format!("Job is '{status}'; this needs one of: {}", from.join(", "))));
     }
     let tenant = get_str(&job, "tenant_id").unwrap_or_default();
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), action, "jobs", &id.to_string(), None).await;
+    audit_record(&st.audit, &p, &tenant, action, "jobs", &id.to_string(), json!({})).await;
     let job = st.jobs.find_one(Query::new().eq("job_id", id), &ctx).await?.ok_or_else(|| not_found("Job not found"))?;
     Ok(Json(row_to_json(&job)))
 }
@@ -260,7 +260,7 @@ async fn create_schedule(
         )
         .await?;
     let s = rows.first().map(schedule_json).unwrap_or(Value::Null);
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_CREATE", "jobs", &s["schedule_id"].to_string(), Some(json!({ "name": name, "cron": b.cron }))).await;
+    audit_record(&st.audit, &p, &tenant, "SCHEDULE_CREATE", "jobs", &s["schedule_id"].to_string(), json!({ "name": name, "cron": b.cron })).await;
     Ok((StatusCode::CREATED, Json(s)))
 }
 
@@ -309,7 +309,7 @@ async fn update_schedule(
         .db
         .query(&format!("UPDATE job_schedules SET {} WHERE {where_sql} RETURNING *", sets.join(", ")), &params)
         .await?;
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_UPDATE", "jobs", &id.to_string(), None).await;
+    audit_record(&st.audit, &p, &tenant, "SCHEDULE_UPDATE", "jobs", &id.to_string(), json!({})).await;
     Ok(Json(rows.first().map(schedule_json).unwrap_or(Value::Null)))
 }
 
@@ -330,6 +330,6 @@ async fn delete_schedule(
     if st.db.query(&sql, &params).await?.is_empty() {
         return Err(not_found("Schedule not found."));
     }
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "SCHEDULE_DELETE", "jobs", &id.to_string(), None).await;
+    audit_record(&st.audit, &p, &tenant, "SCHEDULE_DELETE", "jobs", &id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "Schedule deleted", "type": "success" })))
 }

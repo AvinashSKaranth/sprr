@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::authz::{authorize, principal, request_ctx, Guard, Principal};
 use crate::config::Config;
 use crate::db::Db;
-use crate::modules::audit::log_audit_event;
+use crate::modules::audit::record as audit_record;
 use crate::util::{bad_request, get_i64, get_str, not_found, ApiResult};
 
 pub fn build_file_model(db: Arc<dyn DatabaseAdapter>) -> Result<Model, dbmr::AppError> {
@@ -173,7 +173,7 @@ async fn upload(
             return Err(e.into());
         }
     };
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "FILE_UPLOAD", "files", &id.to_string(), Some(json!({ "filename": filename, "size_bytes": size }))).await;
+    audit_record(&st.audit, &p, &tenant, "FILE_UPLOAD", "files", &id.to_string(), json!({ "filename": filename, "size_bytes": size })).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "file_id": id, "filename": filename, "content_type": content_type, "size_bytes": size, "sha256": sha })),
@@ -236,7 +236,7 @@ async fn remove(
         tracing::warn!(file_id = id, "object delete failed: {e}");
     }
     let tenant = get_str(&row, "tenant_id").unwrap_or_default();
-    let _ = log_audit_event(&st.audit, &tenant, &p.user_id.to_string(), "FILE_DELETE", "files", &id.to_string(), None).await;
+    audit_record(&st.audit, &p, &tenant, "FILE_DELETE", "files", &id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "File deleted", "type": "success" })))
 }
 

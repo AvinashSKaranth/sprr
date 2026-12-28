@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::authz::{load_membership, principal, Action, Level, Principal};
 use crate::db::Db;
-use crate::modules::audit::log_audit_event;
+use crate::modules::audit::record as audit_record;
 use crate::modules::rbac::provision_tenant;
 use crate::util::{bad_request, forbidden, get_str, not_found, valid_email, ApiResult};
 
@@ -246,7 +246,7 @@ async fn create(
     }
     let name = clean_name(&body.name)?;
     let tenant_id = provision_tenant(&st.db, &name, p.user_id).await?;
-    let _ = log_audit_event(&st.audit, &tenant_id, &p.user_id.to_string(), "TENANT_CREATE", "tenants", &tenant_id, Some(json!({ "name": name }))).await;
+    audit_record(&st.audit, &p, &tenant_id, "TENANT_CREATE", "tenants", &tenant_id, json!({ "name": name })).await;
     Ok((StatusCode::CREATED, Json(json!({ "tenant_id": tenant_id, "name": name }))))
 }
 
@@ -287,7 +287,7 @@ async fn switch(
     if let Some(h) = rows.first().and_then(|r| get_str(r, "token_hash")) {
         st.db.cache_del(&format!("sess:{h}")).await;
     }
-    let _ = log_audit_event(&st.audit, &body.tenant_id, &p.user_id.to_string(), "SWITCH_TENANT", "tenants", &body.tenant_id, None).await;
+    audit_record(&st.audit, &p, &body.tenant_id, "SWITCH_TENANT", "tenants", &body.tenant_id, json!({})).await;
     Ok(Json(json!({ "message": "Workspace switched", "type": "success", "tenant_id": body.tenant_id })))
 }
 
@@ -313,7 +313,7 @@ async fn rename(
     st.db
         .query("UPDATE tenants SET name = ? WHERE tenant_id = ?", &[DbValue::from(name.as_str()), DbValue::from(tid.as_str())])
         .await?;
-    let _ = log_audit_event(&st.audit, &tid, &p.user_id.to_string(), "TENANT_RENAME", "tenants", &tid, Some(json!({ "name": name }))).await;
+    audit_record(&st.audit, &p, &tid, "TENANT_RENAME", "tenants", &tid, json!({ "name": name })).await;
     Ok(Json(json!({ "tenant_id": tid, "name": name })))
 }
 
@@ -424,14 +424,14 @@ async fn update_tenant(
         params.push(DbValue::from(tenant_id.as_str()));
         let sql = format!("UPDATE tenants SET {} WHERE tenant_id = ?", sets.join(", "));
         st.db.query(&sql, &params).await?;
-        let _ = log_audit_event(
+        audit_record(
             &st.audit,
+            &p,
             &tenant_id,
-            &p.user_id.to_string(),
             "TENANT_UPDATE",
             "tenants",
             &tenant_id,
-            Some(Value::Object(changed)),
+            Value::Object(changed),
         )
         .await;
     }
@@ -464,14 +464,14 @@ async fn set_tenant_status(
         )
         .await?;
     st.db.cache_del(&format!("tenant_status:{tenant_id}")).await;
-    let _ = log_audit_event(
+    audit_record(
         &st.audit,
+        p,
         tenant_id,
-        &p.user_id.to_string(),
         audit_action,
         "tenants",
         tenant_id,
-        Some(json!({ "status": new_status })),
+        json!({ "status": new_status }),
     )
     .await;
     Ok(Json(json!({

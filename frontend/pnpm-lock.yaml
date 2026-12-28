@@ -28,8 +28,8 @@ importers:
         specifier: ^5.60.0
         version: 5.60.0
       svelte-multistyle-ui:
-        specifier: 0.2.3
-        version: 0.2.3(chart.js@4.6.1)(mermaid@12.4.1)(svelte@5.60.0)
+        specifier: 0.2.4
+        version: 0.2.4(chart.js@4.6.1)(mermaid@12.4.1)(svelte@5.60.0)
     devDependencies:
       '@playwright/test':
         specifier: ^1.65.1
@@ -1272,8 +1272,8 @@ packages:
       svelte: ^4.0.0 || ^5.0.0-next.0
       typescript: ^5.0.0 || ^6.0.0
 
-  svelte-multistyle-ui@0.2.3:
-    resolution: {integrity: sha512-UgOJPTSS9iknfjDHRit2eXk4LybCW9NBsgcUSkTZsHP7qcj5EQajdoLIjWqpitr/CqzG2A7rhseOcZPbQpMRzg==}
+  svelte-multistyle-ui@0.2.4:
+    resolution: {integrity: sha512-k/RQmgGc1Jx53px7nsQkq7cvQN+wKuQsP5q8GZUsZuoAa+Dbq+7EY7wqyPww1lSh9DT4K9xYF8iAAzApD5K/vw==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -2619,7 +2619,7 @@ snapshots:
     transitivePeerDependencies:
       - picomatch
 
-  svelte-multistyle-ui@0.2.3(chart.js@4.6.1)(mermaid@12.4.1)(svelte@5.60.0):
+  svelte-multistyle-ui@0.2.4(chart.js@4.6.1)(mermaid@12.4.1)(svelte@5.60.0):
     dependencies:
       '@thisux/sveltednd': 0.4.1(svelte@5.60.0)
       dayjs: 1.11.23

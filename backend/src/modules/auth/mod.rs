@@ -109,7 +109,7 @@ pub fn auth_router(state: AuthState) -> Router {
 // ponytail: direct send; the outbox table makes this durable (P4).
 async fn audit(st: &AuthState, tenant: Option<&str>, user_id: i64, action: &str, details: Value) {
     if let Some(t) = tenant {
-        let _ = log_audit_event(
+        if let Err(e) = log_audit_event(
             &st.audit,
             t,
             &user_id.to_string(),
@@ -118,7 +118,10 @@ async fn audit(st: &AuthState, tenant: Option<&str>, user_id: i64, action: &str,
             &user_id.to_string(),
             Some(details),
         )
-        .await;
+        .await
+        {
+            tracing::error!(tenant = t, user_id, action, "Audit log write failed: {e}");
+        }
     }
 }
 
@@ -523,7 +526,7 @@ async fn check_second_factor(st: &AuthState, user: &RowMap, code: &str) -> ApiRe
     let user_id = get_i64(user, "user_id").unwrap_or_default();
     let email = get_str(user, "email").unwrap_or_default();
     if let Some(sealed) = get_str(user, "totp_secret") {
-        let secret = st.secrets.open(&sealed)?;
+        let secret = st.secrets.open(&sealed, "users.totp_secret")?;
         if mfa::check(&secret, &email, code) {
             return Ok(true);
         }
@@ -851,7 +854,7 @@ async fn mfa_setup(State(st): State<AuthState>, p: Option<Extension<Principal>>)
     st.db
         .query(
             "UPDATE users SET totp_secret = ? WHERE user_id = ?",
-            &[DbValue::from(st.secrets.seal(&secret)?), DbValue::from(p.user_id)],
+            &[DbValue::from(st.secrets.seal(&secret, "users.totp_secret")?), DbValue::from(p.user_id)],
         )
         .await?;
     Ok(Json(json!({ "secret": secret, "otpauth_url": url })))
@@ -912,7 +915,7 @@ async fn mfa_enable(
         .collect::<String>();
     let user = user_by_id(&st.db, p.user_id).await?;
     let sealed = get_str(&user, "totp_secret").ok_or_else(|| bad_request("Call /mfa/setup first."))?;
-    if !mfa::check(&st.secrets.open(&sealed)?, &p.email, &body.code) {
+    if !mfa::check(&st.secrets.open(&sealed, "users.totp_secret")?, &p.email, &body.code) {
         return Err(bad_request("Invalid authentication code."));
     }
     st.db
@@ -1072,7 +1075,7 @@ async fn accept_invite(
         role_ids.extend(role_id_by_name(&st.db, &tenant, "Member").await?);
     }
     add_membership(&st.db, user_id, &tenant, &role_ids).await?;
-    let _ = log_audit_event(
+    if let Err(e) = log_audit_event(
         &st.audit,
         &tenant,
         &user_id.to_string(),
@@ -1081,7 +1084,10 @@ async fn accept_invite(
         &email,
         Some(json!({ "role_ids": role_ids })),
     )
-    .await;
+    .await
+    {
+        tracing::error!(tenant, user_id, "Audit log write failed for ACCEPT_INVITE: {e}");
+    }
 
     if is_new {
         let s = open_session(&st, user_id, Some(&tenant), &headers, "invite").await?;

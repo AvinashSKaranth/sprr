@@ -359,7 +359,9 @@ impl JobRunner {
         .await?;
         if let Some(details) = event {
             let action = if status == "completed" { "JOB_COMPLETED" } else { "JOB_DEAD" };
-            let _ = log_audit_event(&self.audit, &tenant_id, "system-worker", action, "jobs", &job_id.to_string(), Some(details)).await;
+            if let Err(e) = log_audit_event(&self.audit, &tenant_id, "system-worker", action, "jobs", &job_id.to_string(), Some(details)).await {
+                tracing::error!(tenant_id, action, job_id, "Audit log write failed: {e}");
+            }
         }
         Ok(())
     }

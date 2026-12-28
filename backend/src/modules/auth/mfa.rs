@@ -22,11 +22,11 @@ impl SecretBox {
         key.copy_from_slice(&Sha256::digest(secret.as_bytes()));
         Self { key }
     }
-    pub fn seal(&self, plain: &str) -> Result<String, String> {
-        encrypt(plain, &self.key, 1).map_err(|e| e.message().to_string())
+    pub fn seal(&self, plain: &str, context: &str) -> Result<String, String> {
+        encrypt(plain, &self.key, 1, context).map_err(|e| e.message().to_string())
     }
-    pub fn open(&self, sealed: &str) -> Result<String, String> {
-        decrypt(sealed, &HashMap::from([(1, self.key)])).map_err(|e| e.message().to_string())
+    pub fn open(&self, sealed: &str, context: &str) -> Result<String, String> {
+        decrypt(sealed, &HashMap::from([(1, self.key)]), context).map_err(|e| e.message().to_string())
     }
 }
 
@@ -94,7 +94,9 @@ mod tests {
         assert!(check(&s, "a@b.co", &current(&s, "a@b.co")));
         assert!(!check(&s, "a@b.co", "000000x"));
         let b = SecretBox::from_secret("k");
-        assert_eq!(b.open(&b.seal(&s).unwrap()).unwrap(), s);
+        let sealed = b.seal(&s, "users.totp_secret").unwrap();
+        assert_eq!(b.open(&sealed, "users.totp_secret").unwrap(), s);
+        assert!(b.open(&sealed, "auth_providers.client_secret_enc").is_err());
     }
 
     #[test]
