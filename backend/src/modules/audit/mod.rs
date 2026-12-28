@@ -45,13 +45,17 @@ pub async fn log_audit_event(
     resource_id: &str,
     details: Option<Value>,
 ) -> Result<(), dbmr::AppError> {
-    let details_str = details.map(|d| d.to_string()).unwrap_or_default();
+    let details_str = details.as_ref().map(|d| d.to_string()).unwrap_or_default();
+    let details_db = match details {
+        Some(d) => DbValue::Json(d),
+        None => DbValue::Null,
+    };
     let tx = Transaction::begin(audit_model.adapter().as_ref()).await?;
     {
         let txdb = tx.adapter();
         // Per-tenant Postgres transaction advisory lock keeps the hash chain linear across replicas.
         txdb.query(
-            "SELECT pg_advisory_xact_lock(hashtext('audit:' || $1))",
+            "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('audit:' || $1))",
             &[DbValue::Text(tenant_id.to_string())],
         )
         .await?;
@@ -95,7 +99,7 @@ pub async fn log_audit_event(
                 DbValue::Text(action.to_string()),
                 DbValue::Text(resource.to_string()),
                 DbValue::Text(resource_id.to_string()),
-                DbValue::Text(details_str),
+                details_db,
                 DbValue::Text(prev_hash),
                 DbValue::Text(entry_hash),
             ],
