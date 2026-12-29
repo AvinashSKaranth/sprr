@@ -22,8 +22,8 @@ use crate::util::{
     ApiResult,
 };
 
-const PURPOSE_REG: &str = "webauthn_reg";
-const PURPOSE_AUTH: &str = "webauthn_auth";
+pub const PURPOSE_REG: &str = "webauthn_reg";
+pub const PURPOSE_AUTH: &str = "webauthn_auth";
 
 #[derive(Serialize, Deserialize)]
 struct StoredPasskey {
@@ -116,6 +116,9 @@ pub async fn register_start(
     p: Option<Extension<Principal>>,
 ) -> ApiResult<impl IntoResponse> {
     let p = session_principal(p)?;
+    if !p.email_verified {
+        return Err(crate::util::forbidden("Verify your email address before registering a passkey."));
+    }
     let (rp_id, _) = rp_info(&st.providers.public_base_url)?;
     let rows = st
         .db
@@ -495,12 +498,16 @@ pub async fn mfa_finish(
     stored.sign_count = new_count;
     let updated_json = serde_json::to_string(&stored)
         .map_err(|e| format!("Failed to serialize passkey state: {e}"))?;
-    st.db
+    let updated = st
+        .db
         .query(
-            &format!("UPDATE passkeys SET passkey_json = ?, last_used_at = {} WHERE passkey_id = ?", st.db.ts()),
+            &format!("UPDATE passkeys SET passkey_json = ?, last_used_at = {} WHERE passkey_id = ? RETURNING passkey_id", st.db.ts()),
             &[DbValue::from(updated_json), DbValue::from(ts(now())), DbValue::from(pk_id)],
         )
         .await?;
+    if updated.is_empty() {
+        return Err(unauthorized("Passkey is no longer registered."));
+    }
 
     let data = tokens::data(&mfa_row);
     let started = open_session(

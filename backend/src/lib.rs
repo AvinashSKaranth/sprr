@@ -93,15 +93,34 @@ pub async fn build_app(
             .with_ttl(config.cache_ttl_secs);
         db = db.with_cache(cache);
     }
-    if !config.superadmin_emails.is_empty() {
-        let mut params: Vec<DbValue> = vec![DbValue::Bool(true)];
-        params.extend(config.superadmin_emails.iter().map(|e| DbValue::from(e.as_str())));
+    if config.superadmin_emails.is_empty() {
+        if !config.is_development {
+            db.query(
+                "UPDATE users SET is_superadmin = FALSE WHERE is_superadmin = TRUE",
+                &[],
+            )
+            .await?;
+        }
+    } else {
+        let ph = modules::rbac::placeholders(config.superadmin_emails.len());
+        // Demote removed emails in production; skip in dev so parallel test setups
+        // sharing one DB with disjoint SUPERADMIN_EMAILS don't demote each other.
+        if !config.is_development {
+            let mut demote_params: Vec<DbValue> = Vec::with_capacity(config.superadmin_emails.len());
+            demote_params.extend(config.superadmin_emails.iter().map(|e| DbValue::from(e.as_str())));
+            db.query(
+                &format!("UPDATE users SET is_superadmin = FALSE WHERE is_superadmin = TRUE AND email NOT IN ({ph})"),
+                &demote_params,
+            )
+            .await?;
+        }
+        let mut promote_params: Vec<DbValue> = vec![DbValue::Bool(true)];
+        promote_params.extend(config.superadmin_emails.iter().map(|e| DbValue::from(e.as_str())));
         db.query(
             &format!(
-                "UPDATE users SET is_superadmin = ? WHERE email IN ({})",
-                modules::rbac::placeholders(config.superadmin_emails.len())
+                "UPDATE users SET is_superadmin = ? WHERE email IN ({ph}) AND email_verified_at IS NOT NULL"
             ),
-            &params,
+            &promote_params,
         )
         .await?;
     }
@@ -139,6 +158,7 @@ pub async fn build_app(
         audit: audit.clone(),
         providers: opts.providers.clone(),
         is_development: config.is_development,
+        superadmins: Arc::new(config.superadmin_emails.clone()),
     };
 
     let (shutdown, shutdown_rx) = watch::channel(false);

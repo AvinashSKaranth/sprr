@@ -31,6 +31,7 @@ pub struct RbacState {
     pub audit: Model,
     pub providers: AuthProvidersConfig,
     pub is_development: bool,
+    pub superadmins: std::sync::Arc<Vec<String>>,
 }
 
 pub fn rbac_router(state: RbacState) -> Router {
@@ -619,12 +620,20 @@ async fn set_member_roles(
     let role_ids = check_role_ids(&st.db, &tenant, &body.role_ids).await?;
     ensure_roles_grantable(&st.db, &p, &role_ids).await?;
     let (tx, txdb) = st.db.begin().await?;
+    // Serialize last-admin checks per workspace across concurrent requests.
+    txdb.query(
+        "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('rbac-admin:' || ?))",
+        &[DbValue::from(tenant.as_str())],
+    )
+    .await?;
     txdb.query("DELETE FROM membership_roles WHERE membership_id = ?", &[DbValue::from(mid)])
         .await?;
     add_membership(&txdb, user_id, &tenant, &role_ids).await?;
     ensure_admin_remains(&txdb, &tenant).await?;
     drop(txdb);
     tx.commit().await?;
+    st.db.cache_del(&format!("perm:{user_id}:{tenant}")).await;
+    st.db.cache_incr(&format!("perm_ver:{tenant}")).await;
     record(&st.audit, &p, &tenant, "MEMBER_ROLES", "users", &user_id.to_string(), json!({ "role_ids": role_ids })).await;
     Ok(Json(json!({ "message": "Roles updated", "type": "success", "role_ids": role_ids })))
 }
@@ -639,12 +648,33 @@ async fn remove_member(
     let tenant = p.tenant()?.to_string();
     let mid = membership_id(&st.db, &tenant, user_id).await?;
     let (tx, txdb) = st.db.begin().await?;
+    txdb.query(
+        "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('rbac-admin:' || ?))",
+        &[DbValue::from(tenant.as_str())],
+    )
+    .await?;
     txdb.query("DELETE FROM memberships WHERE membership_id = ?", &[DbValue::from(mid)])
+        .await?;
+    // Revoke API keys belonging to the removed member so re-adding them never revives old keys.
+    let revoked_keys = txdb
+        .query(
+            &format!(
+                "UPDATE api_keys SET revoked_at = {} WHERE tenant_id = ? AND created_by = ? AND revoked_at IS NULL RETURNING key_hash",
+                st.db.ts()
+            ),
+            &[DbValue::from(ts(now())), DbValue::from(tenant.as_str()), DbValue::from(user_id.to_string())],
+        )
         .await?;
     ensure_admin_remains(&txdb, &tenant).await?;
     drop(txdb);
     tx.commit().await?;
+    for r in &revoked_keys {
+        if let Some(h) = get_str(r, "key_hash") {
+            st.db.cache_del(&format!("apikey:{h}")).await;
+        }
+    }
     st.db.cache_del(&format!("perm:{user_id}:{tenant}")).await;
+    st.db.cache_incr(&format!("perm_ver:{tenant}")).await;
     record(&st.audit, &p, &tenant, "MEMBER_REMOVE", "users", &user_id.to_string(), json!({})).await;
     Ok(Json(json!({ "message": "Member removed", "type": "success" })))
 }
@@ -654,7 +684,6 @@ struct CreateMemberPayload {
     email: String,
     #[serde(default)]
     role_ids: Vec<i64>,
-    password: Option<String>,
 }
 
 /// Tenant admin creates a brand-new account directly. Existing accounts must be invited
@@ -673,6 +702,9 @@ async fn create_member(
     }
     let role_ids = default_roles(&st.db, &tenant, &body.role_ids).await?;
     ensure_roles_grantable(&st.db, &p, &role_ids).await?;
+    if st.superadmins.iter().any(|s| s == &email) {
+        return Err(forbidden("This email address is reserved for platform administration."));
+    }
     let exists = st
         .db
         .query("SELECT user_id FROM users WHERE email = ?", &[DbValue::from(email.as_str())])
@@ -680,13 +712,9 @@ async fn create_member(
     if !exists.is_empty() {
         return Err(conflict("This email already has an account; send an invite instead."));
     }
-    let password = match body.password.as_deref() {
-        Some(pw) => {
-            crate::util::check_password_policy(pw)?;
-            pw.to_string()
-        }
-        None => random_token(24),
-    };
+    // Never accept a caller-chosen password for an unowned email: generate an unguessable
+    // password and require the recipient to set their own via the emailed link.
+    let password = random_token(32);
     let hash = hash_password(&password)?;
     let (tx, txdb) = st.db.begin().await?;
     let user_id = txdb
@@ -702,16 +730,11 @@ async fn create_member(
     drop(txdb);
     tx.commit().await?;
 
-    let mut reset_token = None;
-    if body.password.is_none() {
-        let raw = random_token(32);
-        tokens::issue(&st.db, tokens::PASSWORD_RESET, Some(user_id), Some(&email), None, Duration::days(3), &raw).await?;
-        let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
-        outbox::queue(&st.db, Some(&tenant), &email, "account_created", &[("link", &link)]).await?;
-        if st.is_development {
-            reset_token = Some(raw);
-        }
-    }
+    let raw = random_token(32);
+    tokens::issue(&st.db, tokens::PASSWORD_RESET, Some(user_id), Some(&email), None, Duration::days(3), &raw).await?;
+    let link = format!("{}/reset-password?token={raw}", st.providers.public_base_url);
+    outbox::queue(&st.db, Some(&tenant), &email, "account_created", &[("link", &link)]).await?;
+    let reset_token = st.is_development.then_some(raw);
     record(&st.audit, &p, &tenant, "MEMBER_CREATE", "users", &user_id.to_string(), json!({ "email": email, "role_ids": role_ids })).await;
     Ok((
         StatusCode::CREATED,

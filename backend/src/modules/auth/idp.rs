@@ -238,7 +238,7 @@ pub async fn admin_upsert_provider(
     let saml_entity_id = opt(body.saml_entity_id, "");
     let (tx, db) = st.db.begin().await?;
     let existing = db
-        .query("SELECT client_secret_enc, saml_cert_pem FROM auth_providers WHERE provider_id = ?", &[DbValue::from(pid.as_str())])
+        .query("SELECT client_id, auth_url, token_url, userinfo_url, client_secret_enc, saml_cert_pem FROM auth_providers WHERE provider_id = ?", &[DbValue::from(pid.as_str())])
         .await?;
     let saml_cert_pem = opt(body.saml_cert_pem, "").or_else(|| {
         existing.first().and_then(|r| get_str(r, "saml_cert_pem"))
@@ -260,7 +260,20 @@ pub async fn admin_upsert_provider(
     }
     let secret_enc = match body.client_secret.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => Some(st.secrets.seal(raw, "auth_providers.client_secret_enc")?),
-        None => existing.first().and_then(|r| get_str(r, "client_secret_enc")),
+        None => match existing.first() {
+            Some(row) => {
+                // Never carry a stored secret over to a changed client_id or endpoint URL.
+                let endpoint_changed = get_str(row, "client_id") != client_id
+                    || get_str(row, "auth_url") != auth_url
+                    || get_str(row, "token_url") != token_url
+                    || get_str(row, "userinfo_url") != userinfo_url;
+                if endpoint_changed && kind != "saml" && get_str(row, "client_secret_enc").is_some_and(|s| !s.is_empty()) {
+                    return Err(bad_request("Re-enter client_secret when changing client_id or provider URLs."));
+                }
+                get_str(row, "client_secret_enc")
+            }
+            None => None,
+        },
     };
 
     let now_ts = ts(now());

@@ -81,8 +81,21 @@ async fn create(
     if p.api_key_id.is_some() {
         return Err(forbidden("API keys cannot mint API keys."));
     }
+    if !p.email_verified {
+        return Err(forbidden("Verify your email address before creating API keys."));
+    }
     p.require("api_keys", Action::Write, Level::Own)?;
     let tenant = p.tenant()?.to_string();
+    let t_status = st
+        .db
+        .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
+        .await?
+        .first()
+        .and_then(|r| get_str(r, "status"))
+        .unwrap_or_else(|| "active".into());
+    if t_status == "locked" || t_status == "archived" {
+        return Err(forbidden(format!("Workspace is {t_status}.")));
+    }
     let name = body.name.trim();
     if name.is_empty() || name.len() > 100 {
         return Err(bad_request("Key name is required (max 100 characters)."));
@@ -158,6 +171,16 @@ async fn revoke(
     let p = principal(p)?;
     let level = p.require("api_keys", Action::Delete, Level::Own)?;
     let tenant = p.tenant()?.to_string();
+    let t_status = st
+        .db
+        .query("SELECT status FROM tenants WHERE tenant_id = ?", &[DbValue::from(tenant.as_str())])
+        .await?
+        .first()
+        .and_then(|r| get_str(r, "status"))
+        .unwrap_or_else(|| "active".into());
+    if t_status == "locked" || t_status == "archived" {
+        return Err(forbidden(format!("Workspace is {t_status}.")));
+    }
     let mut sql = format!(
         "UPDATE api_keys SET revoked_at = {} WHERE api_key_id = ? AND tenant_id = ? AND revoked_at IS NULL",
         st.db.ts()

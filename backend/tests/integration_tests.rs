@@ -208,14 +208,43 @@ impl T {
         created.body["role_id"].as_i64().unwrap()
     }
 
-    /// Adds a brand-new member with `role` to admin's workspace; returns their token.
+    /// Marks a user verified in the test DB (and promotes if in `superadmin_emails`).
+    async fn promote_verified_superadmin(&self, email: &str) {
+        self.app
+            .db
+            .query(
+                "UPDATE users SET email_verified_at = NOW(), is_superadmin = TRUE WHERE email = ?",
+                &[dbmr::DbValue::from(email)],
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn verify_email(&self, email: &str) {
+        self.app
+            .db
+            .query(
+                "UPDATE users SET email_verified_at = NOW() WHERE email = ?",
+                &[dbmr::DbValue::from(email)],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Adds a brand-new member with `role` to admin's workspace; sets password via the
+    /// issued reset token (create_member never accepts a caller-chosen password).
     async fn add_member(&self, admin: &str, prefix: &str, role: &str) -> (String, String) {
         let email = uniq(prefix);
         let rid = self.role_id(admin, role).await;
         let r = self
-            .post("/api/rbac/members", Some(admin), json!({ "email": email, "role_ids": [rid], "password": "password123" }))
+            .post("/api/rbac/members", Some(admin), json!({ "email": email, "role_ids": [rid] }))
             .await;
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+        let reset = r.body["reset_token"].as_str().expect("dev reset_token");
+        let set_pw = self
+            .post("/api/auth/password/reset", None, json!({ "token": reset, "new_password": "password123" }))
+            .await;
+        assert_eq!(set_pw.status, StatusCode::OK, "{:?}", set_pw.body);
         let l = self.login(&email, "password123").await;
         assert_eq!(l.status, StatusCode::OK, "{:?}", l.body);
         (l.body["token"].as_str().unwrap().to_string(), email)
@@ -267,7 +296,11 @@ async fn health_headers_openapi() {
     // Production metrics & detailed health require super-admin or METRICS_TOKEN.
     assert_eq!(t.call(Method::GET, "/api/health", None, None).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(t.call(Method::GET, "/api/health/metrics", None, None).await.status, StatusCode::UNAUTHORIZED);
-    let sa = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await.body["token"].as_str().unwrap().to_string();
+    let sa_reg = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await;
+    let sa = sa_reg.body["token"].as_str().unwrap().to_string();
+    // Unverified registration must NOT grant superadmin.
+    assert_eq!(t.call(Method::GET, "/api/health", Some(&sa), None).await.status, StatusCode::FORBIDDEN);
+    t.promote_verified_superadmin(&sa_email).await;
     let h = t.call(Method::GET, "/api/health", Some(&sa), None).await;
     assert_eq!(h.status, StatusCode::OK);
     assert_eq!(h.body["database"]["status"], "up");
@@ -445,10 +478,11 @@ async fn custom_roles_and_global_grants() {
     );
     assert_eq!(t.call(Method::DELETE, &format!("/api/rbac/roles/{admin_rid}"), Some(&admin), None).await.status, StatusCode::BAD_REQUEST);
 
-    // Super-admin (registered with a SUPERADMIN_EMAILS address) can grant global, and a
-    // global role reads across workspaces.
+    // Unverified self-registration must NOT grant superadmin; once verified & synced, it does.
     let r = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await;
     let sa = r.body["token"].as_str().unwrap().to_string();
+    assert_eq!(t.get("/api/auth/me", &sa).await.body["user"]["is_superadmin"], false);
+    t.promote_verified_superadmin(&sa_email).await;
     assert_eq!(t.get("/api/auth/me", &sa).await.body["user"]["is_superadmin"], true);
     t.post("/api/jobs", Some(&admin), json!({ "job_type": "echo", "payload": { "tag": "in-tenant-a" } })).await;
     let sa_jobs = t.get("/api/jobs", &sa).await;
@@ -591,13 +625,16 @@ async fn password_reset_revokes_sessions() {
 #[tokio::test]
 async fn email_verification() {
     let t = setup(Opts::default()).await;
-    let (tok, _, _) = t.register("verify").await;
+    let (tok, _, email) = t.register("verify").await;
     assert_eq!(t.get("/api/auth/me", &tok).await.body["user"]["email_verified"], false);
     let r = t.post("/api/auth/verify-email/request", Some(&tok), json!({})).await;
     let vt = r.body["dev_token"].as_str().unwrap();
     let c = t.post("/api/auth/verify-email/confirm", None, json!({ "token": vt })).await;
     assert_eq!(c.status, StatusCode::OK);
-    assert_eq!(t.get("/api/auth/me", &tok).await.body["user"]["email_verified"], true);
+    // Pre-verification session is revoked on verification (prevents pre-hijack).
+    assert_eq!(t.get("/api/auth/me", &tok).await.status, StatusCode::UNAUTHORIZED);
+    let fresh = t.login(&email, "password123").await.body["token"].as_str().unwrap().to_string();
+    assert_eq!(t.get("/api/auth/me", &fresh).await.body["user"]["email_verified"], true);
 }
 
 fn totp_now(secret: &str, email: &str) -> String {
@@ -613,6 +650,7 @@ fn totp_now(secret: &str, email: &str) -> String {
 async fn totp_mfa_flow() {
     let t = setup(Opts::default()).await;
     let (tok, _, email) = t.register("mfa").await;
+    t.verify_email(&email).await;
     let s = t.post("/api/auth/mfa/setup", Some(&tok), json!({})).await;
     let secret = s.body["secret"].as_str().unwrap().to_string();
     assert!(s.body["otpauth_url"].as_str().unwrap().starts_with("otpauth://totp/"));
@@ -645,7 +683,8 @@ async fn totp_mfa_flow() {
 #[tokio::test]
 async fn api_keys_are_role_bound_and_revocable() {
     let t = setup(Opts::default()).await;
-    let (admin, tenant_id, _) = t.register("keys").await;
+    let (admin, tenant_id, admin_email) = t.register("keys").await;
+    t.verify_email(&admin_email).await;
     let viewer = t.role_id(&admin, "Viewer").await;
     let k = t.post("/api/api-keys", Some(&admin), json!({ "name": "ci", "role_id": viewer })).await;
     assert_eq!(k.status, StatusCode::CREATED, "{:?}", k.body);
@@ -707,6 +746,7 @@ async fn workspace_billing_lock_and_archive() {
     let t = setup(Opts { superadmins: vec![sa_email.clone()], ..Default::default() }).await;
     let (tok, first, _) = t.register("wsbill").await;
     let sa = t.post("/api/auth/register", None, json!({ "email": sa_email, "password": "password123" })).await.body["token"].as_str().unwrap().to_string();
+    t.promote_verified_superadmin(&sa_email).await;
     let (member, _) = t.add_member(&tok, "wsbill-member", "Member").await;
     let c = t.post("/api/tenants", Some(&tok), json!({ "name": "Second WS" })).await;
     assert_eq!(c.status, StatusCode::CREATED);
@@ -1086,6 +1126,7 @@ async fn superadmin_registers_external_providers() {
         .await;
     assert_eq!(r.status, StatusCode::CREATED);
     let root_tok = r.body["token"].as_str().unwrap().to_string();
+    t.promote_verified_superadmin(&root_email).await;
 
     // Superadmin registers Okta OIDC.
     let okta = t

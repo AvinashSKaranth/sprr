@@ -74,7 +74,10 @@ async fn require_tenant_admin(db: &Db, p: &Principal, tenant_id: &str) -> ApiRes
     let Some((_, perms)) = load_membership(db, p.user_id, tenant_id).await? else {
         return Err(forbidden("You are not a member of that workspace."));
     };
-    if perms.get("tenants").is_some_and(|perm| perm.allows(Action::Update)) {
+    if perms
+        .get("tenants")
+        .is_some_and(|perm| perm.allows(Action::Update) && (perm.tenant || perm.global))
+    {
         return Ok(status);
     }
     Err(forbidden("Only workspace admins can manage workspace settings."))

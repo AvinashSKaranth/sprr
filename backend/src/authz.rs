@@ -459,6 +459,21 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
         roles: vec![],
         perms: BTreeMap::new(),
     };
+    // Always read is_superadmin and email_verified_at live from DB so promotions,
+    // demotions, and verification take effect immediately even while Redis cache is warm.
+    let live = db
+        .query(
+            "SELECT is_superadmin, email_verified_at FROM users WHERE user_id = ?",
+            &[DbValue::from(base.user_id)],
+        )
+        .await?;
+    if let Some(r) = live.first() {
+        p.is_superadmin = get_bool(r, "is_superadmin");
+        p.email_verified = get_str(r, "email_verified_at").is_some();
+    } else {
+        p.is_superadmin = false;
+        p.email_verified = false;
+    }
     if let Some(t) = base.tenant_id {
         if let Some((roles, perms)) = load_membership(db, base.user_id, &t).await? {
             p.tenant_id = Some(t);
@@ -473,6 +488,14 @@ pub async fn resolve_session(db: &Db, token: &str) -> ApiResult<Option<Principal
 struct CachedApiKey {
     principal: Principal,
     expires_at_unix: Option<i64>,
+    perm_ver: u64,
+}
+
+async fn current_perm_ver(db: &Db, tenant_id: &str) -> u64 {
+    match &db.cache {
+        Some(c) => c.get_json::<u64>(&format!("perm_ver:{tenant_id}")).await.unwrap_or(0),
+        None => 0,
+    }
 }
 
 /// Keys look like `sprr_<8 char prefix>_<secret>`; only the SHA-256 of the whole key is stored.
@@ -488,13 +511,20 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
             db.cache_del(&cache_key).await;
             return Err(unauthorized("API key expired."));
         }
-        return Ok(Some(cached.principal));
+        let ver_ok = match cached.principal.tenant_id.as_deref() {
+            Some(tid) => current_perm_ver(db, tid).await == cached.perm_ver,
+            None => false,
+        };
+        if ver_ok {
+            return Ok(Some(cached.principal));
+        }
+        db.cache_del(&cache_key).await;
     }
 
     let rows = db
         .query(
             "SELECT k.api_key_id, k.tenant_id, k.role_id, k.expires_at, k.last_used_at, \
-             u.user_id, u.email, u.email_verified_at \
+             u.user_id, u.email, u.is_superadmin, u.email_verified_at \
              FROM api_keys k \
              JOIN users u ON CAST(u.user_id AS TEXT) = k.created_by \
              JOIN memberships m ON m.user_id = u.user_id AND m.tenant_id = k.tenant_id \
@@ -518,6 +548,22 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
     let (roles, mut perms) = load_role(db, get_i64(r, "role_id").unwrap_or_default()).await?;
     // Keys are tenant-bound: never cross-tenant.
     perms.values_mut().for_each(|p| p.global = false);
+    let creator_id = get_i64(r, "user_id").unwrap_or_default();
+    let tenant_id = get_str(r, "tenant_id");
+    // Ensure a demoted creator's old key cannot exceed their current permissions.
+    if !get_bool(r, "is_superadmin") {
+        let Some(tid) = tenant_id.as_deref() else {
+            return Err(unauthorized("Invalid API key."));
+        };
+        let Some((_, creator_perms)) = load_membership(db, creator_id, tid).await? else {
+            return Err(unauthorized("API key owner is no longer a workspace member."));
+        };
+        for (module, want) in &perms {
+            if !want.within(&creator_perms.get(module).copied().unwrap_or_default()) {
+                return Err(unauthorized("API key exceeds its owner's current permissions."));
+            }
+        }
+    }
     let p = Principal {
         user_id: get_i64(r, "user_id").unwrap_or_default(),
         email: get_str(r, "email").unwrap_or_default(),
@@ -532,6 +578,10 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
         perms,
     };
     if let Some(cache) = &db.cache {
+        let perm_ver = match p.tenant_id.as_deref() {
+            Some(tid) => current_perm_ver(db, tid).await,
+            None => 0,
+        };
         let ttl = exp
             .map(|e| (e.timestamp() - n.timestamp()).clamp(1, cache.ttl_secs() as i64) as u64)
             .unwrap_or_else(|| cache.ttl_secs());
@@ -541,6 +591,7 @@ async fn resolve_api_key(db: &Db, key: &str) -> ApiResult<Option<Principal>> {
                 &CachedApiKey {
                     principal: p.clone(),
                     expires_at_unix: exp.map(|e| e.timestamp()),
+                    perm_ver,
                 },
                 ttl,
             )
