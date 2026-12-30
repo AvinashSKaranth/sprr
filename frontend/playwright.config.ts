@@ -14,9 +14,19 @@ export default defineConfig({
   // One backend with one database: specs must not overlap.
   workers: 1,
   retries: process.env.CI ? 1 : 0,
+  // Fail fast on broken selectors/flows instead of stalling minutes per action.
+  timeout: 30_000,
+  expect: { timeout: 5_000 },
   // Videos + traces land in test-results/ and are embedded in playwright-report/index.html.
   reporter: [['list'], ['html', { open: 'never' }]],
-  use: { baseURL, trace: 'retain-on-failure', video: 'on', screenshot: 'only-on-failure' },
+  use: {
+    baseURL,
+    actionTimeout: 10_000,
+    navigationTimeout: 15_000,
+    trace: 'retain-on-failure',
+    video: 'on',
+    screenshot: 'only-on-failure',
+  },
   webServer: [
     {
       command: 'cargo run --manifest-path ../backend/Cargo.toml',

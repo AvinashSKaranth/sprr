@@ -19,13 +19,19 @@ Before invoking an LLM reviewer, run the deterministic pre-filter script to catc
 node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs
 # Or against a base branch:
 node .agents/skills/adversarial-review/scripts/prefilter-diff.mjs --base origin/main
+# Cross-file pair checks (.env vs compose, i18n locale parity):
+node .agents/skills/adversarial-review/scripts/check-pairs.mjs
 ```
 
-The pre-filter deterministically checks added/modified hunks (and accepts `--base <ref> [--head <ref>]`) for:
-- **Backend:** raw SQL string interpolation in `format!()`, direct `.adapter().query()` with `?`, `ctx.user["user_id"].as_str()`, double `Arc::new(db)`, `unwrap()`/`expect()` panics in `modules/` (excluding `#[cfg(test)]`), fail-open `unwrap_or(true)` defaults, `version` stripped in `before_save`, `boolean|nullable` rules, unchecked `CAST(? AS INTEGER)`, missing `after_delete` audit on `safe_delete` models, custom `.patch()` alongside generated update routes, swallowed `let _ =` DB/audit calls, blind `version + 1` fallbacks, missing `migrations/up` columns, secret fields in `json!()`, and missing `migrations/down/*.sql` / `ON CONFLICT` / FK constraints.
-- **Frontend & tests:** unverified `{@html}`, raw `fetch()` outside `$lib/api`, `id=in(...)` dbmr filters, client-side `.filter()` on `listAuditLogs()`, duplicate `onMount`+`$effect` `load()`, native `confirm()`/`alert()`, emojis in `.svelte`, raw internal IDs (`tenant_id`, `audit_log_id`, `job_id`), hardcoded hex colors without `--t-*` tokens, stubbed `assert!(true)` tests, `OQ_DEFINITIONS` test-name mismatches, stale `openapi.json`, and committed `.webm` Playwright videos.
+`verify-ticket.mjs` runs `prefilter-diff.mjs` automatically and fails on `CRITICAL` / `HIGH`. To silence a justified one-off false positive in code, add `// allow <rule>: <reason>` on the same or immediately preceding line (a non-empty reason is required).
+
+The pre-filter deterministically checks added/modified hunks (and accepts `--base <ref> [--head <ref>]`; skips `*_tests.rs` and `#[cfg(test)]` for production-only Rust rules) for:
+- **Backend:** raw SQL string interpolation in `format!()` (allows `ALL_CAPS` constants & safe clause vars), direct `.adapter().query()` with `?`, `ctx.user["user_id"].as_str()`, double `Arc::new(db)`, `unwrap()`/`expect()` panics in `modules/`, fail-open `unwrap_or(true)` defaults, `version` stripped in `before_save`, `boolean|nullable` rules, unchecked `CAST(? AS INTEGER)`, pool calls inside an open transaction (`pool-in-transaction`), ad-hoc `.replace(",", ".")` decimal parsing (`comma-decimal`), missing `after_delete` audit on `safe_delete` models, custom `.patch()` alongside generated update routes, swallowed `let _ =` DB/audit calls, blind `version + 1` fallbacks, missing `migrations/up` columns, secret fields in `json!()`, and missing `migrations/down/*.sql`, destructive `down` statements without `-- Loses:` (`down-deletes`), append-only triggers missing `TRUNCATE` protection (`append-only-truncate`), `ON CONFLICT`, or FK constraints.
+- **Frontend & tests:** unverified `{@html}`, raw `fetch()` outside `$lib/api`, `{#each}` keyed by text/message/self (`each-text-key`), `<input type="number" step="any">` (`typed-number`), `.replace(",", ".")` (`comma-decimal`), plain `Set`/`Map` in `$state()` (`plain-set-in-state`), silent `catch` (`silent-catch`), success message before `await` clearing fields (`saved-before-ready`), `id=in(...)` dbmr filters, client-side `.filter()` on `listAuditLogs()`, duplicate `onMount`+`$effect` `load()`, native `confirm()`/`alert()`, emojis in `.svelte`, raw internal IDs (`#{..._id}`, `tenant_id`, `audit_log_id`, `job_id`), hardcoded hex colors without `--t-*` tokens, stubbed `assert!(true)` tests, generic `is_client_error()` assertions (`test-any-refusal`), negative JSON-field assertions (`test-field-not-there`), `OQ_DEFINITIONS` test-name mismatches, stale `openapi.json`, and committed `.webm` Playwright videos.
 
 Pass its output (plus `git diff`) to the LLM reviewer below.
+
+**What stays with the reviewer:** do not burn review tokens re-checking rules above. Focus on **wrong meanings** — calculations mixing old and new values, limits checked before an operation but not during it, state transitions that leave an actor stuck, privilege escalation through confirmation/reset flows, and missing invariants across modules. When fixing a finding, search for the same mistake elsewhere in the repo and record the rule that would have caught it in `review-log.md`.
 
 ---
 
