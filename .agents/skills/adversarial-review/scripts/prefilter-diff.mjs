@@ -42,7 +42,18 @@ const diffText = git(`git diff -U3 ${diffTarget}`);
 
 const findings = [];
 const seenKeys = new Set();
+function isSuppressed(rule, file, line) {
+  if (!line || line <= 0) return false;
+  const text = readTargetFile(file);
+  if (!text) return false;
+  const lines = text.split(/\r?\n/);
+  const target = lines[line - 1] || '';
+  const prev = line >= 2 ? lines[line - 2] || '' : '';
+  const allowRe = new RegExp(`(?:\\/\\/|\\/\\*|<!--|--)\\s*allow\\s+${rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*\\S+`, 'i');
+  return allowRe.test(target) || allowRe.test(prev);
+}
 function addFinding(severity, rule, file, line, message) {
+  if (isSuppressed(rule, file, line)) return;
   const key = `${rule}|${file}|${line}`;
   if (seenKeys.has(key)) return;
   seenKeys.add(key);
@@ -137,8 +148,49 @@ function loadMigrationSchema() {
 
 const migrationSchema = loadMigrationSchema();
 
-// Safe local SQL-clause placeholder names for format!() checks.
-const SAFE_SQL_CLAUSE_VAR = /^(?:base|base_sql|cols|columns|select|select_sql|from|from_sql|where|where_sql|order|order_sql|group|group_sql|join|join_sql|filter|filter_sql|limit|offset|placeholders|table|pk|pk_col|clause|cond|conds)$/;
+// Safe local SQL-clause placeholder names for format!() checks (plus ALL_CAPS SQL constants).
+const SAFE_SQL_CLAUSE_VAR = /^(?:[A-Z][A-Z0-9_]*|base|base_sql|cols|columns|select|select_sql|from|from_sql|where|where_sql|order|order_sql|group|group_sql|join|join_sql|filter|filter_sql|limit|offset|placeholders|table|pk|pk_col|clause|cond|conds)$/;
+
+function isRustTestFile(relPath) {
+  return /(?:^|\/)(?:tests\.rs|[^/]+_tests\.rs)$/.test(relPath);
+}
+
+// Track functions using a pool query after `db.begin()` and before `.commit()`.
+function checkPoolInTransaction(relPath, addedLines) {
+  const text = readTargetFile(relPath);
+  if (!text || !/\.begin\s*\(/.test(text)) return;
+  const lines = text.split(/\r?\n/);
+  const addedSet = new Set(addedLines.map((x) => x.lineNo));
+  let txVar = null;
+  let poolName = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    if (/^\s*\/\//.test(line)) continue;
+    const beginM = /let\s+(?:mut\s+)?(\w+)\s*=\s*([\w.]+)\.begin\s*\(\s*\)/.exec(line);
+    if (beginM) {
+      txVar = beginM[1];
+      poolName = beginM[2];
+      continue;
+    }
+    if (txVar && new RegExp(`\\b${txVar}\\.commit\\s*\\(`).test(line)) {
+      txVar = null;
+      poolName = null;
+      continue;
+    }
+    if (txVar && poolName && addedSet.has(lineNo)) {
+      const escapedPool = poolName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escapedPool}\\.(?:query|exec|begin)\\s*\\(`).test(line)) {
+        addFinding('HIGH', 'pool-in-transaction', relPath, lineNo, `Calls \`${poolName}.query/exec/begin\` while transaction \`${txVar}\` is open; use \`${txVar}\` to avoid pool exhaustion/deadlock.`);
+      }
+    }
+    // Reset on new top-level fn boundary
+    if (/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+/.test(line)) {
+      txVar = null;
+      poolName = null;
+    }
+  }
+}
 
 // Parse unified diff into added lines per file
 let currentFile = null;
@@ -165,10 +217,23 @@ for (const rawLine of diffText.split(/\r?\n/)) {
 
     // --- Backend Rust checks ---
     if (currentFile.startsWith('backend/src/') && currentFile.endsWith('.rs')) {
-      const inTest = lineNo >= getRustTestStartLine(currentFile);
+      const inTest = isRustTestFile(currentFile) || lineNo >= getRustTestStartLine(currentFile);
       const isComment = /^\s*\/\//.test(code);
 
+      if (!isComment && inTest) {
+        if (/\bis_client_error\s*\(\s*\)/.test(code)) {
+          addFinding('MEDIUM', 'test-any-refusal', currentFile, lineNo, 'Test asserts generic `is_client_error()` (any 4xx); assert the exact status code (and error code if any).');
+        }
+        if (/\bassert_ne!\s*\(\s*\w+\[\s*"[^"]+"\s*\]|\bassert!\s*\(\s*\w+(?:\[\s*"[^"]+"\s*\])+\s*!=/.test(code)) {
+          addFinding('MEDIUM', 'test-field-not-there', currentFile, lineNo, 'Negative assertion on JSON field passes if the field is missing; assert expected value or existence first.');
+        }
+      }
+
       if (!isComment && !inTest) {
+        // Comma-to-dot decimal hack corrupts thousands separators (e.g. "1,000" -> 1).
+        if (/\.replace\(\s*['"],['"]\s*,\s*['"]\.['"]\s*\)/.test(code)) {
+          addFinding('HIGH', 'comma-decimal', currentFile, lineNo, 'Ad-hoc `.replace(",", ".")` decimal parsing turns `"1,000"` into `1`; use a single locale-aware parser.');
+        }
         // Raw SQL string interpolation (skip safe clause-only vars like {base}, {where_sql}, {placeholders}, and db.ts() helper).
         if (/\bformat!\s*\(\s*"(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(code)) {
           const codeNoTs = code.replace(/\b(?:st\.)?(?:db|m)\.ts\(\)/g, 'placeholders');
@@ -302,6 +367,38 @@ for (const rawLine of diffText.split(/\r?\n/)) {
       if (currentFile.endsWith('.svelte') && /:\s*#[0-9a-fA-F]{3,6}\b/.test(code) && !/var\(--t-/.test(code) && !/^\s*--t-/.test(code)) {
         addFinding('MEDIUM', 'hardcoded-hex-color', currentFile, lineNo, 'Hardcoded hex color without --t-* CSS token fallback.');
       }
+
+      // S1: {#each ...} keyed by text/message/template/self (skip inline literal arrays).
+      if (!isComment && currentFile.endsWith('.svelte') && /\{#each\s/.test(code) && !/\{#each\s*\[/.test(code)) {
+        if (/\{#each\s[^}]*?\(\s*(?:[\w.]+\.)?(?:label|text|message|title|line|msg|words|reason)\s*\)\}|\{#each\s[^}]*?\(\s*`[^`]*`\s*\)\}|\{#each\s+[^}]*?\bas\s+(\w+)(?:,\s*\w+)?\s*\(\s*\1\s*\)\}/.test(code)) {
+          addFinding('HIGH', 'each-text-key', currentFile, lineNo, '`{#each}` keyed by text/message/template string crashes on duplicates; use a stable record ID or index `(i)`.');
+        }
+      }
+
+      // S2: Ad-hoc comma-to-dot replacement ("1,000" -> 1).
+      if (!isComment && /\.replace\(\s*['"],['"]\s*,\s*['"]\.['"]\s*\)/.test(code)) {
+        addFinding('HIGH', 'comma-decimal', currentFile, lineNo, 'Ad-hoc `.replace(",", ".")` turns `"1,000"` into `1`; use a single locale-aware parser in `$lib`.');
+      }
+
+      // S9: Silent catch / swallowed promise rejection.
+      if (!isComment && !/\.(?:test|spec)\.ts$/.test(currentFile) && /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*(?:\/\/[^\n]*\s*|\/\*.*?\*\/\s*)?\}|\.catch\(\s*\(\s*\w*\s*\)\s*=>\s*(?:\{\s*\}|null|undefined|\[\]|\(\{\}\))\s*\)/.test(code)) {
+        addFinding('MEDIUM', 'silent-catch', currentFile, lineNo, 'Silent `catch` swallows errors; handle/report the error or document why with `// allow silent-catch: <reason>`.');
+      }
+
+      // S11: Raw internal database ID rendered with `#`.
+      if (!isComment && currentFile.endsWith('.svelte') && /#\{\s*[\w.?]*(?:_id|Id)\s*\}/.test(code)) {
+        addFinding('MEDIUM', 'raw-number', currentFile, lineNo, 'Raw database ID (`#{..._id}`) shown in UI; display a human-readable code or name instead.');
+      }
+
+      // S16: Browser-locale decimal `<input type="number" step="any">`.
+      if (!isComment && currentFile.endsWith('.svelte') && /<input\b[^>]*type=["']number["'][^>]*step=["']any["']|<input\b[^>]*step=["']any["'][^>]*type=["']number["']/.test(code)) {
+        addFinding('HIGH', 'typed-number', currentFile, lineNo, '`<input type="number" step="any">` follows browser locale, not app locale; use `inputmode="decimal"` with the shared decimal parser.');
+      }
+
+      // S17: Plain Set/Map inside Svelte 5 $state().
+      if (!isComment && /\$state\s*\(\s*new\s+(?:Set|Map)\b/.test(code)) {
+        addFinding('MEDIUM', 'plain-set-in-state', currentFile, lineNo, 'Plain `Set`/`Map` in `$state()` is not deeply reactive; use `SvelteSet`/`SvelteMap` from `svelte/reactivity`.');
+      }
     }
 
     // --- Backend test checks ---
@@ -310,9 +407,26 @@ for (const rawLine of diffText.split(/\r?\n/)) {
       if (!isComment && /\bassert!\s*\(\s*true\s*(?:,|\))/.test(code)) {
         addFinding('HIGH', 'stub-test-assert-true', currentFile, lineNo, 'Stubbed `assert!(true)` test found; assert real status/state/side-effects instead.');
       }
+      if (!isComment && /\bis_client_error\s*\(\s*\)/.test(code)) {
+        addFinding('MEDIUM', 'test-any-refusal', currentFile, lineNo, 'Test asserts generic `is_client_error()` (any 4xx); assert the exact status code (and error code if any).');
+      }
+      if (!isComment && /\bassert_ne!\s*\(\s*\w+\[\s*"[^"]+"\s*\]|\bassert!\s*\(\s*\w+(?:\[\s*"[^"]+"\s*\])+\s*!=/.test(code)) {
+        addFinding('MEDIUM', 'test-field-not-there', currentFile, lineNo, 'Negative assertion on JSON field passes if the field is missing; assert expected value or existence first.');
+      }
     }
 
     // --- Migration checks ---
+    if (currentFile.startsWith('migrations/down/') && currentFile.endsWith('.sql')) {
+      const isComment = /^\s*--/.test(code);
+      if (!isComment && /\b(?:DELETE\s+FROM|DROP\s+COLUMN)\b/i.test(code)) {
+        const sqlLines = readTargetFile(currentFile).split(/\r?\n/);
+        const above = sqlLines.slice(Math.max(0, lineNo - 6), lineNo).join('\n');
+        if (!/--\s*Loses:/i.test(above)) {
+          addFinding('HIGH', 'down-deletes', currentFile, lineNo, 'Rollback migration deletes rows or drops a column without a `-- Loses: <what>` comment above it.');
+        }
+      }
+    }
+
     if (currentFile.startsWith('migrations/up/') && currentFile.endsWith('.sql')) {
       if (/INSERT\s+INTO\s+(?:public\.)?(?:modules|role_permissions)\b/i.test(code)) {
         const sqlText = readTargetFile(currentFile);
@@ -330,6 +444,25 @@ for (const rawLine of diffText.split(/\r?\n/)) {
 
 // --- File-level checks on changed files ---
 for (const f of changedFiles) {
+  // S13: Pool query inside an open transaction in modified Rust files.
+  if (f.startsWith('backend/src/') && f.endsWith('.rs') && !isRustTestFile(f) && addedLinesByFile.has(f)) {
+    checkPoolInTransaction(f, addedLinesByFile.get(f));
+  }
+
+  // S18: Success message set, then `await`, then form field cleared (loses fast user input).
+  if (f.startsWith('frontend/src/') && f.endsWith('.svelte') && addedLinesByFile.has(f)) {
+    const added = addedLinesByFile.get(f);
+    const fullLines = readTargetFile(f).split(/\r?\n/);
+    for (const { lineNo, code } of added) {
+      if (/\b(?:success|saved|toast\.success|statusMsg)\b/.test(code) && /(?:=|call|\()/.test(code) && !/['"]\s*['"]|null|false/.test(code)) {
+        const after = fullLines.slice(lineNo, Math.min(fullLines.length, lineNo + 12)).join('\n');
+        if (/\bawait\b[\s\S]*?(?:=\s*['"]\s*['"]|=\s*null\b)/.test(after)) {
+          addFinding('MEDIUM', 'saved-before-ready', f, lineNo, 'Success message appears before an `await` that clears fields; clear fields first so input typed in between is not lost.');
+        }
+      }
+    }
+  }
+
   // Duplicate initial fetch: onMount(load) + $effect calling load().
   if (f.startsWith('frontend/src/') && f.endsWith('.svelte') && addedLinesByFile.has(f)) {
     const text = readTargetFile(f);
@@ -393,6 +526,18 @@ for (const f of changedFiles) {
         if (col === 'tenant_id' || col === 'created_by' || col === 'modified_by' || col === `${singular}_id` || col === `${table}_id`) continue;
         if (/PRIMARY\s+KEY|REFERENCES\b/i.test(line) || fkCols.has(col)) continue;
         addFinding('MEDIUM', 'migration-missing-fk', f, 0, `Column \`${table}.${col}\` looks like a foreign key but has no \`REFERENCES\` constraint.`);
+      }
+    }
+
+    // S15: Append-only table trigger guarding UPDATE/DELETE without TRUNCATE protection.
+    const trigRe = /CREATE\s+TRIGGER\s+\w+\s+BEFORE\s+(?:UPDATE|DELETE)[^;]*?\bON\s+(?:public\.)?([a-z_][a-z0-9_]*)/gi;
+    const guardedTables = new Set();
+    let trM;
+    while ((trM = trigRe.exec(sql)) !== null) guardedTables.add(trM[1].toLowerCase());
+    for (const tbl of guardedTables) {
+      const hasTruncate = new RegExp(`CREATE\\s+TRIGGER\\s+\\w+\\s+BEFORE\\s+(?:[^;]*\\bOR\\s+)?TRUNCATE\\b[^;]*?\\bON\\s+(?:public\\.)?${tbl}\\b`, 'i').test(sql);
+      if (!hasTruncate) {
+        addFinding('MEDIUM', 'append-only-truncate', f, 0, `Table \`${tbl}\` has an UPDATE/DELETE guard trigger but no \`BEFORE TRUNCATE\` guard trigger.`);
       }
     }
   }

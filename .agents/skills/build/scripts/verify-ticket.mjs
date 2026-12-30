@@ -129,6 +129,31 @@ if (drift.length > 0) {
   warnings.push(`[SCOPE_DRIFT] Changed files outside declared scope:\n    ${drift.join("\n    ")}\n    Declare them in the ticket or justify in the PR description.`);
 }
 
+// 5b. Deterministic diff pre-filter (G1) — always run and block on CRITICAL/HIGH.
+{
+  const prefilterScript = path.join(cwd, ".agents/skills/adversarial-review/scripts/prefilter-diff.mjs");
+  if (fs.existsSync(prefilterScript)) {
+    const pfArgs = baseRef ? `--base ${baseRef} --head HEAD` : "";
+    const pf = runCommand(`node "${prefilterScript}" ${pfArgs}`.trim(), { cwd, timeout: 60000 });
+    if (!pf.ok) {
+      failures.push(`[PREFILTER_FAILED] Deterministic diff pre-filter found blocking CRITICAL/HIGH issue(s):\n${pf.output.slice(-2000)}`);
+    } else if (pf.output && /Findings \(/.test(pf.output)) {
+      warnings.push(`[PREFILTER_ADVISORY]\n${pf.output.slice(-1500)}`);
+    }
+  }
+}
+
+// 5c. Spec drift advisory check (G8) — catch undocumented routes/tables per module.
+{
+  const driftScript = path.join(cwd, ".agents/skills/grill/scripts/spec-drift.mjs");
+  if (fs.existsSync(driftScript) && fs.existsSync(path.join(cwd, ".spec/as-built.json"))) {
+    const dr = runCommand(`node "${driftScript}"`, { cwd, timeout: 30000 });
+    if (!dr.ok && dr.output) {
+      warnings.push(`[SPEC_DRIFT_CHECK] Review spec drift before module completion:\n${dr.output.slice(-800)}`);
+    }
+  }
+}
+
 // 6. Verification commands
 const timeoutMs = Number(manifest.runtime?.verifyTimeoutMs ?? 600000);
 const commandResults = [];

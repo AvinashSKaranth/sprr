@@ -72,6 +72,13 @@ Plan sees every module together; a build session sees one (plus the context cont
    - `static`: no API call (help, landing), `library: {components: []}`.
 4. **Check the whole picture** before sealing: every `TR` has an owning module (via `dbmr` hooks on `PATCH`/`PUT` or a custom `transition` API when a separate RBAC action or multi-table write is needed); every API is called by a screen or marked `internal: true` (a job, webhook, or the app-shell badge reads it — say which in `notes`); no two APIs share a method and path; a later module never re-creates a table, route, or endpoint an earlier one owns (it lists the earlier `API-nnn` in its screen calls); every cross-module file edit is covered by a seam; the qualification module's `proves` covers all E2E ACs, FLOWs, and deferred ACs.
 
+5. **Right-first-time design tables (fill in `notes` / ticket design before sealing).** For each new module, record concise rows (every cell ends with a planned test name or `"N/A — <reason>"`):
+   - **Ways-in matrix (highest leverage):** list every way a record or rule can be entered/changed in this project (UI form, direct API, bulk/import, background job, webhook, transition, legacy rows). Confirm every applicable path enforces the same rule.
+   - **Who-in-which-state:** roles × lifecycle states — mark `see` / `change` / `decide` so an actor given a task can actually open and finish it.
+   - **Setting × target:** for any new setting/type, list every record kind and screen that reads it; explicitly reject unsupported combinations.
+   - **Callers:** when changing a shared function or tightening a rule, grep all callers and mark each `changed`, `safe as-is (<why>)`, or `tested`.
+   - **New vs old records:** for any new column or stored format, state how existing running, approved, or waiting rows behave.
+
 Schema and examples: [plan-templates.md](assets/plan-templates.md).
 
 ### Phase 3: Validate & Seal
